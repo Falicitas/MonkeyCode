@@ -5587,6 +5587,7 @@ components:
           - deleting
           - deleted
           - failed
+          - protected
         observed_generation:
           type: integer
           format: int64
@@ -5606,6 +5607,7 @@ components:
           - local_state_conflict
           - runtime_failed
           - runtime_upgrade_failed
+          - storage_pressure
         storage_retained:
           type: boolean
           const: true
