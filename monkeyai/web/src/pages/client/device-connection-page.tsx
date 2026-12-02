@@ -10,7 +10,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { QueueRecovery } from "./queue-recovery"
 import { MessageSquare } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { SidebarLeftIcon } from "@hugeicons/core-free-icons"
+import { Folder01Icon, SidebarLeftIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import {
   connectWorkspaceDevice,
@@ -31,6 +31,7 @@ import {
   validMachineId,
 } from "@/lib/workspace-oauth"
 import { DeviceConversation } from "./device-conversation"
+import { DeviceFilesPanel } from "./device-files-panel"
 import { DeviceNavigation } from "./device-navigation"
 import {
   SidebarRemoteConnection,
@@ -653,6 +654,14 @@ export function DeviceConnectionPage({
   const [focusRequest, focusComposer] = useState(0)
   const directoryCache = useRef<DeviceDirectorySnapshot | null>(null)
   const [collapsed, setCollapsed] = useState(false)
+  const [filesView, setFilesView] = useState({ key: "", open: false })
+  const filesMounted = !!session && filesView.key === key && !!channel?.download
+  const filesOpen = filesMounted && filesView.open
+  const filesTrigger = useRef<HTMLButtonElement>(null)
+  function returnToChat() {
+    setFilesView({ key, open: false })
+    requestAnimationFrame(() => filesTrigger.current?.focus({ preventScroll: true }))
+  }
   const { branding } = useBranding()
   const nav = (
     <DeviceNavigation
@@ -777,7 +786,7 @@ export function DeviceConnectionPage({
   )
   return (
     <main className="dw-shell">
-      <div className="dw-body">
+      <div className="dw-body" data-files-open={filesOpen || undefined}>
         {!isMobile && (
           <aside className="dw-rail" data-compact={collapsed || undefined}>
             {nav}
@@ -864,6 +873,12 @@ export function DeviceConnectionPage({
               <header className="dw-chat-header">
                 <MessageSquare size={16} />
                 <h2 title={title}>{title}</h2>
+                {channel?.download && (
+                  <Button ref={filesTrigger} variant="ghost" size="sm" className="ml-auto" aria-expanded={filesOpen}
+                    title="工作区文件" onClick={() => setFilesView({ key, open: true })}>
+                    <HugeiconsIcon icon={Folder01Icon} size={15} aria-hidden="true" />文件
+                  </Button>
+                )}
               </header>
               <DeviceConversation
                 renderComposer={composer}
@@ -920,6 +935,10 @@ export function DeviceConnectionPage({
             </div>
           )}
         </section>
+        {filesMounted && channel?.download && (
+          <DeviceFilesPanel key={key} session={session} channel={channel}
+            open={filesOpen} download={channel.download} onReturnToChat={returnToChat} />
+        )}
       </div>
     </main>
   )

@@ -146,6 +146,7 @@ export interface DeviceChannel {
   ): Promise<UploadedFile>
   queue(sessionId: string): Promise<unknown>
   canBrowseFolders: boolean
+  download?(sessionId: string, path: string): Promise<Blob>
   request(method: string, params?: Record<string, unknown>): Promise<unknown>
   history(sessionId: string, cursor?: string): Promise<unknown>
   listen(listener: SessionListener): () => void
@@ -471,6 +472,23 @@ export function connectWorkspaceDevice(
               grant.canReadFiles === true &&
               supportsFolders(result)
             channel.quoteLimit = deviceQuoteLimit(result)
+            const caps = "agentCapabilities" in result && result.agentCapabilities
+            const links = isRecord(caps) && isRecord(caps._meta) && caps._meta.fileLinks
+            if (channel.canWrite && grant.canReadFiles && isRecord(links) && links.version === 1 && Array.isArray(links.purposes) && links.purposes.includes("download")) {
+              channel.download = async (sessionId, path) => {
+                const parts = path.split("/")
+                if (parts.some(p => !p || p === "." || p === "..") || /[\\\p{Cc}]/u.test(path) || /^[a-z]:/i.test(path)) throw new Error("请输入工作区内的相对文件路径。")
+                const link = await request("_monkeyai/workspace/link", { sessionId, path, purpose: "download" })
+                if (!isRecord(link) || !isRecord(link.fileRef) || link.fileRef.userId !== user || link.fileRef.machineId !== machine || link.fileRef.sessionId !== sessionId || link.fileRef.path !== path || typeof link.url !== "string") throw new Error("文件下载凭据与当前会话不匹配。")
+                const segments = new URL(link.url).pathname.split("/")
+                const token = segments[segments.length - parts.length - 1]
+                if (!/^fg1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$/.test(token)) throw new Error("设备返回了无效的文件凭据。")
+                // 只提取签名凭据，绝不向设备回传的 URL 发送连接票据。
+                const response = await fetch("/api/v1/endpoints/" + machine + "/proxy/files/" + token + "/" + parts.map(encodeURIComponent).join("/"), { signal, credentials: "omit", redirect: "error", cache: "no-store", headers: { Authorization: "Bearer " + ticket } })
+                if (!response.ok) throw new Error(response.status === 404 ? "文件不存在或已移动。" : "下载失败（HTTP " + response.status + "）。")
+                return response.blob()
+              }
+            }
             channel.uploads = uploadLimits(result)
             connected = true
             clearTimeout(timer)
