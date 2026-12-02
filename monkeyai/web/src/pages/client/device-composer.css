@@ -83,7 +83,7 @@
   justify-content: flex-start;
   border: none;
   padding: 6px 14px 8px 15px;
-  gap: 6px;
+  gap: 8px;
 }
 .dw-composer :is(.dw-folder, .dw-device-label) {
   margin-right: auto;
@@ -171,7 +171,6 @@
   }
   .dw-composer .dw-frame > .dw-tools {
     padding: 4px 8px 8px;
-    gap: 2px;
   }
 }
 .dc-editor {
@@ -202,12 +201,12 @@
 }
 .dc-tools-left {
   gap: 4px;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
 }
 .dc-actions {
   gap: 6px;
   margin-left: auto;
-  flex-shrink: 0;
+  flex: 0 1 auto;
 }
 .dc-chip {
   height: var(--composer-control);
@@ -465,6 +464,12 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   overflow: hidden;
   clip-path: inset(50%);
 }
+.dc-actions .dc-mode,
+.dc-environment .dc-permission,
+.dc-menu.dc-mode-options {
+  font-family: var(--device-permission-font);
+  font-weight: 330;
+}
 .dc-actions .dc-mode {
   width: auto;
   gap: 4px;
@@ -515,7 +520,7 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
 }
 .dc-menu.dc-mode-options [role="menuitemradio"] {
   align-items: flex-start;
-  font-weight: 400;
+  font-weight: 330;
   background: transparent;
   box-shadow: none;
   transition: none;
@@ -536,6 +541,7 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
 }
 .dc-menu.dc-mode-options .dc-mode-copy small {
   color: var(--muted-foreground);
+  font-weight: 330;
   line-height: 1.45;
   white-space: normal;
 }
@@ -549,9 +555,10 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   color: var(--background);
   padding: 6px 12px;
   box-shadow: 0 2px 10px rgb(0 0 0 / 6%);
-  font:
-    400 12px/1.6 system-ui,
-    sans-serif;
+  max-width: min(280px, calc(100vw - 24px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font: 330 .75rem/1.6 var(--device-permission-font);
 }
 .dark .dc-mode-bubble {
   box-shadow: 0 2px 10px rgb(0 0 0 / 16%);
@@ -567,7 +574,7 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-weight: 500;
+  font-weight: 380;
 }
 .dc-mode-heading svg {
   opacity: 0.85;
@@ -698,7 +705,7 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   .dc-chip {
     font-size: 12px;
   }
-  .dc-mode span {
+  .dc-mode-label {
     display: none;
   }
   .dc-tools-left,
@@ -740,6 +747,8 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   }
 }
 @container remote-composer (max-width:300px) {
+  .dw-composer .dw-frame > .dw-tools { gap: 0; padding-inline: 6px; }
+  .dc-tools-left, .dc-actions { gap: 0; }
   .dc-composer-footer.dc-environment {
     padding-left: 3px;
   }

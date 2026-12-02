@@ -159,10 +159,11 @@ export function PermissionControl({
           <HugeiconsIcon
             icon={modeIcon(mode)}
             size={16}
+            className="composer-permission-icon size-4"
             strokeWidth={1.6}
             aria-hidden="true"
           />
-          <span>{name}</span>
+          <span className="dc-mode-label">{name}</span>
         </TooltipTrigger>
         <TooltipContent
           side="top"
@@ -178,6 +179,7 @@ export function PermissionControl({
                     <HugeiconsIcon
                       icon={modeIcon(id)}
                       size={14}
+                      className="size-3.5"
                       strokeWidth={1.6}
                       aria-hidden="true"
                     />
@@ -214,6 +216,7 @@ export function PermissionControl({
         <HugeiconsIcon
           icon={modeIcon(mode)}
           size={14}
+          className="composer-permission-icon size-3.5"
           strokeWidth={1.6}
           aria-hidden="true"
         />
@@ -221,6 +224,7 @@ export function PermissionControl({
         <HugeiconsIcon
           icon={ArrowDown01Icon}
           size={11}
+          className="size-[11px]"
           strokeWidth={1.8}
           aria-hidden="true"
         />
@@ -251,6 +255,7 @@ export function PermissionControl({
                 <HugeiconsIcon
                   icon={modeIcon(id)}
                   size={15}
+                  className="size-[15px]"
                   strokeWidth={1.6}
                   aria-hidden="true"
                 />
