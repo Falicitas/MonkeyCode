@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react"
+import { LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -271,44 +272,56 @@ export function DeviceFolderPicker({
             )}
           </form>
         )}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
         <div
-          className="h-64 overflow-y-auto rounded-md border"
-          aria-busy={loading}
+          className="h-64 min-w-0 overflow-y-auto rounded-md border [scrollbar-color:var(--muted-foreground)_transparent] [&::-webkit-scrollbar-track]:bg-transparent"
+          aria-busy={busy}
         >
           {loading ? (
-            <p role="status" className="p-4 text-sm text-muted-foreground">
-              正在读取目录…
-            </p>
-          ) : error ? (
-            <p role="alert" className="p-4 text-sm text-destructive">
-              {error}
-            </p>
+            <div role="status" className="flex justify-center p-8">
+              <LoaderCircle
+                aria-hidden="true"
+                className="size-4 animate-spin motion-reduce:animate-none"
+              />
+              <span className="sr-only">正在读取目录…</span>
+            </div>
           ) : (
-            <ul aria-label="文件夹">
-              {page?.entries.map((entry) => (
-                <li key={entry.path}>
-                  <button
-                    type="button"
-                    className="w-full truncate px-3 py-2 text-left hover:bg-accent"
-                    title={entry.path}
-                    disabled={creating}
-                    onClick={() => browse(entry.path)}
-                  >
-                    {entry.name}
-                  </button>
-                </li>
-              ))}
-              {!page?.entries.length && (
-                <li className="p-4 text-sm text-muted-foreground">
-                  此目录没有子文件夹。
-                </li>
-              )}
-            </ul>
+            !error &&
+            page && (
+              <ul aria-label="文件夹">
+                {page.entries.map((entry) => (
+                  <li key={entry.path}>
+                    <button
+                      type="button"
+                      className="block w-full truncate px-3 py-2 text-left text-sm hover:bg-accent disabled:opacity-50"
+                      title={entry.path}
+                      disabled={creating}
+                      onClick={() => browse(entry.path)}
+                    >
+                      {entry.name}
+                    </button>
+                  </li>
+                ))}
+                {!page.entries.length && (
+                  <li className="p-4 text-sm text-muted-foreground">
+                    此目录没有子文件夹。
+                  </li>
+                )}
+              </ul>
+            )
           )}
         </div>
-        <div className="flex items-center justify-between gap-2">
+        <nav
+          aria-label="文件夹分页"
+          className="grid grid-cols-[1fr_auto_1fr] items-center gap-2"
+        >
           <Button
             type="button"
+            className="justify-self-start"
             size="sm"
             variant="outline"
             disabled={busy || folderName !== null || query.offsets.length < 2}
@@ -318,11 +331,15 @@ export function DeviceFolderPicker({
           >
             上一页
           </Button>
-          <span className="text-sm text-muted-foreground">
+          <span
+            aria-live="polite"
+            className="text-sm tabular-nums text-muted-foreground"
+          >
             第 {query.offsets.length} 页
           </span>
           <Button
             type="button"
+            className="justify-self-end"
             size="sm"
             variant="outline"
             disabled={busy || folderName !== null || page?.nextOffset == null}
@@ -337,7 +354,7 @@ export function DeviceFolderPicker({
           >
             下一页
           </Button>
-        </div>
+        </nav>
         <DialogFooter>
           <Button
             type="button"
