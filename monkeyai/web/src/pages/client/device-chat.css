@@ -269,6 +269,18 @@
 .dc-activity[data-stalled] .dc-activity-glyph {
   color: var(--dc-ink);
 }
+.dc-activity[data-paused] .dc-activity-glyph {
+  color: var(--muted-foreground);
+}
+.dc-activity[data-paused] .dc-activity-glyph > i {
+  animation: none;
+  opacity: 0.45;
+}
+.dc-activity[data-paused] .dc-activity-verb {
+  animation: none;
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
 @media (prefers-reduced-motion: reduce) {
   .dc-activity-verb {
     animation: none;

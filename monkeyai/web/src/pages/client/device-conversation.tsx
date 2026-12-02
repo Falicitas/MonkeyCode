@@ -8,14 +8,16 @@ import {
   type RefObject,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Alert02Icon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, ArrowDown02Icon } from "@hugeicons/core-free-icons"
 import { friendlyError } from "@/lib/device-chat-errors"
 import { Button } from "@/components/ui/button"
 import { ArrowDown } from "lucide-react"
 import { DeviceReplyActivity } from "./device-reply-activity"
+import { DeviceQuestionCard } from "./device-question-card"
 import { ChatMessage } from "./device-chat-message"
 import type { DeviceChannel } from "@/lib/device-connection"
 import type { MessageQuote } from "@/lib/device-message-quotes"
@@ -28,6 +30,8 @@ import {
   type HistoryWindow,
   type SessionSnapshot,
 } from "@/lib/device-workspace"
+
+const noQuestions = () => () => {}
 
 export function DeviceConversation({
   channel,
@@ -75,6 +79,11 @@ export function DeviceConversation({
     busy = useRef(false)
   const anchor = useRef<{ row: HTMLElement; top: number } | null>(null)
   const live = !!channel && synced === channel
+  const inbox = channel?.canWrite ? channel.questions : undefined
+  const question = useSyncExternalStore(inbox?.subscribe ?? noQuestions, () => inbox?.current(session))
+  useEffect(() => {
+    if (!question?.error) question?.load?.()
+  }, [question])
   const activity = live && !error ? replyActivity(status, messages.at(-1)) : ""
   const remember = useCallback(() => {
     const el = timeline.current
@@ -147,7 +156,7 @@ export function DeviceConversation({
     else if (saved?.row.isConnected)
       el.scrollTop += saved.row.getBoundingClientRect().top - saved.top
     anchor.current = null
-  }, [messages])
+  }, [messages, question])
   const earlier = useCallback(async () => {
     if (!live || !channel || !older || busy.current) return
     const current = generation.current
@@ -258,7 +267,7 @@ export function DeviceConversation({
               </button>
             </div>
           )}
-          {!error && !messages.some((m) => m.parts.length) && (
+          {!error && !question && !messages.some((m) => m.parts.length) && (
             <p className="text-center text-sm text-muted-foreground">
               {synced
                 ? "这条会话还没有可显示的消息。"
@@ -301,8 +310,9 @@ export function DeviceConversation({
               {channel ? "正在同步会话…" : "连接已断开，显示上次同步的记录。"}
             </p>
           )}
-          {activity && (
-            <DeviceReplyActivity label={activity} last={messages.at(-1)} />
+          {question && <DeviceQuestionCard key={question.key} ask={question} atBottom={!away} />}
+          {(activity || question) && (
+            <DeviceReplyActivity label={activity} last={messages.at(-1)} awaitingAnswer={!!question} />
           )}
           {sessionError && (
             <Alert variant="destructive" className="mr-12 w-auto">
@@ -314,10 +324,11 @@ export function DeviceConversation({
       </div>
       {away && (
         <Button
-          size="icon-lg"
+          size={question ? "sm" : "icon-lg"}
           variant="ghost"
-          aria-label="回到最新消息"
-          title="回到最新消息"
+          aria-label={question ? "有问题待回答 · 前往回答" : "回到最新消息"}
+          title={question ? "有问题待回答 · 前往回答" : "回到最新消息"}
+          data-pending-question={question ? "" : undefined}
           className="dc-latest absolute bottom-3.5 left-1/2 -translate-x-1/2 rounded-full"
           onClick={() => {
             const el = timeline.current
@@ -328,7 +339,7 @@ export function DeviceConversation({
             }
           }}
         >
-          <ArrowDown aria-hidden="true" />
+          {question ? <><HugeiconsIcon icon={ArrowDown02Icon} size={16} aria-hidden="true" />有问题待回答 · 前往回答</> : <ArrowDown aria-hidden="true" />}
         </Button>
       )}
     </div>

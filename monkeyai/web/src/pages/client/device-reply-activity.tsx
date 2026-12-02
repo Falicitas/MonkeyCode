@@ -13,9 +13,11 @@ function duration(ms: number) {
 export function DeviceReplyActivity({
   label,
   last,
+  awaitingAnswer = false,
 }: {
   label: string
   last?: Message
+  awaitingAnswer?: boolean
 }) {
   const message =
     last?.role === "assistant" && last.endedAt === undefined ? last : undefined
@@ -30,8 +32,8 @@ export function DeviceReplyActivity({
   // 设备时间只与设备起点相减；快照到达后的增量用本机时钟。
   const seen = useMemo(() => ({ at, id, local: performance.now() }), [at, id])
   const quiet = useMemo(
-    () => ({ seen, busy, local: performance.now() }),
-    [seen, busy]
+    () => ({ seen, busy, awaitingAnswer, local: performance.now() }),
+    [seen, busy, awaitingAnswer]
   )
   const [, tick] = useReducer((n) => n + 1, 0)
   useEffect(() => {
@@ -39,8 +41,8 @@ export function DeviceReplyActivity({
     return () => clearInterval(timer)
   }, [])
   const now = performance.now(),
-    stalled = !busy && now - quiet.local >= 20000
-  const verb = stalled ? "等待模型响应…" : label
+    stalled = !awaitingAnswer && !busy && now - quiet.local >= 20000
+  const verb = awaitingAnswer ? "等待你的回答" : stalled ? "等待模型响应…" : label
   const elapsed =
     at !== undefined && message?.startedAt !== undefined
       ? duration(
@@ -51,6 +53,7 @@ export function DeviceReplyActivity({
     <div
       className="dc-activity"
       data-stalled={stalled || undefined}
+      data-paused={awaitingAnswer ? "" : undefined}
       role="status"
       aria-live="off"
     >
