@@ -153,7 +153,6 @@ export function SidebarSearch({
         />
       </DialogTrigger>
       <DialogContent
-        fadeOnly
         initialFocus={input}
         showCloseButton={false}
         className="dw-search-panel"
