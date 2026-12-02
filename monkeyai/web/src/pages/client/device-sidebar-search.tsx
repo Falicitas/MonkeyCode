@@ -156,7 +156,7 @@ export function SidebarSearch({
         initialFocus={input}
         showCloseButton={false}
         className="dw-search-panel"
-        overlayClassName="dw-search-backdrop bg-black/20"
+        overlayClassName="bg-black/20"
       >
         <DialogTitle className="sr-only">搜索项目和会话</DialogTitle>
         <div className="dw-search-field">
