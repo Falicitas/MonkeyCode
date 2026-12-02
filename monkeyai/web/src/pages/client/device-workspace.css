@@ -88,17 +88,6 @@
 .df-chat-restore { display: none; flex: none; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--background); background: color-mix(in oklab, var(--foreground) 6%, var(--background)); color: var(--muted-foreground); font-size: 12px; cursor: pointer; }
 .df-chat-restore:hover { color: var(--foreground); }
 .df-chat-restore:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.df-tabs { display: flex; flex: none; align-items: flex-end; gap: 2px; min-width: 0; padding: 4px 12px 0; overflow: auto hidden; scrollbar-width: none; overscroll-behavior-x: contain; background: var(--muted); }
-.df-tabs::-webkit-scrollbar { display: none; }
-.df-tab { display: flex; align-items: center; min-width: 78px; max-width: 168px; height: 26px; border-radius: 10px 10px 0 0; color: var(--muted-foreground); }
-.df-tab:hover { background: var(--accent); }
-.df-tab[data-selected] { background: var(--background); color: var(--foreground); }
-.df-tab-select { flex: 1; min-width: 0; height: 100%; padding: 0 2px 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; font-size: 12px; cursor: pointer; }
-.df-tab-close { flex: none; width: 20px; height: 20px; margin-right: 4px; border-radius: 5px; line-height: 1; cursor: pointer; opacity: 0; }
-.df-tab:is(:hover, :focus-within, [data-selected]) .df-tab-close { opacity: 1; }
-.df-tab-close:hover { background: var(--muted); }
-.df-tab button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-@media (hover: none) { .df-tab-close { opacity: 1; } }
 .df-toolbar { height: 48px; font-size: 13px; }
 .df-toolbar strong, .df-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .df-toolbar strong { font-weight: 500; }

@@ -81,9 +81,6 @@ export function DeviceFilesPanel({ channel, session, open, download, onReturnToC
   channel: DeviceChannel; session: string; open: boolean; download: NonNullable<DeviceChannel["download"]>; onReturnToChat(): void
 }) {
   const [selected, setSelected] = useState("")
-  const [tabs, setTabs] = useState<string[]>([])
-  const tabStrip = useRef<HTMLElement>(null)
-  const filesButton = useRef<HTMLButtonElement>(null)
   const fileTree = useRef<HTMLElement>(null)
   const [query, setQuery] = useState("")
   const [revision, refresh] = useState(0)
@@ -99,26 +96,9 @@ export function DeviceFilesPanel({ channel, session, open, download, onReturnToC
   useEffect(() => {
     if (open) pane.current?.focus({ preventScroll: true })
   }, [open])
-  useEffect(() => {
-    if (open) tabStrip.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" })
-  }, [open, selected])
   function select(path: string) {
     if (busy) return
-    setTabs(old => old.includes(path) ? old : [...old, path])
     setSelected(path); setError(""); setBrowse(false)
-  }
-  function closeTab(path: string, keyboard: boolean) {
-    const index = tabs.indexOf(path)
-    if (index < 0 || busy) return
-    if (keyboard) {
-      const buttons = tabStrip.current?.querySelectorAll<HTMLButtonElement>(".df-tab-select")
-      ;(buttons?.[index + 1] ?? buttons?.[index - 1] ?? filesButton.current)?.focus()
-    }
-    setTabs(old => old.filter(item => item !== path))
-    if (path === selected) {
-      const next = tabs[index + 1] ?? tabs[index - 1] ?? ""
-      setSelected(next); setError(""); setBrowse(!next)
-    }
   }
   async function save() {
     if (!selected || busy) return
@@ -138,20 +118,11 @@ export function DeviceFilesPanel({ channel, session, open, download, onReturnToC
   return <aside className="df-panel" hidden={!open} aria-label="工作区文件" tabIndex={-1} ref={pane} onKeyDown={e => {
     if (e.key === "Escape" && !e.defaultPrevented) { e.stopPropagation(); onReturnToChat() }
   }}>
-    {tabs.length > 0 && <nav className="df-tabs" ref={tabStrip} aria-label="打开的文件">
-        {tabs.map(path => {
-          const name = path.split("/").pop()!
-          return <div key={path} className="df-tab" data-selected={path === selected || undefined}>
-            <button type="button" className="df-tab-select" title={path} aria-current={path === selected || undefined} disabled={busy} onClick={() => select(path)}>{name}</button>
-            <button type="button" className="df-tab-close" title={"关闭 " + name} aria-label={"关闭 " + path} disabled={busy} onClick={e => closeTab(path, e.detail === 0)}>×</button>
-          </div>
-        })}
-    </nav>}
     <header className="df-title">
       <button type="button" className="df-chat-restore" title="回到对话" onClick={onReturnToChat}>
         <HugeiconsIcon icon={BubbleChatIcon} size={14} strokeWidth={1.6} aria-hidden="true" /><span>对话</span>
       </button>
-      <button ref={filesButton} type="button" className="df-file-tool" aria-pressed={open} onClick={() => {
+      <button type="button" className="df-file-tool" aria-pressed={open} onClick={() => {
         setBrowse(true)
         requestAnimationFrame(() => fileTree.current?.focus({ preventScroll: true }))
       }}>
