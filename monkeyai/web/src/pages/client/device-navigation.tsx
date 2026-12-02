@@ -595,10 +595,10 @@ export function DeviceNavigation({
               </section>
             )}
             <section aria-label="项目">
-              <h3 className="justify-between">项目
+              <h3 className="relative">项目
                 <DropdownMenu>
-                  <DropdownMenuTrigger className="inline-grid size-6 place-items-center rounded-full hover:bg-sidebar-accent" aria-label="项目选项" title="项目选项">
-                    <HugeiconsIcon icon={MoreHorizontalIcon} size={15} />
+                  <DropdownMenuTrigger className="dw-item-action" aria-label="项目选项" title="项目选项">
+                    <HugeiconsIcon icon={MoreHorizontalIcon} size={16} aria-hidden="true" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent className="dw-sidebar-popup" side="right" align="start">
                     <Entry icon={FolderAddIcon} label="创建项目" disabled={blocked} onClick={onCreateProject} />
