@@ -27,7 +27,8 @@ import {
   type ChatPart,
   type Message,
 } from "@/lib/device-workspace"
-import { FileText, ChevronRight, CircleAlert } from "lucide-react"
+import { ChevronRight, CircleAlert } from "lucide-react"
+import { ChatDeliveries, ChatFileCard, type ChatFileActions } from "./device-chat-files"
 import "./device-chat.css"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
@@ -525,13 +526,7 @@ function Block({
         <Body text={part.text} />
       </details>
     )
-  if (part.type === "file")
-    return (
-      <div className="dc-attachment" role="note" title={part.text}>
-        <FileText size={20} aria-hidden="true" />
-        <span>{part.text}</span>
-      </div>
-    )
+  if (part.type === "file") return null
   return <p className="text-sm text-muted-foreground">{part.text}</p>
 }
 function TracePanel({
@@ -651,6 +646,8 @@ function TraceGroup({
 }
 export function ChatMessage({
   message: m,
+  fileActions,
+  showDelivery,
   continued,
   live,
   active,
@@ -658,6 +655,8 @@ export function ChatMessage({
   onQuote,
 }: {
   message: Message
+  fileActions?: ChatFileActions
+  showDelivery?: boolean
   continued: boolean
   live: boolean
   active: boolean
@@ -678,6 +677,17 @@ export function ChatMessage({
       start = i,
       embedded = inHistory(i),
       target = embedded ? history : visible
+    if (part.type === "file") {
+      if (!user) {
+        const cards = [<ChatFileCard key={i} file={part.file} actions={fileActions} />]
+        for (let next = m.parts[i + 1]; next?.type === "file"; next = m.parts[i + 1]) {
+          i++
+          cards.push(<ChatFileCard key={i} file={next.file} actions={fileActions} />)
+        }
+        visible.push(<div className="dc-assistant-files" key={start}>{cards}</div>)
+      }
+      continue
+    }
     if (!user && (part.type === "tool_call" || part.type === "thought")) {
       while (
         i + 1 < m.parts.length &&
@@ -738,6 +748,7 @@ export function ChatMessage({
       }}
       className="dc-message"
       data-role={m.role}
+      data-user-files={user && m.hasFiles || undefined}
       aria-label={user ? "你" : "助手"}
     >
       {split > 0 && (
@@ -749,7 +760,9 @@ export function ChatMessage({
           {history}
         </TracePanel>
       )}
+      {user && m.hasFiles && <div className="dc-user-files">{m.parts.map((p, i) => p.type === "file" && <ChatFileCard key={i} file={p.file} actions={fileActions} userAttachment />)}</div>}
       {visible}
+      {showDelivery && !!m.delivered?.length && <ChatDeliveries files={m.delivered} actions={fileActions} />}
       {!active && (date || copyBody) && (
         <footer className="dc-footer">
           <span className="dc-footer-info">

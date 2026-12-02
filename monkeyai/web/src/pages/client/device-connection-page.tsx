@@ -33,6 +33,8 @@ import {
 } from "@/lib/workspace-oauth"
 import { DeviceConversation } from "./device-conversation"
 import { DeviceFilesPanel } from "./device-files-panel"
+import { resolveChatFile, saveDeviceBlob, type ChatFile, type FilePanelRequest } from "@/lib/device-chat-files"
+import type { ChatFileActions } from "./device-chat-files"
 import { DeviceNavigation } from "./device-navigation"
 import {
   SidebarRemoteConnection,
@@ -672,12 +674,47 @@ export function DeviceConnectionPage({
   const [focusRequest, focusComposer] = useState(0)
   const directoryCache = useRef<DeviceDirectorySnapshot | null>(null)
   const [collapsed, setCollapsed] = useState(false)
-  const [filesView, setFilesView] = useState({ key: "", open: false })
+  const [filesView, setFilesView] = useState<{ key: string; open: boolean; target?: FilePanelRequest }>({ key: "", open: false })
+  const fileNavigation = useRef(0)
   const filesMounted = !!session && filesView.key === key && !!channel?.download
   const filesOpen = filesMounted && filesView.open
   const filesTrigger = useRef<HTMLButtonElement>(null)
+  function showFiles(target?: FilePanelRequest) {
+    fileNavigation.current++
+    setFilesView({ key, open: true, target })
+  }
+  function requireSource() {
+    if (!channel || current.current !== channel || activePage.current.session !== session) throw new Error("会话已切换，请重新选择文件。")
+  }
+  const thumbnail = useCallback(async (file: ChatFile) => {
+    if (!channel || current.current !== channel || activePage.current.session !== session) return
+    const path = await resolveChatFile(channel, session, file)
+    if (current.current !== channel || activePage.current.session !== session) return
+    const image = await channel.request("_monkeyai/workspace/read", { sessionId: session, path })
+    if (current.current === channel && activePage.current.session === session && image && typeof image === "object" && "kind" in image && image.kind === "image" && "imageUrl" in image && typeof image.imageUrl === "string" && /^data:image\/(?:png|jpeg|gif|webp|bmp|avif);base64,/i.test(image.imageUrl)) return image.imageUrl
+  }, [channel, session])
+  const fileActions: ChatFileActions | undefined = channel?.download ? {
+    thumbnail,
+    async open(file: ChatFile) {
+      requireSource()
+      const navigation = ++fileNavigation.current
+      const path = await resolveChatFile(channel, session, file)
+      requireSource()
+      if (navigation === fileNavigation.current) showFiles({ path })
+    },
+    async download(file: ChatFile) {
+      requireSource()
+      const path = await resolveChatFile(channel, session, file)
+      requireSource()
+      const blob = await channel.download!(session, path)
+      requireSource()
+      saveDeviceBlob(blob, path)
+    },
+    showAll(files) { requireSource(); showFiles({ files }) },
+  } : undefined
   function returnToChat() {
-    setFilesView({ key, open: false })
+    fileNavigation.current++
+    setFilesView(view => ({ ...view, open: false }))
     requestAnimationFrame(() => filesTrigger.current?.focus({ preventScroll: true }))
   }
   const { branding } = useBranding()
@@ -945,12 +982,13 @@ export function DeviceConnectionPage({
                 <h2 title={title}>{title}</h2>
                 {channel?.download && (
                   <Button ref={filesTrigger} variant="ghost" size="sm" className="ml-auto" aria-expanded={filesOpen}
-                    title="工作区文件" onClick={() => setFilesView({ key, open: true })}>
+                    title="工作区文件" onClick={() => showFiles(filesView.key === key ? filesView.target : undefined)}>
                     <HugeiconsIcon icon={Folder01Icon} size={15} aria-hidden="true" />文件
                   </Button>
                 )}
               </header>
               <DeviceConversation
+                fileActions={fileActions}
                 renderComposer={composer}
                 cwd={index?.sessions.find((s) => s.id === session)?.cwd}
                 onTrust={config?.mode && config.mode !== "bypassPermissions" ? () => changeOption({ mode: "bypassPermissions" }, true) : undefined}
@@ -1010,6 +1048,7 @@ export function DeviceConnectionPage({
         </section>
         {filesMounted && channel?.download && (
           <DeviceFilesPanel key={key} session={session} channel={channel}
+            target={filesView.target} onTarget={showFiles} fileActions={fileActions}
             open={filesOpen} download={channel.download} onReturnToChat={returnToChat} />
         )}
       </div>

@@ -20,6 +20,7 @@ import { DeviceReplyActivity } from "./device-reply-activity"
 import { DeviceQuestionCard } from "./device-question-card"
 import { DevicePermissionCard } from "./device-permission-card"
 import { ChatMessage } from "./device-chat-message"
+import type { ChatFileActions } from "./device-chat-files"
 import type { DeviceChannel } from "@/lib/device-connection"
 import type { MessageQuote } from "@/lib/device-message-quotes"
 import {
@@ -35,6 +36,7 @@ import {
 const noInteractions = () => () => {}
 
 export function DeviceConversation({
+  fileActions,
   channel,
   session,
   cwd = "",
@@ -47,6 +49,7 @@ export function DeviceConversation({
   renderComposer,
 }: {
   channel?: DeviceChannel
+  fileActions?: ChatFileActions
   session: string
   cwd?: string
   onTrust?: () => Promise<void>
@@ -94,6 +97,13 @@ export function DeviceConversation({
   useEffect(() => {
     if (!interaction?.error) interaction?.load?.()
   }, [interaction])
+  const deliveryHosts = useMemo(() => {
+    const hosts = new Map<string, string>()
+    for (const m of messages) {
+      if (m.turnId && m.role === "assistant" && m.parts.some(p => !["error", "history_notice", "compaction"].includes(p.type))) hosts.set(m.turnId, m.id)
+    }
+    return hosts
+  }, [messages])
   const activity = live && !error ? replyActivity(status, messages.at(-1)) : ""
   const remember = useCallback(() => {
     const el = timeline.current
@@ -301,6 +311,8 @@ export function DeviceConversation({
                     )}
                   <ChatMessage
                     message={m}
+                    fileActions={live ? fileActions : undefined}
+                    showDelivery={!!m.turnId && deliveryHosts.get(m.turnId) === m.id}
                     onReuse={onReuse}
                     onQuote={onQuote}
                     active={
