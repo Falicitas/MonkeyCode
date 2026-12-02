@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { ArrowDown } from "lucide-react"
 import { DeviceReplyActivity } from "./device-reply-activity"
 import { ChatMessage } from "./device-chat-message"
+import type { ChatFileActions } from "./device-chat-files"
 import type { DeviceChannel } from "@/lib/device-connection"
 import type { MessageQuote } from "@/lib/device-message-quotes"
 import {
@@ -30,6 +31,7 @@ import {
 } from "@/lib/device-workspace"
 
 export function DeviceConversation({
+  fileActions,
   channel,
   session,
   onReady,
@@ -39,6 +41,7 @@ export function DeviceConversation({
   renderComposer,
 }: {
   channel?: DeviceChannel
+  fileActions?: ChatFileActions
   session: string
   onReady: (
     channel: DeviceChannel,
@@ -75,6 +78,13 @@ export function DeviceConversation({
     busy = useRef(false)
   const anchor = useRef<{ row: HTMLElement; top: number } | null>(null)
   const live = !!channel && synced === channel
+  const deliveryHosts = useMemo(() => {
+    const hosts = new Map<string, string>()
+    for (const m of messages) {
+      if (m.turnId && m.role === "assistant" && m.parts.some(p => !["error", "history_notice", "compaction"].includes(p.type))) hosts.set(m.turnId, m.id)
+    }
+    return hosts
+  }, [messages])
   const activity = live && !error ? replyActivity(status, messages.at(-1)) : ""
   const remember = useCallback(() => {
     const el = timeline.current
@@ -282,6 +292,8 @@ export function DeviceConversation({
                     )}
                   <ChatMessage
                     message={m}
+                    fileActions={live ? fileActions : undefined}
+                    showDelivery={!!m.turnId && deliveryHosts.get(m.turnId) === m.id}
                     onReuse={onReuse}
                     onQuote={onQuote}
                     active={
