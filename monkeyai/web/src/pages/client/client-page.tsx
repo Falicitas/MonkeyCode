@@ -292,8 +292,8 @@ function Workspace({ user }: { user: string }) {
     )
   return (
     <main className="workspace-device-shell fixed inset-0 grid grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden bg-muted p-4">
-      <Card className="max-h-full w-full min-w-0 max-w-lg overflow-y-auto overscroll-contain p-0">
-        <CardContent className="min-w-0 gap-6 p-6 sm:p-8">
+      <Card className="max-h-full w-full min-w-0 max-w-lg py-6 sm:py-8">
+        <CardContent className="min-h-0 min-w-0 gap-6 overflow-y-auto overscroll-contain px-6 sm:px-8 [scrollbar-width:thin] [scrollbar-color:color-mix(in_oklab,var(--foreground)_22%,transparent)_transparent]">
           <header className="flex flex-col items-center gap-2 text-center">
             <BrandLogo
               alt={branding.product_name}

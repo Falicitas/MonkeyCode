@@ -54,19 +54,28 @@
   0%, 18%, 82%, 100% { left: 32%; }
   50% { left: 48%; }
 }
+.dc-editor:not(:has(.dq-quotes)) {
+  /* 把部分输入留白移到滚动区域外，让滑块避开外框圆角。 */
+  --dc-scroll-top: 14px;
+  padding-top: var(--dc-scroll-top);
+}
 .dw-composer .dc-editor > textarea {
-  padding: 20px calc(var(--composer-inset) + 2rem) 8px var(--composer-inset);
-  min-height: calc(3.2em + 28px);
+  width: calc(100% - 4px);
+  padding: calc(20px - var(--dc-scroll-top, 0px)) calc(var(--composer-inset) + 2rem - 4px) 8px var(--composer-inset);
+  min-height: calc(3.2em + 28px - var(--dc-scroll-top, 0px));
+  max-height: calc(min(26vh, 220px) - var(--dc-scroll-top, 0px));
   font-size: 16px;
   line-height: 1.6;
   color: var(--foreground);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
 }
 .dw-composer .dc-editor > textarea::placeholder {
   color: var(--muted-foreground);
 }
 @media (max-width: 640px) {
   .dw-home .dw-composer .dc-editor > textarea {
-    padding-top: 14px;
+    padding-top: calc(14px - var(--dc-scroll-top, 0px));
     font-size: 14px;
   }
 }
