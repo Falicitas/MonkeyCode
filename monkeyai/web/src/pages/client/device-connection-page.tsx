@@ -18,6 +18,7 @@ import {
   type DeviceChannel,
 } from "@/lib/device-connection"
 import {
+  createDeviceProject,
   createSession,
   readHistory,
   directory,
@@ -40,10 +41,13 @@ import {
 import { sidebarCompletions } from "@/lib/device-sidebar-completions"
 import {
   applySidebarAction,
+  createDeviceFolder,
   readSidebarFolder,
   type SidebarAction,
 } from "@/lib/device-sidebar-actions"
 import { DeviceComposer } from "./device-composer"
+import { WorkspaceControl } from "./composer-controls"
+import { DeviceProjectDialog } from "./device-project-dialog"
 import {
   configureComposer,
   type ComposerChoice,
@@ -180,6 +184,7 @@ export function DeviceConnectionPage({
     files = [],
     pending,
     destination = project,
+    folder = "",
   } = drafts.read(key)
   const editor = useRef<HTMLTextAreaElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
@@ -194,6 +199,11 @@ export function DeviceConnectionPage({
   const [menuBusy, setMenuBusy] = useState(false)
   const [menuError, setMenuError] = useState("")
   const [menuNotice, setMenuNotice] = useState("")
+  const [projectDialog, setProjectDialog] = useState<{
+    source: "sidebar" | "composer" | "folder"
+    channel: DeviceChannel
+    key: string
+  } | null>(null)
   const activePage = useRef({ session, project })
   useEffect(() => {
     activePage.current = { session, project }
@@ -394,6 +404,7 @@ export function DeviceConnectionPage({
   function select(id: string, p = "") {
     setMenu(false)
     if (id && id === session) return
+    if (!id) drafts.openProject(draftKey(user, machine, "", p))
     configRequest.current = null
     setConfiguring(false)
     // 新建页的执行权限只针对本次任务，不带到下一个项目或下一次新建。
@@ -574,13 +585,14 @@ export function DeviceConnectionPage({
     const uploaded: UploadedFile[] = []
     try {
       if (!id) {
-        id = await createSession(channel, selectedProject, newChoice, selection)
+        id = await createSession(channel, selectedProject, newChoice, selection, folder)
         target = draftKey(user, machine, id, "")
         drafts.update(target, { text: draft, files })
         drafts.update(key, {
           text: "",
           files: undefined,
           destination: undefined,
+          folder: undefined,
         })
         // 离开设备页后，迟到的建会话回执不能把用户导航回来。
         if (current.current === channel) select(id)
@@ -663,6 +675,15 @@ export function DeviceConnectionPage({
     requestAnimationFrame(() => filesTrigger.current?.focus({ preventScroll: true }))
   }
   const { branding } = useBranding()
+  function openProjectDialog(source: "sidebar" | "composer" | "folder") {
+    if (!channel?.canWrite || current.current !== channel || sending || menuBusy) return
+    setProjectDialog({ source, channel, key })
+  }
+  function startProjectDraft(id?: string) {
+    focusAfterDrawer.current = isMobile
+    select("", id)
+    focusComposer((n) => n + 1)
+  }
   const nav = (
     <DeviceNavigation
       remoteConnection={
@@ -676,11 +697,8 @@ export function DeviceConnectionPage({
           busy={sending || menuBusy}
         />
       }
-      onNewSession={(p) => {
-        focusAfterDrawer.current = isMobile
-        select("", p)
-        focusComposer((n) => n + 1)
-      }}
+      onNewSession={startProjectDraft}
+      onCreateProject={() => openProjectDialog("sidebar")}
       compact={!isMobile && collapsed}
       onToggle={() => (isMobile ? setMenu(false) : setCollapsed((v) => !v))}
       completed={badges && badges.ch === channel ? badges.ids : undefined}
@@ -719,7 +737,18 @@ export function DeviceConnectionPage({
       plan={liveReady?.plan}
       session={session}
       project={destination}
-      projects={index?.projects || []}
+      projectUnavailable={!!destination && (!selectedProject || selectedProject.missing)}
+      workspaceControl={!session && <WorkspaceControl
+        project={destination}
+        folder={folder}
+        projects={index?.projects ?? []}
+        loading={!index && !listError}
+        error={listError}
+        disabled={sending}
+        onProject={(id) => update({ destination: id, folder: undefined })}
+        onCreate={channel?.canWrite && !menuBusy ? () => openProjectDialog("composer") : undefined}
+        onPickFolder={channel?.canBrowseFolders && !menuBusy ? () => openProjectDialog("folder") : undefined}
+      />}
       controlsChannel={session ? liveReady?.ch : channel}
       choice={session ? config : newChoice}
       knownExperts={Array.from(
@@ -771,7 +800,6 @@ export function DeviceConnectionPage({
       }
       pending={sending ? undefined : pending}
       onDraft={(text) => update({ text })}
-      onProject={(destination) => update({ destination })}
       onSend={(selection) => void send(selection)}
       disabled={
         configuring ||
@@ -786,6 +814,42 @@ export function DeviceConnectionPage({
   )
   return (
     <main className="dw-shell">
+      {projectDialog && channel === projectDialog.channel && key === projectDialog.key && (
+        <DeviceProjectDialog
+          device={name}
+          pickOnly={projectDialog.source === "folder"}
+          initialFolder={selectedProject?.cwd ?? folder}
+          read={readFolder}
+          canBrowse={!!channel.canBrowseFolders}
+          createFolder={channel.canCreateFolders ? async (path, folderName) => {
+            if (current.current !== channel) throw new Error("设备连接已更换。")
+            const created = await createDeviceFolder(channel, user, machine, path, folderName)
+            if (current.current !== channel) throw new Error("设备连接已更换，请重新核对目录。")
+            return created
+          } : undefined}
+          onClose={() => setProjectDialog(null)}
+          onPick={(cwd) => {
+            const match = index?.projects.find((p) => p.cwd === cwd)
+            update({ destination: match?.id ?? "", folder: match ? undefined : cwd })
+          }}
+          onCreate={async (name, cwd) => {
+            if (current.current !== channel || !channel.canWrite) throw new Error("设备连接已更换。")
+            const created = await createDeviceProject(channel, name, cwd)
+            if (current.current !== channel) throw new Error("设备连接已更换，请重新核对项目列表。")
+            setIndex((prev) => ({
+              projects: [...(prev?.projects ?? []).filter((p) => p.id !== created.id), created],
+              sessions: prev?.sessions ?? [],
+            }))
+            refresh((n) => n + 1)
+            return created.id
+          }}
+          onCreated={(id) => {
+            if (activePage.current.session !== session || activePage.current.project !== project) return
+            if (projectDialog.source === "sidebar") startProjectDraft(id)
+            else update({ destination: id, folder: undefined })
+          }}
+        />
+      )}
       <div className="dw-body" data-files-open={filesOpen || undefined}>
         {!isMobile && (
           <aside className="dw-rail" data-compact={collapsed || undefined}>

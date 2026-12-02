@@ -147,12 +147,13 @@ export interface DeviceChannel {
   queue(sessionId: string): Promise<unknown>
   canBrowseFolders: boolean
   download?(sessionId: string, path: string): Promise<Blob>
+  canCreateFolders: boolean
   request(method: string, params?: Record<string, unknown>): Promise<unknown>
   history(sessionId: string, cursor?: string): Promise<unknown>
   listen(listener: SessionListener): () => void
 }
 
-function supportsFolders(result: Record<string, unknown>): boolean {
+function folderSupport(result: Record<string, unknown>) {
   const record = (v: unknown): v is Record<string, unknown> =>
     !!v && typeof v === "object"
   const caps = result.agentCapabilities
@@ -161,7 +162,7 @@ function supportsFolders(result: Record<string, unknown>): boolean {
     record(caps._meta) &&
     record(caps._meta.directories) &&
     caps._meta.directories.version === 1
-  )
+  ) ? caps._meta.directories : undefined
 }
 
 export function connectWorkspaceDevice(
@@ -306,6 +307,7 @@ export function connectWorkspaceDevice(
     },
     canWrite: grant.canControlSessions === true,
     canBrowseFolders: false,
+    canCreateFolders: false,
     fileGrant: grant.canUploadFiles === true,
     async upload(sessionId, file, progress) {
       if (
@@ -467,10 +469,12 @@ export function connectWorkspaceDevice(
               result.protocolVersion !== 1
             )
               return fail("设备协议版本不兼容。")
+            const folders = folderSupport(result)
             channel.canBrowseFolders =
               channel.canWrite &&
               grant.canReadFiles === true &&
-              supportsFolders(result)
+              !!folders
+            channel.canCreateFolders = channel.canBrowseFolders && grant.canUploadFiles === true && folders?.canCreate === true
             channel.quoteLimit = deviceQuoteLimit(result)
             const caps = "agentCapabilities" in result && result.agentCapabilities
             const links = isRecord(caps) && isRecord(caps._meta) && caps._meta.fileLinks
