@@ -1,5 +1,6 @@
 import type { DeviceChannel } from "./device-connection"
 import type { UploadedFile } from "./device-uploads"
+import { deliveredFiles, type ChatFile } from "./device-chat-files.ts"
 import {
   quoteFromMessage,
   sourceText,
@@ -41,10 +42,11 @@ export type Session = {
 export type ChatPart =
   | {
       type:
-        "text" | "thought" | "file" | "error" | "history_notice" | "compaction"
+        "text" | "thought" | "error" | "history_notice" | "compaction"
       text: string
       raw?: string
     }
+  | { type: "file"; text: string; file: ChatFile }
   | {
       type: "tool_call"
       id: string
@@ -57,6 +59,8 @@ export type ChatPart =
       truncated: boolean
     }
 export type Message = {
+  turnId?: string
+  delivered?: ChatFile[]
   text: string
   id: string
   role: "user" | "assistant"
@@ -266,6 +270,7 @@ export async function readHistory(
   )
     throw new Error("设备返回的会话消息无效。")
   const tools = record(page.toolCalls) ? page.toolCalls : {}
+  const byTurn = deliveredFiles(page.deliveries)
   const messages: Message[] = page.messages.map((m) => {
     if (
       !record(m) ||
@@ -298,8 +303,10 @@ export async function readHistory(
           text: str(part.reason) || "执行出错",
           raw: str(part.rawError),
         })
-      else if (type === "file")
-        parts.push({ type, text: str(part.name) || "附件" })
+      else if (type === "file") {
+        const title = str(part.name) || "附件", target = str(part.uri)
+        parts.push({ type, text: title, file: { id: target, title, target, fileRef: part.fileRef } })
+      }
       else if (type === "compaction")
         parts.push({ type, text: str(part.text) || "上下文压缩记录" })
       else if (type === "history_notice" && m.role === "assistant") continue
@@ -315,7 +322,10 @@ export async function readHistory(
         : undefined
     const source = m.parts.filter(record)
     const hasFiles = source.some((p) => p.type === "file")
+    const turnId = str(m.turnId), delivered = byTurn.get(turnId)
     return {
+      ...(turnId ? { turnId } : {}),
+      ...(m.role === "assistant" && delivered ? { delivered: [...delivered.values()] } : {}),
       quoteSource: quoteFromMessage(id, m, source),
       text: parts
         .flatMap((p) =>
