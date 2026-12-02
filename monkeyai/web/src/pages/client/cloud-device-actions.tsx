@@ -7,10 +7,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { CloudError, cloudMenuItems, cloudOperations, cloudRuntime, type CloudMenuAction, type Environment } from "@/lib/workspace-cloud"
 
 const names: Record<CloudMenuAction, string> = { details: "详情与操作记录", runtime: "版本更新", stop: "停止", delete: "删除" }
-const hints = {
-  stop: "停止后，正在运行的任务和连接会中断。持久目录会保留，已付费时段不退款。之后可以再次启动。",
-  delete: "删除后，任务和连接会中断，这台云电脑无法再次启动。持久目录会保留，容器系统层及其中的改动会删除。已付费时段不退款。",
-}
 const operationNames: Record<string, string> = { running: "启动", stopped: "停止", deleted: "删除" }
 const outcomes: Record<string, string> = { pending: "进行中", succeeded: "已完成", failed: "失败", superseded: "已被后续操作替代" }
 
@@ -62,8 +58,8 @@ function ReadPanel({ env, view, status, token }: { env: Environment; view: View;
   </>
 }
 
-export function CloudDeviceActions({ env, status, token, canChange }: { env: Environment; status: string; token?: string; canChange: boolean }) {
-  const [selected, select] = useState<CloudMenuAction | null>(null)
+export function CloudDeviceActions({ env, status, token, canChange, onStop }: { env: Environment; status: string; token?: string; canChange: boolean; onStop(opener: HTMLButtonElement | null): void }) {
+  const [selected, select] = useState<Exclude<CloudMenuAction, "stop"> | null>(null)
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const items = cloudMenuItems(env, canChange)
@@ -71,14 +67,17 @@ export function CloudDeviceActions({ env, status, token, canChange }: { env: Env
   return <>
     <DropdownMenu>
       <DropdownMenuTrigger ref={trigger} render={<Button type="button" variant="ghost" size="icon-sm" />} aria-label={"管理“" + env.name + "”"}><HugeiconsIcon icon={MoreHorizontalIcon} size={16} aria-hidden="true" /></DropdownMenuTrigger>
-      <DropdownMenuContent fadeOnly align="end" className="min-w-40">{items.map(item => <DropdownMenuItem key={item.action} disabled={item.disabled} onClick={() => { select(item.action); setOpen(true) }}>{names[item.action]}</DropdownMenuItem>)}</DropdownMenuContent>
+      <DropdownMenuContent fadeOnly align="end" className="min-w-40">{items.map(item => <DropdownMenuItem key={item.action} disabled={item.disabled} onClick={() => {
+        if (item.action === "stop") { onStop(trigger.current); return }
+        select(item.action); setOpen(true)
+      }}>{names[item.action]}</DropdownMenuItem>)}</DropdownMenuContent>
     </DropdownMenu>
     <Dialog open={open && available} onOpenChange={setOpen} onOpenChangeComplete={value => { if (!value) { setOpen(false); select(null) } }}>
       {selected && (selected === "details" || selected === "runtime" ? <DialogContent closeLabel="关闭" finalFocus={trigger} className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[30rem]">
         <ReadPanel key={selected} env={env} view={selected} status={status} token={token} />
       </DialogContent> : <DialogContent closeLabel="关闭" finalFocus={trigger}><DialogHeader>
-        <DialogTitle className="break-words pe-8">{names[selected]}“{env.name}”？</DialogTitle><DialogDescription>{hints[selected]}</DialogDescription>
-      </DialogHeader><DialogFooter><Button variant="outline" onClick={() => setOpen(false)}>关闭</Button><Button disabled variant={selected === "delete" ? "destructive" : "default"}>{names[selected]}</Button></DialogFooter></DialogContent>)}
+        <DialogTitle className="break-words pe-8">删除“{env.name}”？</DialogTitle><DialogDescription>删除后，任务和连接会中断，这台云电脑无法再次启动。持久目录会保留，容器系统层及其中的改动会删除。已付费时段不退款。</DialogDescription>
+      </DialogHeader><DialogFooter><Button variant="outline" onClick={() => setOpen(false)}>关闭</Button><Button disabled variant="destructive">删除</Button></DialogFooter></DialogContent>)}
     </Dialog>
   </>
 }
