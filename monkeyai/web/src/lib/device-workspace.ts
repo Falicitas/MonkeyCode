@@ -151,6 +151,15 @@ const actionLabels: Record<string, string> = {
   StructuredOutput: "整理结果",
   ExecuteCode: "运行程序",
 }
+export function deviceToolAction(name: string, input?: unknown): string | undefined {
+  if (!Object.hasOwn(actionLabels, name)) return
+  const action = actionLabels[name]
+  if (record(input) && input.run_in_background === true) {
+    if (action === "执行命令") return "后台运行命令"
+    if (action === "委派任务") return "后台委派任务"
+  }
+  return action
+}
 export function replyActivity(status: string, last?: Message): string {
   if (status !== "running") return ""
   const parts =
@@ -164,15 +173,7 @@ export function replyActivity(status: string, last?: Message): string {
     }
   }
   if (tool?.type === "tool_call") {
-    let action = Object.hasOwn(actionLabels, tool.name)
-      ? actionLabels[tool.name]
-      : "调用工具"
-    if (
-      record(tool.input) &&
-      tool.input.run_in_background === true &&
-      (action === "执行命令" || action === "委派任务")
-    )
-      action = action === "执行命令" ? "后台运行命令" : "后台委派任务"
+    const action = deviceToolAction(tool.name, tool.input) ?? "调用工具"
     return "正在" + action + "…"
   }
   const tail = parts.at(-1)

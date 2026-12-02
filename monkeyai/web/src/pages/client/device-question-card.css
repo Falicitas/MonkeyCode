@@ -131,7 +131,7 @@ html [data-interaction='question'].question-card [data-slot='button'].question-s
   box-shadow: none;
 }
 
-.dc-latest[data-pending-question] {
+.dc-latest[data-pending-interaction] {
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -139,19 +139,19 @@ html [data-interaction='question'].question-card [data-slot='button'].question-s
   color: var(--foreground);
   box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.3);
 }
-.dc-latest[data-pending-question]:not(:disabled):is(:hover, :active) {
+.dc-latest[data-pending-interaction]:not(:disabled):is(:hover, :active) {
   background-color: color-mix(in srgb, var(--background) 76%, var(--foreground));
 }
-:root:not(.dark):not([data-theme]) .dc-latest[data-pending-question] {
+:root:not(.dark):not([data-theme]) .dc-latest[data-pending-interaction] {
   background: color-mix(in srgb, var(--background) 96%, var(--foreground));
 }
-:root:not(.dark):not([data-theme]) .dc-latest[data-pending-question]:not(:disabled):is(:hover, :active) {
+:root:not(.dark):not([data-theme]) .dc-latest[data-pending-interaction]:not(:disabled):is(:hover, :active) {
   background-color: color-mix(in srgb, var(--background) 92%, var(--foreground));
 }
-.dc-latest[data-pending-question]:focus-visible {
+.dc-latest[data-pending-interaction]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.dc-latest[data-pending-question] {
+.dc-latest[data-pending-interaction] {
   padding-inline: 14px;
 }

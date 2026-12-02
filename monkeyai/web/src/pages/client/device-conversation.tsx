@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button"
 import { ArrowDown } from "lucide-react"
 import { DeviceReplyActivity } from "./device-reply-activity"
 import { DeviceQuestionCard } from "./device-question-card"
+import { DevicePermissionCard } from "./device-permission-card"
 import { ChatMessage } from "./device-chat-message"
 import type { DeviceChannel } from "@/lib/device-connection"
 import type { MessageQuote } from "@/lib/device-message-quotes"
@@ -31,11 +32,14 @@ import {
   type SessionSnapshot,
 } from "@/lib/device-workspace"
 
-const noQuestions = () => () => {}
+const noInteractions = () => () => {}
 
 export function DeviceConversation({
   channel,
   session,
+  cwd = "",
+  onTrust,
+  trustDisabled,
   onReady,
   onReuse,
   onQuote,
@@ -44,6 +48,9 @@ export function DeviceConversation({
 }: {
   channel?: DeviceChannel
   session: string
+  cwd?: string
+  onTrust?: () => Promise<void>
+  trustDisabled?: boolean
   onReady: (
     channel: DeviceChannel,
     session: string,
@@ -79,11 +86,14 @@ export function DeviceConversation({
     busy = useRef(false)
   const anchor = useRef<{ row: HTMLElement; top: number } | null>(null)
   const live = !!channel && synced === channel
-  const inbox = channel?.canWrite ? channel.questions : undefined
-  const question = useSyncExternalStore(inbox?.subscribe ?? noQuestions, () => inbox?.current(session))
+  const inbox = channel?.canWrite ? channel.interactions : undefined
+  const interaction = useSyncExternalStore(inbox?.subscribe ?? noInteractions, () => inbox?.current(session))
+  const question = interaction?.kind === "question" ? interaction : undefined
+  const permission = interaction?.kind === "permission" ? interaction : undefined
+  const pendingLabel = permission ? "有操作待确认 · 前往处理" : question ? "有问题待回答 · 前往回答" : undefined
   useEffect(() => {
-    if (!question?.error) question?.load?.()
-  }, [question])
+    if (!interaction?.error) interaction?.load?.()
+  }, [interaction])
   const activity = live && !error ? replyActivity(status, messages.at(-1)) : ""
   const remember = useCallback(() => {
     const el = timeline.current
@@ -156,7 +166,7 @@ export function DeviceConversation({
     else if (saved?.row.isConnected)
       el.scrollTop += saved.row.getBoundingClientRect().top - saved.top
     anchor.current = null
-  }, [messages, question])
+  }, [messages, interaction])
   const earlier = useCallback(async () => {
     if (!live || !channel || !older || busy.current) return
     const current = generation.current
@@ -267,7 +277,7 @@ export function DeviceConversation({
               </button>
             </div>
           )}
-          {!error && !question && !messages.some((m) => m.parts.length) && (
+          {!error && !interaction && !messages.some((m) => m.parts.length) && (
             <p className="text-center text-sm text-muted-foreground">
               {synced
                 ? "这条会话还没有可显示的消息。"
@@ -310,9 +320,10 @@ export function DeviceConversation({
               {channel ? "正在同步会话…" : "连接已断开，显示上次同步的记录。"}
             </p>
           )}
+          {permission && <DevicePermissionCard key={permission.key} ask={permission} cwd={cwd} onTrust={onTrust} trustDisabled={trustDisabled} />}
           {question && <DeviceQuestionCard key={question.key} ask={question} atBottom={!away} />}
-          {(activity || question) && (
-            <DeviceReplyActivity label={activity} last={messages.at(-1)} awaitingAnswer={!!question} />
+          {(activity || interaction) && (
+            <DeviceReplyActivity label={activity} last={messages.at(-1)} awaiting={interaction?.kind} />
           )}
           {sessionError && (
             <Alert variant="destructive" className="mr-12 w-auto">
@@ -324,11 +335,11 @@ export function DeviceConversation({
       </div>
       {away && (
         <Button
-          size={question ? "sm" : "icon-lg"}
+          size={pendingLabel ? "sm" : "icon-lg"}
           variant="ghost"
-          aria-label={question ? "有问题待回答 · 前往回答" : "回到最新消息"}
-          title={question ? "有问题待回答 · 前往回答" : "回到最新消息"}
-          data-pending-question={question ? "" : undefined}
+          aria-label={pendingLabel ?? "回到最新消息"}
+          title={pendingLabel ?? "回到最新消息"}
+          data-pending-interaction={interaction?.kind}
           className="dc-latest absolute bottom-3.5 left-1/2 -translate-x-1/2 rounded-full"
           onClick={() => {
             const el = timeline.current
@@ -339,7 +350,7 @@ export function DeviceConversation({
             }
           }}
         >
-          {question ? <><HugeiconsIcon icon={ArrowDown02Icon} size={16} aria-hidden="true" />有问题待回答 · 前往回答</> : <ArrowDown aria-hidden="true" />}
+          {pendingLabel ? <><HugeiconsIcon icon={ArrowDown02Icon} size={16} aria-hidden="true" />{pendingLabel}</> : <ArrowDown aria-hidden="true" />}
         </Button>
       )}
     </div>
