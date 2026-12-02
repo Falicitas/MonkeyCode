@@ -1,5 +1,6 @@
 import { validMachineId, type DeviceGrant } from "./workspace-oauth"
 import { deviceQuoteLimit } from "./device-message-quotes"
+import { createDeviceQuestions } from "./device-questions"
 import {
   uploadFile,
   uploadLimits,
@@ -134,6 +135,7 @@ type SessionListener = (
   params: Record<string, unknown>
 ) => void
 export interface DeviceChannel {
+  questions: Pick<ReturnType<typeof createDeviceQuestions>, "current" | "subscribe">
   models(): Promise<ChatModel[]>
   canWrite: boolean
   quoteLimit?: number
@@ -187,6 +189,7 @@ export function connectWorkspaceDevice(
     clearTimeout(timer)
     clearTimeout(renewal)
     listeners.clear()
+    questions.clear()
     for (const p of pending.values())
       p.reject(new Error("设备连接已中断，请先核对会话记录。"))
     pending.clear()
@@ -232,15 +235,15 @@ export function connectWorkspaceDevice(
         pending.delete(id)
       }
     })
-  async function readSession(method: string, params: Record<string, unknown>) {
+  async function readDevice(route: "session" | "interaction", method: string, params: Record<string, unknown>, readSignal = signal) {
     const response = await fetch(
-      "/api/v1/endpoints/" + machine + "/proxy/read/session",
+      "/api/v1/endpoints/" + machine + "/proxy/read/" + route,
       {
         method: "POST",
         credentials: "omit",
         cache: "no-store",
         redirect: "error",
-        signal,
+        signal: readSignal,
         headers: {
           Authorization: "Bearer " + ticket,
           "Content-Type": "application/json",
@@ -254,12 +257,21 @@ export function connectWorkspaceDevice(
         "会话读取未获许可。请检查设备授权，以及服务端是否允许当前工作台来源。"
       )
     if (!response.ok || body?.error)
-      throw new Error(body?.error?.message || "无法读取会话消息。")
+      throw new Error(body?.error?.message || (route === "interaction" ? "未能读取问题。" : "无法读取会话消息。"))
     if (body?.target?.machineId !== machine || body.target.userId !== user)
       throw new Error("设备返回的会话与当前目标不符。")
     return body.result
   }
+  const questions = createDeviceQuestions({
+    read: (reference, readSignal) => readDevice("interaction", "_monkeyai/session/interaction/get", reference, readSignal),
+    request,
+    reply(id, result) {
+      if (signal.aborted || socket?.readyState !== WebSocket.OPEN) throw new Error("设备连接已中断。")
+      socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }))
+    },
+  })
   const channel: DeviceChannel = {
+    questions,
     async models() {
       const models: ChatModel[] = []
       for (let page = 1, seen = 0; ; page++) {
@@ -364,13 +376,13 @@ export function connectWorkspaceDevice(
       }
     },
     queue(sessionId) {
-      return readSession("_monkeyai/session/queue", {
+      return readDevice("session", "_monkeyai/session/queue", {
         sessionId,
         action: "get",
       })
     },
     async history(sessionId, cursor) {
-      const page = await readSession("_monkeyai/session/messages", {
+      const page = await readDevice("session", "_monkeyai/session/messages", {
         sessionId,
         limit: 30,
         ...(cursor ? { cursor, direction: "older" } : {}),
@@ -416,8 +428,9 @@ export function connectWorkspaceDevice(
         }
         if (msg?.jsonrpc !== "2.0") return
         if (typeof msg.method === "string") {
-          // 本页不处理工具审批或宿主能力请求，绝不默认放行。
-          if (msg.id != null)
+          if (msg.id != null) {
+            if (channel.canWrite && questions.receive(msg.id, msg.method, msg.params)) return
+            // 提问不等于授权；审批与未实现的宿主请求仍不放行。
             ws.send(
               JSON.stringify({
                 jsonrpc: "2.0",
@@ -425,9 +438,11 @@ export function connectWorkspaceDevice(
                 error: { code: -32601, message: "Method not supported" },
               })
             )
-          else if (typeof msg.params?.sessionId === "string")
+          } else if (typeof msg.params?.sessionId === "string") {
+            if (msg.method === "_monkeyai/session/request_cancelled") questions.cancel(msg.params)
             for (const fn of listeners)
               fn(msg.method, msg.params.sessionId, msg.params)
+          }
           return
         }
         const p = pending.get(msg.id)
@@ -454,6 +469,7 @@ export function connectWorkspaceDevice(
               historyHTTP: true,
               messageSnapshots: true,
               historyRefresh: true,
+              ...(channel.canWrite && { interactionReplies: true, interactionHTTP: true }),
             },
           },
           clientInfo: { name: "monkeyai-web", version: "0.0.1" },
