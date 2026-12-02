@@ -10,7 +10,8 @@ export type Environment = {
   desired: string
   generation: number
   observed_generation: number
-  spec?: { runtime_package?: { architecture?: string } }
+  spec?: { runtime_package?: { architecture?: string }; resource?: { cpu_millis: number; memory_bytes: number } }
+  runtime_version?: string
   creationFailed?: boolean
   billing_stop_reason?: string
 }
@@ -19,6 +20,27 @@ export type Specification = {
   version: number
   cpu_millis: number
   memory_bytes: number
+}
+
+export function environmentState(env: Environment) {
+  if (env.observed_generation === env.generation && (env.phase === env.desired || env.phase === "failed")) return env.phase
+  return env.desired === "running" ? "starting" : env.desired === "stopped" ? "stopping" : "deleting"
+}
+
+export type CloudMenuAction = "details" | "runtime" | "stop" | "delete"
+
+export function cloudMenuItems(env: Environment, canChange: boolean) {
+  const state = environmentState(env)
+  const removed = env.desired === "deleted"
+  const items: { action: CloudMenuAction; disabled: boolean }[] = []
+  if (state === "deleted") return items
+  items.push({ action: "details", disabled: false })
+  if (!removed) {
+    items.push({ action: "runtime", disabled: false })
+    if (state !== "stopped") items.push({ action: "stop", disabled: !canChange })
+  }
+  if (!removed || state === "failed") items.push({ action: "delete", disabled: !canChange })
+  return items
 }
 type Image = {
   id: string
@@ -119,6 +141,19 @@ async function items<T extends { id: string }>(
     if (!paged || data.items.length < 100) return [...result.values()]
   }
 }
+type CloudOperation = { id: string; desired: string; kind?: string; status: string; created_at: string; target_version?: string }
+export async function cloudOperations(token: string, id: string, page: number, signal: AbortSignal): Promise<CloudOperation[]> {
+  const data = await request(token, "environments/" + encodeURIComponent(id) + "/operations?page=" + page + "&page_size=20", signal)
+  if (data.page !== page || !Array.isArray(data.items)) throw new Error("无法读取操作记录，请重试。")
+  return data.items
+}
+
+export function cloudRuntime(token: string, id: string, signal: AbortSignal): Promise<{
+  current_version: string; latest_version: string; update_available: boolean; can_update: boolean; reason?: string; operation?: CloudOperation
+}> {
+  return request(token, "environments/" + encodeURIComponent(id) + "/runtime", signal)
+}
+
 export async function environments(
   token: string,
   signal: AbortSignal,

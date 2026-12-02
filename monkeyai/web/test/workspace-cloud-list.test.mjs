@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  cloudMenuItems,
+  cloudOperations,
+  cloudRuntime,
   environments,
   workspaceDeviceList,
 } from "../src/lib/workspace-cloud.ts"
@@ -23,6 +26,41 @@ const endpoint = {
   arch: "arm64",
   status: "online",
 }
+
+test("云电脑菜单按确认状态决定显示项，只读或忙碌时只禁用变更项", () => {
+  const all = ["details", "runtime", "stop", "delete"]
+  const cases = [
+    ["running", "running", 2, all], ["running", "starting", 1, all],
+    ["stopped", "running", 1, all], ["stopped", "stopped", 1, all],
+    ["stopped", "stopped", 2, ["details", "runtime", "delete"]],
+    ["stopped", "failed", 2, all], ["deleted", "running", 1, ["details"]],
+    ["deleted", "failed", 1, ["details"]], ["deleted", "failed", 2, ["details", "delete"]],
+    ["deleted", "deleted", 2, []],
+  ]
+  for (const [desired, phase, observed_generation, visible] of cases) {
+    const device = { ...env, desired, phase, observed_generation, generation: 2 }
+    for (const canChange of [true, false]) {
+      const menu = cloudMenuItems(device, canChange)
+      assert.deepEqual(menu.map(item => item.action), visible)
+      assert.deepEqual(menu.filter(item => item.disabled).map(item => item.action), canChange ? [] : visible.filter(key => key === "stop" || key === "delete"))
+    }
+  }
+})
+
+test("打开操作记录和版本信息只读取所选实例，不提交变更", async t => {
+  const paths = []
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    assert.equal(init.method ?? "GET", "GET")
+    assert.equal(init.body, undefined)
+    assert.equal(init.headers.Authorization, "Bearer fixture")
+    paths.push(path)
+    return Response.json(path.endsWith("/runtime") ? { current_version: "1", latest_version: "2", update_available: true, can_update: false } : { page: 2, items: [] })
+  })
+  const signal = new AbortController().signal
+  assert.deepEqual(await cloudOperations("fixture", "env-a", 2, signal), [])
+  assert.equal((await cloudRuntime("fixture", "env-a", signal)).latest_version, "2")
+  assert.deepEqual(paths, ["/api/v1/environments/env-a/operations?page=2&page_size=20", "/api/v1/environments/env-a/runtime"])
+})
 
 test("申请、绑定设备和就绪始终使用同一张卡片和同一套计数", () => {
   const pending = workspaceDeviceList([], [env])
