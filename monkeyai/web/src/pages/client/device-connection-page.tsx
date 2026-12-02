@@ -349,19 +349,24 @@ export function DeviceConnectionPage({
     (index?.sessions.find((s) => s.id === session)?.revision === 0
       ? 0
       : undefined)
-  async function changeOption(change: { mode: string } | { expertId: string }) {
+  async function changeOption(change: { mode: string } | { expertId: string }, fromApproval = false) {
     if (
       lock.current ||
       configRequest.current ||
       !channel?.canWrite ||
       current.current !== channel
-    )
+    ) {
+      if (fromApproval) throw new Error("当前无法更改会话设置。")
       return
+    }
     if (!session) {
       setNewOptions({ key, value: { ...newChoice, ...change } })
       return
     }
-    if (!liveReady || revisionSeen === undefined) return
+    if (!liveReady || revisionSeen === undefined) {
+      if (fromApproval) throw new Error("尚未同步会话设置。")
+      return
+    }
     const request = Symbol()
     configRequest.current = request
     const isCurrent = () =>
@@ -371,6 +376,7 @@ export function DeviceConnectionPage({
     try {
       await configureComposer(channel, session, revisionSeen, change)
     } catch (e) {
+      if (fromApproval) throw e
       if (isCurrent()) setNotice(reason(e))
     } finally {
       try {
@@ -946,6 +952,9 @@ export function DeviceConnectionPage({
               </header>
               <DeviceConversation
                 renderComposer={composer}
+                cwd={index?.sessions.find((s) => s.id === session)?.cwd}
+                onTrust={config?.mode && config.mode !== "bypassPermissions" ? () => changeOption({ mode: "bypassPermissions" }, true) : undefined}
+                trustDisabled={configuring || sending || revisionSeen === undefined}
                 transcript={transcript}
                 onQuote={
                   channel?.canWrite &&

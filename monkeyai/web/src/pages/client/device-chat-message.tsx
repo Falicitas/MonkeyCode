@@ -260,7 +260,7 @@ function FooterAction({
     </Tooltip>
   )
 }
-function CopyText({
+export function CopyText({
   text,
   action = "复制消息",
 }: {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate as settle } from "node:timers/promises"
-import { createDeviceQuestions } from "../src/lib/device-questions.ts"
+import { createDeviceInteractions } from "../src/lib/device-interactions.ts"
 
 const direct = "_monkeyai/session/question"
 const reference = "_monkeyai/session/interaction/request"
@@ -49,7 +49,7 @@ function inbox(io = {}) {
   const replies = []
   return {
     replies,
-    box: createDeviceQuestions({
+    box: createDeviceInteractions({
       request: assert.fail,
       read: assert.fail,
       reply: (id, result) => replies.push([id, result]),
@@ -61,7 +61,7 @@ function inbox(io = {}) {
 test("直接投递按会话排队；真实选择和稍后回答用原 RPC ID 返回，不代答审批", async () => {
   const { box, replies } = inbox()
   assert.equal(box.receive(1, "session/request_permission", params), false)
-  assert.equal(box.receive(2, reference, { ...ref, kind: "permission" }), false)
+  assert.equal(box.receive(2, reference, { ...ref, kind: "unknown" }), false)
   assert.equal(box.receive(3, direct, { ...params, questions: [] }), false)
   box.receive("first", direct, params)
   box.receive(5, direct, { ...params, requestId: "q2" })
