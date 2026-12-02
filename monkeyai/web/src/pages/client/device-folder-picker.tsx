@@ -12,16 +12,26 @@ import {
 import type { FolderPage } from "@/lib/device-sidebar-actions"
 import type { ReadFolder } from "./device-sidebar-dialog"
 
+const createErrors: Record<string, string> = {
+  directory_name_invalid:
+    "请输入有效的文件夹名称，不能使用路径分隔符、. 或 ..。",
+  directory_exists: "此名称已被占用，请换一个名称。",
+  directory_permission_denied: "没有权限在此目录创建文件夹，请选择其他目录。",
+  directory_create_failed: "创建文件夹失败，请检查磁盘空间和目录权限。",
+}
+
 export function DeviceFolderPicker({
   device,
   initial,
   read,
+  createFolder,
   onFinish,
   returnFocus,
 }: {
   device: string
   initial: string
   read: ReadFolder
+  createFolder?: (path: string, name: string) => Promise<string>
   onFinish: (path: string | null) => void
   returnFocus?: RefObject<HTMLButtonElement | null>
 }) {
@@ -34,14 +44,23 @@ export function DeviceFolderPicker({
     revision?: string
   }>({ path: initial, offsets: [0] })
   const [page, setPage] = useState<FolderPage | null>(null)
+  const [roots, setRoots] = useState<FolderPage["roots"]>([])
+  const [folderName, setFolderName] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const creatingRef = useRef(false)
+  const newFolderButton = useRef<HTMLButtonElement>(null)
+  const [createError, setCreateError] = useState("")
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const busy = loading || creating
+  const currentDirectory = !!page && input === page.path
   useEffect(() => {
     let active = true
     void read(query.path, query.offsets.at(-1), query.revision)
       .then((next) => {
         if (!active) return
         setPage(next)
+        setRoots(next.roots.filter((root) => !root.home))
         setInput(next.path)
       })
       .catch((e: unknown) => {
@@ -56,6 +75,8 @@ export function DeviceFolderPicker({
     }
   }, [read, query])
   function browse(path: string, offsets = [0], revision?: string) {
+    setFolderName(null)
+    setCreateError("")
     setLoading(true)
     setPage(null)
     setInput(path)
@@ -63,14 +84,45 @@ export function DeviceFolderPicker({
     setQuery({ path, offsets, revision })
   }
   function finish(path: string | null) {
+    if (creatingRef.current) return
     selection.current = path
     setOpen(false)
+  }
+  function cancelCreate() {
+    if (creatingRef.current) return
+    setFolderName(null)
+    setCreateError("")
+    requestAnimationFrame(() => newFolderButton.current?.focus())
+  }
+  async function create() {
+    if (
+      !createFolder ||
+      !page ||
+      !currentDirectory ||
+      !folderName?.trim() ||
+      busy ||
+      creatingRef.current
+    )
+      return
+    creatingRef.current = true
+    setCreating(true)
+    setCreateError("")
+    try {
+      const created = await createFolder(page.path, folderName)
+      browse(created)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "创建文件夹失败。"
+      setCreateError(createErrors[message] ?? message)
+    } finally {
+      creatingRef.current = false
+      setCreating(false)
+    }
   }
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) setOpen(false)
+        if (!next && !creatingRef.current) setOpen(false)
       }}
       onOpenChangeComplete={(next) => {
         if (!next) onFinish(selection.current)
@@ -87,7 +139,7 @@ export function DeviceFolderPicker({
           className="flex gap-2"
           onSubmit={(event) => {
             event.preventDefault()
-            if (input && !loading) browse(input)
+            if (input && !busy && folderName === null) browse(input)
           }}
         >
           <Input
@@ -95,11 +147,15 @@ export function DeviceFolderPicker({
             placeholder="输入设备上的文件夹路径"
             autoComplete="off"
             spellCheck={false}
-            disabled={loading}
+            disabled={busy || folderName !== null}
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
-          <Button type="submit" variant="outline" disabled={loading || !input}>
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={busy || folderName !== null || !input}
+          >
             打开
           </Button>
         </form>
@@ -108,16 +164,29 @@ export function DeviceFolderPicker({
             type="button"
             size="sm"
             variant="outline"
-            disabled={loading}
+            disabled={busy}
             onClick={() => browse("")}
           >
             用户目录
           </Button>
+          {roots.map((root) => (
+            <Button
+              key={root.path}
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              title={root.path}
+              onClick={() => browse(root.path)}
+            >
+              {root.name}
+            </Button>
+          ))}
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={loading || !page?.parent}
+            disabled={busy || !page?.parent}
             onClick={() => page?.parent && browse(page.parent)}
           >
             上一级
@@ -126,12 +195,82 @@ export function DeviceFolderPicker({
             type="button"
             size="sm"
             variant="outline"
-            disabled={loading}
+            disabled={busy}
             onClick={() => browse(page?.path ?? query.path)}
           >
             刷新
           </Button>
+          <Button
+            ref={newFolderButton}
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={
+              busy || !createFolder || !currentDirectory || folderName !== null
+            }
+            title={
+              !createFolder
+                ? "当前设备不支持创建文件夹或未授予写入权限"
+                : undefined
+            }
+            onClick={() => setFolderName("")}
+          >
+            新建文件夹
+          </Button>
         </nav>
+        {folderName !== null && (
+          <form
+            className="grid gap-2"
+            aria-busy={creating}
+            onSubmit={(event) => {
+              event.preventDefault()
+              void create()
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return
+              event.stopPropagation()
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return
+              event.preventDefault()
+              cancelCreate()
+            }}
+          >
+            <div className="flex gap-2">
+              <Input
+                autoFocus
+                aria-label="文件夹名称"
+                placeholder="文件夹名称"
+                autoComplete="off"
+                spellCheck={false}
+                value={folderName}
+                disabled={creating}
+                onChange={(event) => {
+                  setFolderName(event.target.value)
+                  setCreateError("")
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={creating}
+                onClick={cancelCreate}
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                disabled={busy || !currentDirectory || !folderName.trim()}
+              >
+                {" "}
+                {creating ? "正在创建…" : "创建"}
+              </Button>
+            </div>
+            {createError && (
+              <p role="alert" className="text-sm text-destructive">
+                {createError}
+              </p>
+            )}
+          </form>
+        )}
         <div
           className="h-64 overflow-y-auto rounded-md border"
           aria-busy={loading}
@@ -152,6 +291,7 @@ export function DeviceFolderPicker({
                     type="button"
                     className="w-full truncate px-3 py-2 text-left hover:bg-accent"
                     title={entry.path}
+                    disabled={creating}
                     onClick={() => browse(entry.path)}
                   >
                     {entry.name}
@@ -171,7 +311,7 @@ export function DeviceFolderPicker({
             type="button"
             size="sm"
             variant="outline"
-            disabled={loading || query.offsets.length < 2}
+            disabled={busy || folderName !== null || query.offsets.length < 2}
             onClick={() =>
               browse(query.path, query.offsets.slice(0, -1), query.revision)
             }
@@ -185,7 +325,7 @@ export function DeviceFolderPicker({
             type="button"
             size="sm"
             variant="outline"
-            disabled={loading || page?.nextOffset == null}
+            disabled={busy || folderName !== null || page?.nextOffset == null}
             onClick={() => {
               if (page?.nextOffset != null)
                 browse(
@@ -199,12 +339,17 @@ export function DeviceFolderPicker({
           </Button>
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => finish(null)}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={creating}
+            onClick={() => finish(null)}
+          >
             取消
           </Button>
           <Button
             type="button"
-            disabled={loading || !page || input !== page.path}
+            disabled={busy || folderName !== null || !currentDirectory}
             onClick={() => {
               if (page && input === page.path) finish(page.path)
             }}

@@ -40,6 +40,7 @@ import {
 import { sidebarCompletions } from "@/lib/device-sidebar-completions"
 import {
   applySidebarAction,
+  createDeviceFolder,
   readSidebarFolder,
   type SidebarAction,
 } from "@/lib/device-sidebar-actions"
@@ -811,6 +812,12 @@ export function DeviceConnectionPage({
           initialFolder={selectedProject?.cwd ?? folder}
           read={readFolder}
           canBrowse={!!channel.canBrowseFolders}
+          createFolder={channel.canCreateFolders ? async (path, folderName) => {
+            if (current.current !== channel) throw new Error("设备连接已更换。")
+            const created = await createDeviceFolder(channel, user, machine, path, folderName)
+            if (current.current !== channel) throw new Error("设备连接已更换，请重新核对目录。")
+            return created
+          } : undefined}
           onClose={() => setProjectDialog(null)}
           onPick={(cwd) => {
             const match = index?.projects.find((p) => p.cwd === cwd)

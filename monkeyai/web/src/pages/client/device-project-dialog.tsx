@@ -32,6 +32,7 @@ export function DeviceProjectDialog({
   initialFolder,
   read,
   canBrowse,
+  createFolder,
   onClose,
   onPick,
   onCreate,
@@ -42,6 +43,7 @@ export function DeviceProjectDialog({
   initialFolder: string
   read: ReadFolder
   canBrowse: boolean
+  createFolder?: (path: string, name: string) => Promise<string>
   onClose: () => void
   onPick: (path: string) => void
   onCreate: (name: string, cwd: string) => Promise<string>
@@ -88,6 +90,7 @@ export function DeviceProjectDialog({
         device={device}
         initial={initialFolder}
         read={read}
+        createFolder={createFolder}
         onFinish={(path) => {
           if (path !== null) onPick(path)
           onClose()
@@ -197,6 +200,7 @@ export function DeviceProjectDialog({
           device={device}
           initial={cwd.trim()}
           read={read}
+          createFolder={createFolder}
           returnFocus={browseButton}
           onFinish={(path) => {
             if (path !== null) changeFolder(path, true)
