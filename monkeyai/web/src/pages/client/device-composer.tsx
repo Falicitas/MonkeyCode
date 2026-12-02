@@ -6,13 +6,14 @@ import {
   useState,
   useSyncExternalStore,
   type RefObject,
+  type ReactNode,
 } from "react"
 import { ArrowUp, LoaderCircle, Square } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Maximize01Icon, Minimize01Icon } from "@hugeicons/core-free-icons"
 import "./device-composer.css"
 import { Button } from "@/components/ui/button"
-import type { PlanStep, Project } from "@/lib/device-workspace"
+import type { PlanStep } from "@/lib/device-workspace"
 import type { DeviceChannel } from "@/lib/device-connection"
 import { DeviceQueue, type QueueDispatch } from "./device-queue"
 import { DeviceTaskPlan } from "./device-task-plan"
@@ -30,7 +31,6 @@ import { useDeviceModelCatalog } from "./use-device-model-catalog"
 import {
   ComposerTools,
   PermissionControl,
-  WorkspaceControl,
 } from "./composer-controls"
 import type { ComposerChoice } from "@/lib/device-composer-options"
 import { stopTarget, stopTurn, type Turn } from "@/lib/device-turn"
@@ -61,7 +61,8 @@ export function DeviceComposer({
   session,
   inputHistory,
   project,
-  projects,
+  projectUnavailable,
+  workspaceControl,
   controlsChannel,
   choice,
   knownExperts,
@@ -81,7 +82,6 @@ export function DeviceComposer({
   onViewSource,
   onRemoveQuote,
   onDraft,
-  onProject,
   onSend,
   disabled,
   sending,
@@ -95,7 +95,8 @@ export function DeviceComposer({
   session: string
   inputHistory?: readonly string[]
   project: string
-  projects: Project[]
+  projectUnavailable: boolean
+  workspaceControl: ReactNode
   controlsChannel?: DeviceChannel
   choice?: ComposerChoice
   knownExperts: string[]
@@ -115,7 +116,6 @@ export function DeviceComposer({
   onViewSource: (q: MessageQuote) => void
   onRemoveQuote: (id: string) => void
   onDraft: (text: string) => void
-  onProject: (id: string) => void
   onSend: (selection?: Selection) => void
   disabled: boolean
   sending: boolean
@@ -233,7 +233,6 @@ export function DeviceComposer({
   useEffect(() => {
     if (!mobile) input.current?.focus({ preventScroll: true })
   }, [session, project, mobile, focusRequest, input])
-  const selected = projects.find((p) => p.id === project)
   const hasPlan = !!plan?.length
   const running = turn?.status === "running" || !!activeDispatch
   const planActivity = activeDispatch
@@ -261,24 +260,17 @@ export function DeviceComposer({
   )
   const footer = (
     <div className={session ? "dc-composer-footer" : "dc-composer-footer dc-environment"}>
-      {!session && (
-        <WorkspaceControl
-          project={project}
-          projects={projects}
-          disabled={sending}
-          onProject={onProject}
-        />
-      )}
+      {!session && workspaceControl}
       <p
         id={hint}
         className="dw-footnote"
         data-browsing={!!browsing || undefined}
         data-warning={
-          (!session && !!project && (!selected || selected.missing)) ||
+          (!session && projectUnavailable) ||
           undefined
         }
       >
-        {!session && project && (!selected || selected.missing)
+        {!session && projectUnavailable
           ? "项目目录不可用，请选择其他工作区。"
           : browsing
             ? "历史 " +
@@ -613,7 +605,7 @@ export function DeviceComposer({
               configuring={configuring}
               running={turn?.status === "running"}
               onExpert={(expertId) => onOption({ expertId })}
-              showMention={!!session || (!!selected && !selected.missing)}
+              showMention={!!session || (!!project && !projectUnavailable)}
               fileHint={
                 onAuthorizeFiles
                   ? "添加附件（需授权）"

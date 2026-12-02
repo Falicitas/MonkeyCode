@@ -200,6 +200,17 @@ function readPlan(value: unknown): PlanStep[] {
   }
   return steps
 }
+function readProject(x: unknown): Project {
+  if (!record(x) || !str(x.id) || !str(x.cwd))
+    throw new Error("设备项目信息不完整。")
+  return { id: str(x.id), name: str(x.name) || str(x.cwd), cwd: str(x.cwd), missing: x.missing === true }
+}
+
+export async function createDeviceProject(ch: DeviceChannel, name: string, cwd: string) {
+  if (!ch.canWrite) throw new Error("当前设备连接为只读。")
+  return readProject(await ch.request("_monkeyai/projects/create", { name, cwd }))
+}
+
 export async function directory(ch: DeviceChannel) {
   const [p, s] = await Promise.all([
     ch.request("_monkeyai/projects/list"),
@@ -207,16 +218,7 @@ export async function directory(ch: DeviceChannel) {
   ])
   if (!Array.isArray(p) || !record(s) || !Array.isArray(s.sessions))
     throw new Error("设备返回的项目或会话列表无效。")
-  const projects: Project[] = p.map((x) => {
-    if (!record(x) || !str(x.id) || !str(x.cwd))
-      throw new Error("设备项目信息不完整。")
-    return {
-      id: str(x.id),
-      name: str(x.name) || str(x.cwd),
-      cwd: str(x.cwd),
-      missing: x.missing === true,
-    }
-  })
+  const projects = p.map(readProject)
   const sessions: Session[] = s.sessions.flatMap((x) => {
     if (!record(x) || !str(x.sessionId)) throw new Error("设备会话信息不完整。")
     const meta = record(x._meta) ? x._meta : {}
@@ -418,11 +420,13 @@ export async function createSession(
   ch: DeviceChannel,
   project?: Project,
   choice?: ComposerChoice,
-  selection?: Selection
+  selection?: Selection,
+  folder = ""
 ) {
   if (!ch.canWrite) throw new Error("需要会话控制授权。")
+  if (project?.missing) throw new Error("项目目录不可用，请选择其他工作区。")
   const value = await ch.request("session/new", {
-    cwd: project?.cwd || "",
+    cwd: project?.cwd ?? folder,
     mcpServers: [],
     _meta: {
       operationId: crypto.randomUUID(),
