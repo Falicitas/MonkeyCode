@@ -10,6 +10,9 @@ html [data-interaction='question'].question-card {
   border-radius: 16px;
   background: color-mix(in oklab, var(--foreground) 1.2%, var(--background));
   color: var(--foreground);
+  /* MiSans VF 的 Regular / Medium 轴值与网页默认字体不同。 */
+  font-family: "MiSans VF", "Noto Sans SC Variable", system-ui, sans-serif;
+  font-weight: 330;
   box-shadow: 0 2px 8px -6px rgb(0 0 0 / 0.12);
 }
 
@@ -17,25 +20,38 @@ html.dark [data-interaction='question'].question-card {
   background: color-mix(in oklab, var(--foreground) 6%, var(--background));
 }
 
-.question-card-icon { flex: none; margin-top: 4px; color: var(--muted-foreground); }
+.question-card-icon { flex: none; width: 18px; height: 18px; margin-top: 4px; color: var(--muted-foreground); }
 .question-card-content { display: flex; flex: 1; flex-direction: column; gap: 16px; min-width: 0; }
 .question-heading { display: flex; align-items: flex-start; gap: 12px; }
-.question-title { font-size: var(--text-sm, 0.875rem); outline: none; }
+.question-card .question-title { font-size: var(--text-sm, 0.875rem); font-weight: 380; outline: none; }
 .question-counter { flex: none; padding-top: 3px; color: var(--muted-foreground); font-size: var(--text-xs, 0.75rem); font-variant-numeric: tabular-nums; }
 html [data-interaction='question'].question-card .question-option {
   min-height: 38px;
   margin: 0 -8px;
+  gap: 12px;
+  padding: 8px;
+  font-weight: 330;
   border: 0;
   background: transparent;
   box-shadow: none;
 }
 html [data-interaction='question'].question-card .question-option :is([data-slot='radio-group-item'], [data-slot='checkbox']) {
+  flex: 0 0 18px;
   width: 18px;
   height: 18px;
   border: 1.5px solid var(--muted-foreground);
   background: transparent;
   box-shadow: none;
 }
+.question-option [data-slot='radio-group-indicator'] > span {
+  inset: 0;
+  width: 8px;
+  height: 8px;
+  margin: auto;
+  transform: none;
+  background: currentColor;
+}
+.question-option [data-slot='checkbox-indicator'] > svg { width: 14px; height: 14px; }
 html [data-interaction='question'].question-card .question-option :is([data-slot='radio-group-item'], [data-slot='checkbox'])[data-checked] {
   border-color: var(--primary);
   background: var(--primary);
@@ -67,6 +83,7 @@ html [data-interaction='question'].question-card .question-custom:focus-visible 
 .question-dot-current { background: var(--foreground); opacity: 1; }
 html [data-interaction='question'].question-card .question-actions [data-slot='button'] {
   height: 32px;
+  font-weight: 380;
   border-radius: 8px;
   box-shadow: none;
 }
@@ -75,6 +92,7 @@ html [data-interaction='question'].question-card .question-actions .question-nav
   padding: 0;
   border-radius: 50%;
 }
+.question-nav > svg { width: 16px; height: 16px; }
 html [data-interaction='question'].question-card .question-skip {
   margin-left: auto;
   padding: 0 8px;
@@ -106,6 +124,7 @@ html [data-interaction='question'].question-card [data-slot='button'].question-s
 
 html [data-interaction='question'].question-card [data-slot='button'].question-submit:disabled {
   opacity: 1;
+  background: var(--muted);
   background: color-mix(in oklab, var(--foreground) 14%, var(--background));
   color: var(--foreground);
   border-color: color-mix(in oklab, var(--foreground) 18%, transparent);
