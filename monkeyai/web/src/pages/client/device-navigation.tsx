@@ -611,7 +611,7 @@ export function DeviceNavigation({
                   regular.filter((s) => s.projectId === p.id)
                 )
               )}
-              {!projects.length && <button type="button" className="dw-row" disabled={blocked} onClick={onCreateProject}>添加项目</button>}
+              {!projects.length && <button type="button" className="dw-row" disabled={blocked} onClick={onCreateProject}>创建第一个项目</button>}
             </section>
             {Array.from(new Set(loose.map((s) => timeGroup(s)))).map(
               (group) => (
