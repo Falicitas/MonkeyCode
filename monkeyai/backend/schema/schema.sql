@@ -2332,3 +2332,15 @@ ALTER TABLE knowledge_base_documents ADD CONSTRAINT knowledge_base_documents_fil
 ALTER TABLE rules ADD COLUMN IF NOT EXISTS audit_safe boolean, ADD COLUMN IF NOT EXISTS audit_reason text;
 
 ALTER TABLE skills ADD COLUMN IF NOT EXISTS audit_safe boolean, ADD COLUMN IF NOT EXISTS audit_reason text;
+
+CREATE TABLE ldap_connections (
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton), id uuid NOT NULL DEFAULT gen_random_uuid(),
+ revision bigint NOT NULL DEFAULT 0, enabled boolean NOT NULL DEFAULT false, config jsonb NOT NULL DEFAULT '{}', secret bytea
+);
+
+ALTER TABLE user_identities DROP CONSTRAINT user_identities_provider_check,
+ ADD CHECK(provider IN ('github','google','microsoft','gitlab','oidc','baizhiyun','ldap')),
+ ADD COLUMN directory_valid_until timestamptz;
+
+ALTER TABLE browser_sessions DROP CONSTRAINT browser_sessions_authentication_method_check,
+ ADD CHECK(authentication_method IN ('password','oauth','email_code','ldap'));
