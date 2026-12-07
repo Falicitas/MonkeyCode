@@ -26,7 +26,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const ChunkSize int64 = 64 << 20
+func uploadChunkSize(total int64) int64 {
+	switch {
+	case total <= 128<<20:
+		return 4 << 20
+	case total <= 512<<20:
+		return 16 << 20
+	case total <= 1<<30:
+		return 64 << 20
+	case total <= 2<<30:
+		return 128 << 20
+	default:
+		return 256 << 20
+	}
+}
 
 var volumeName = regexp.MustCompile(`(?i)^(.+\.zip)\.([0-9]{3,6})$`)
 
@@ -42,6 +55,7 @@ type Chunk struct {
 }
 
 type Upload struct {
+	Purpose       string       `json:"purpose"`
 	ID            string       `json:"id"`
 	Files         []UploadFile `json:"files"`
 	TotalSize     int64        `json:"total_size"`
@@ -83,12 +97,12 @@ func validateUpload(files []UploadFile) (int64, error) {
 	return total, nil
 }
 
-func (u Upload) chunkCount() int { return int((u.TotalSize + ChunkSize - 1) / ChunkSize) }
+func (u Upload) chunkCount() int { return int((u.TotalSize + u.ChunkSize - 1) / u.ChunkSize) }
 func (u Upload) chunkSize(index int) int64 {
 	if index < 0 || index >= u.chunkCount() {
 		return 0
 	}
-	return min(ChunkSize, u.TotalSize-int64(index)*ChunkSize)
+	return min(u.ChunkSize, u.TotalSize-int64(index)*u.ChunkSize)
 }
 func (u Upload) chunkKey(index int) string {
 	return fmt.Sprintf("resource-import/uploads/%s/%d", u.ID, index)
@@ -97,7 +111,10 @@ func (u Upload) chunkKey(index int) string {
 func decodeUpload(data []byte) (Upload, error) {
 	var upload Upload
 	err := decodeJSON(data, &upload)
-	upload.ChunkSize, upload.Chunks = ChunkSize, []Chunk{}
+	if err == nil && upload.ChunkSize <= 0 {
+		return Upload{}, errors.New("上传会话缺少有效的分块大小")
+	}
+	upload.Chunks = []Chunk{}
 	return upload, err
 }
 
@@ -169,10 +186,15 @@ func (s *Service) RegisterUploads(router chi.Router) {
 
 func (s *Service) createUpload(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Files []UploadFile `json:"files"`
+		Purpose string       `json:"purpose"`
+		Files   []UploadFile `json:"files"`
 	}
 	if err := resource.Decode(w, r, &input); err != nil {
 		resource.Fail(r.Context(), w, err)
+		return
+	}
+	if input.Purpose == "client" {
+		s.createClientUpload(w, r, input.Files)
 		return
 	}
 	total, err := validateUpload(input.Files)
@@ -182,7 +204,7 @@ func (s *Service) createUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := identity.UserFromContext(r.Context())
 	data, err := sqlc.New(s.Pool).CreateImportUpload(r.Context(), payload(resource.Object{
-		"id": resource.ID(), "actor_user_id": actor.ID, "files": input.Files, "total_size": total,
+		"id": resource.ID(), "actor_user_id": actor.ID, "files": input.Files, "total_size": total, "chunk_size": uploadChunkSize(total),
 	}))
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = conflict("最多保留 5 个未完成上传任务，请先继续或放弃已有任务")
@@ -355,6 +377,10 @@ func (s *Service) completeUpload(w http.ResponseWriter, r *http.Request) {
 			slog.Error("回滚事务失败", "module", "resourceimport", "operation", "completeUpload", "error", err)
 		}
 	}()
+	if upload.Purpose == "client" {
+		resource.Fail(r.Context(), w, resource.Invalid("请从客户端分发界面预览并发布"))
+		return
+	}
 	if upload.Status != "uploading" {
 		resource.JSON(r.Context(), w, http.StatusOK, upload)
 		return

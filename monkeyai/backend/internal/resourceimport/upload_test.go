@@ -73,6 +73,21 @@ func TestArchiveReader(t *testing.T) {
 	}
 }
 
+func TestUploadChunkLayout(t *testing.T) {
+	const mib = 1 << 20
+	for _, tc := range []struct{ total, size, count, tail int64 }{
+		{1, 4 * mib, 1, 1}, {128 * mib, 4 * mib, 32, 4 * mib}, {128*mib + 1, 16 * mib, 9, 1},
+		{512 * mib, 16 * mib, 32, 16 * mib}, {512*mib + 1, 64 * mib, 9, 1},
+		{1 << 30, 64 * mib, 16, 64 * mib}, {(1 << 30) + 1, 128 * mib, 9, 1},
+		{2 << 30, 128 * mib, 16, 128 * mib}, {(2 << 30) + 1, 256 * mib, 9, 1}, {6 << 30, 256 * mib, 24, 256 * mib},
+	} {
+		u := Upload{TotalSize: tc.total, ChunkSize: uploadChunkSize(tc.total)}
+		if u.ChunkSize != tc.size || int64(u.chunkCount()) != tc.count || u.chunkSize(int(tc.count)-1) != tc.tail || u.chunkSize(int(tc.count)) != 0 {
+			t.Fatalf("包大小 %d 的分块边界不正确：大小 %d，块数 %d", tc.total, u.ChunkSize, u.chunkCount())
+		}
+	}
+}
+
 type uploadStorage struct {
 	mu      sync.Mutex
 	objects map[string][]byte
@@ -197,6 +212,28 @@ func TestUploadIntegration(t *testing.T) {
 		}
 		return w.Body.Bytes()
 	}
+	t.Run("客户端包按会话大小乱序续传", func(t *testing.T) {
+		const block = 4 << 20
+		var u Upload
+		input := resource.Object{"purpose": "client", "files": []UploadFile{{"client.zip", block + 1}}}
+		if err := json.Unmarshal(call("admin", "POST", "/resource-import-uploads", input, 201), &u); err != nil || u.ChunkSize != block {
+			t.Fatalf("客户端包分块不正确：%+v %v", u, err)
+		}
+		path := "/resource-import-uploads/" + u.ID
+		call("admin", "PUT", path+"/chunks/0", []byte{1}, 400)
+		call("admin", "PUT", path+"/chunks/1", []byte{2}, 204)
+		router = newRouter()
+		var resumed Upload
+		if err := json.Unmarshal(call("admin", "GET", path, nil, 200), &resumed); err != nil || resumed.ChunkSize != block || len(resumed.Chunks) != 1 || resumed.Chunks[0].Index != 1 {
+			t.Fatalf("末块续传进度不正确：%+v %v", resumed, err)
+		}
+		call("admin", "PUT", path+"/chunks/0", make([]byte, block), 204)
+		call("admin", "PUT", path+"/chunks/1", []byte{2}, 204)
+		call("admin", "DELETE", path, nil, 204)
+		if err := service.CleanupUploads(t.Context()); err != nil || len(storage.objects) != 0 {
+			t.Fatalf("暂存分块未清理：%v", err)
+		}
+	})
 	archive := packageFixture(t, func(manifest *Manifest, files map[string][]byte) {
 		files["rule.json"] = []byte(`{"content":"演示规则"}`)
 		files["connector.json"] = []byte(`{"config":{"url":"https://example.com/mcp"}}`)
@@ -209,6 +246,9 @@ func TestUploadIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/resource-import-uploads/" + upload.ID
+	if upload.ChunkSize != 4<<20 {
+		t.Fatalf("小包分块大小为 %d", upload.ChunkSize)
+	}
 	call("other", "GET", path, nil, 404)
 	call("other", "PUT", path+"/chunks/0", archive, 404)
 	call("admin", "POST", path+"/complete", nil, 400)
@@ -219,7 +259,7 @@ func TestUploadIntegration(t *testing.T) {
 	// 新建处理器模拟进程重启，上传内容和进度不依赖进程内存。
 	router = newRouter()
 	var resumed Upload
-	if err := json.Unmarshal(call("admin", "GET", path, nil, 200), &resumed); err != nil || len(resumed.Chunks) != 1 {
+	if err := json.Unmarshal(call("admin", "GET", path, nil, 200), &resumed); err != nil || resumed.ChunkSize != upload.ChunkSize || len(resumed.Chunks) != 1 {
 		t.Fatalf("上传进度未恢复: %+v %v", resumed, err)
 	}
 	call("admin", "POST", "/resource-imports/preview", importInput{UploadID: upload.ID}, 400)

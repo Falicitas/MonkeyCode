@@ -95,6 +95,23 @@ test("缺少 subtle 时二进制块摘要与标准 SHA-256 一致", async (t) =>
   }
 })
 
+test("256 MiB 已上传块按小段校验，不重传或整块读取", async (t) => {
+  const page = Buffer.alloc(1024 ** 2, 0x5a)
+  const hash = createHash("sha256")
+  const slab = new Blob([page])
+  const parts = Array.from({ length: 256 }, () => { hash.update(page); return slab })
+  const files = [new File(parts, "client.zip")]
+  const existing = { index: 0, size: files[0].size, sha256: "sha256:" + hash.digest("hex") }
+  const read = Blob.prototype.arrayBuffer
+  t.mock.method(Blob.prototype, "arrayBuffer", function () {
+    assert.ok(this.size <= 4 * 1024 ** 2, "摘要不应一次读取整个大块")
+    return read.call(this)
+  })
+  const session = { ...upload(files, [existing]), purpose: "client", chunk_size: existing.size }
+  const resumed = await uploadArchives(session, files, new AbortController().signal, () => {})
+  assert.deepEqual(resumed.chunks, [existing])
+})
+
 test("暂停上传不会继续发送后续传输块", async (t) => {
   const files = [new File(["abcdefghij"], "release.zip")]
   const controller = new AbortController()

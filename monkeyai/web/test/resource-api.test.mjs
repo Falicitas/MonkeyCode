@@ -52,7 +52,7 @@ test("技能上传代理允许 500 MiB 包并保留 multipart 开销", () => {
     "/api/admin/v1/resource-import-uploads/upload/complete",
   ]) {
     const body = matchingLocation(path)
-    assert.match(body, /client_max_body_size 64m;/, path)
+    assert.match(body, /client_max_body_size 256m;/, path)
     assert.match(body, /proxy_request_buffering off;/, path)
     assert.match(body, /proxy_read_timeout 30m;/, path)
   }

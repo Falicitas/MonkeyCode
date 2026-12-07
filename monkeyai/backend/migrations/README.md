@@ -1,5 +1,9 @@
 # 数据库迁移
 
+主线 69 为提示词审计，70 为 LDAP；71 启用客户端分发（默认实例离线源），72 为上传会话保存分块大小。升级前已有会话仍为 64 MiB。先执行迁移，再切换处理上传的后端，不要让新旧后端同时处理新会话。回退 72 前须停止创建上传并等待非 64 MiB 会话清理完成；回退 71 会移除分发状态、已发布版本记录和对象存储配置。
+
+旧 PR 或 dev 联测库的相同版本号可能代表不同结构，不能直接切换迁移目录或用 `migrate force` 跳过；需保留的数据应先备份并核对实际迁移历史。
+
 迁移 66 为 admin_api_tokens，67 为 kb_concurrency_settings，68 为 kb_models。68 仅负责知识库视觉模型表和 WebP 文件类型约束。升级和回退见 `../../design/knowledge-base-models.md`。
 
 版本 `64` 为已启用推理且未显式配置思考深度的文本模型补齐六档，默认中等。未开启推理、其他类型、已有配置均不修改。回退保留 JSON 属性，旧版本可忽略它。
@@ -22,7 +26,7 @@ migrate -path migrations -database "$MONKEYAI_DATABASE_URL" up
 migrate -path migrations -database "$MONKEYAI_DATABASE_URL" version
 ```
 
-成功后 `schema_migrations` 应为 `version=68, dirty=false`，再次 `up` 返回 `no change`。可丢弃测试库执行 `down -all` 后再 `up`，应能完整重建。
+成功后 `schema_migrations` 应为 `version=72, dirty=false`，再次 `up` 返回 `no change`。可丢弃测试库执行 `down -all` 后再 `up`，应能完整重建。
 
 版本 61 新增专家与知识库的绑定。先迁移再启动新后端。回退会删除绑定并取消由专家继承的只读访问，不删除知识库、内容或已有直接授权。
 
