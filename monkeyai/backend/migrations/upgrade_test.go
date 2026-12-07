@@ -84,6 +84,7 @@ func TestUpgradeFrom14(t *testing.T) {
 		"42/u mcp_live_tools", "43/u mcp_network_settings", "44/u connector_skip_tls_verify", "45/u environment_soft_delete",
 		"61/u expert_knowledge", "62/u kb_file_type", "63/u resource_approvals", "64/u model_reasoning_efforts",
 		"69/u prompt_audit", "70/u ldap_auth",
+		"71/u client_distribution_publish", "72/u upload_chunk_size",
 	} {
 		index := strings.Index(output, migration)
 		if index <= last {
@@ -104,7 +105,7 @@ func TestUpgradeFrom14(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != latest || latest != 70 || dirty {
+	if version != latest || latest != 72 || dirty {
 		t.Fatalf("迁移状态错误: version=%d, dirty=%v", version, dirty)
 	}
 	var balance, frozen, description, origin, nameI18n string
