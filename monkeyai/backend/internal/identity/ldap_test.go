@@ -77,6 +77,91 @@ func TestDirectoryFirstLogin(t *testing.T) {
 		t.Fatal("改名后未保持身份", e)
 	}
 }
+func TestDirectoryAutoBind(t *testing.T) {
+	db := emailDatabase(t)
+	ctx := t.Context()
+	s := newTestService(db, authenticationStub{json.RawMessage("{}")}, "")
+	var id string
+	if err := db.QueryRow(ctx, "INSERT INTO users(name,email,password_hash) VALUES('原成员','Alice@example.test','old') RETURNING id").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.createBrowserSession(ctx, id, "old-session", "password", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	set := func(query string) {
+		t.Helper()
+		if _, err := db.Exec(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("INSERT INTO users(name,email,role,password_hash) VALUES('应急管理员','recovery@example.test','admin','local')")
+	set("UPDATE ldap_connections SET enabled=true")
+	entry := directory.Entry{Subject: "stable-id", Email: "alice@example.test", UniqueEmail: true}
+	login := func(p directory.Entry, admin bool) (User, error) {
+		t.Helper()
+		v, err := loadDirectory(ctx, db, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.directoryMember(ctx, v, p, admin)
+	}
+	deny := func(p directory.Entry, admin bool) {
+		t.Helper()
+		if _, err := login(p, admin); !errors.Is(err, directory.ErrDenied) {
+			t.Fatalf("应拒绝绑定，得到 %v", err)
+		}
+	}
+	deny(entry, false)
+	set(`UPDATE ldap_connections SET config='{"auto_bind_by_email":true}'`)
+	deny(entry, true)
+	unknown := entry
+	unknown.Email = "new@example.test"
+	deny(unknown, false)
+	ambiguous := entry
+	ambiguous.UniqueEmail = false
+	deny(ambiguous, false)
+	set("UPDATE users SET role='admin' WHERE name='原成员'")
+	deny(entry, false)
+	set("UPDATE users SET role='user',status='disabled' WHERE name='原成员'")
+	deny(entry, false)
+	set("UPDATE users SET status='active' WHERE name='原成员'")
+	set("INSERT INTO user_identities(user_id,provider,issuer,provider_subject) SELECT id,'oidc','previous','subject' FROM users WHERE name='原成员'")
+	deny(entry, false)
+	set("UPDATE user_identities SET deleted_at=now() WHERE issuer='previous'")
+	results := make(chan error, 2)
+	v, err := loadDirectory(ctx, db, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		go func() {
+			u, e := s.directoryMember(ctx, v, entry, false)
+			if e == nil && u.ID != id {
+				e = errors.New("未复用原成员")
+			}
+			results <- e
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var converted bool
+	err = db.QueryRow(ctx, `SELECT password_hash IS NULL AND name='原成员' AND (SELECT count(*)=1 FROM audits WHERE action='bind_ldap' AND target_id=users.id) AND NOT EXISTS(SELECT FROM browser_sessions WHERE user_id=users.id AND revoked_at IS NULL) FROM users WHERE id=$1`, id).Scan(&converted)
+	if err != nil || !converted {
+		t.Fatal("未保留成员、撤销旧凭据或记录唯一审计", err)
+	}
+	reassigned := entry
+	reassigned.Subject = "new-owner"
+	deny(reassigned, false)
+	entry.Email = "renamed@example.test"
+	entry.UniqueEmail = false
+	if u, err := login(entry, false); err != nil || u.ID != id {
+		t.Fatal("后续登录未按稳定 ID 匹配", err)
+	}
+}
+
 func TestDirectoryLive(t *testing.T) {
 	url := os.Getenv("MONKEYAI_TEST_LDAP_URL")
 	if url == "" {

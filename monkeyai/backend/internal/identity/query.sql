@@ -542,6 +542,13 @@ LIMIT $3;
 -- name: LockEmailDelivery :exec
 SELECT pg_advisory_xact_lock(741210);
 
+-- name: LockDirectoryLinkCandidate :one
+SELECT u.id, (u.status = 'active' AND u.role = 'user' AND NOT EXISTS (
+    SELECT FROM user_identities i WHERE i.user_id = u.id AND i.deleted_at IS NULL
+))::boolean AS eligible
+FROM users u WHERE lower(u.email) = lower(sqlc.arg(email)::text) AND u.deleted_at IS NULL
+FOR UPDATE OF u;
+
 -- name: CleanEmailDeliveries :exec
 DELETE FROM email_code_deliveries WHERE created_at < now() - interval '1 hour';
 

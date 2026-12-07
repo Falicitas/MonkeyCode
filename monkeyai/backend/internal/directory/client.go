@@ -19,21 +19,23 @@ var ErrDenied = errors.New("目录账号或准入资格无效")
 var attribute = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*$`)
 
 type Config struct {
-	URL    string `json:"url"`
-	Base   string `json:"base"`
-	BindDN string `json:"bind_dn"`
-	CA     string `json:"ca"`
-	Login  string `json:"login_attribute"`
-	ID     string `json:"id_attribute"`
-	Name   string `json:"name_attribute"`
-	Email  string `json:"email_attribute"`
-	Filter string `json:"filter"`
-	Auto   bool   `json:"auto_register"`
+	URL      string `json:"url"`
+	Base     string `json:"base"`
+	BindDN   string `json:"bind_dn"`
+	CA       string `json:"ca"`
+	Login    string `json:"login_attribute"`
+	ID       string `json:"id_attribute"`
+	Name     string `json:"name_attribute"`
+	Email    string `json:"email_attribute"`
+	Filter   string `json:"filter"`
+	Auto     bool   `json:"auto_register"`
+	AutoBind bool   `json:"auto_bind_by_email"`
 }
 type Entry struct {
-	Subject string `json:"subject"`
-	Name    string `json:"name"`
-	Email   string `json:"email"`
+	Subject     string `json:"subject"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	UniqueEmail bool   `json:"-"`
 }
 
 func (c Config) validate() (*url.URL, *tls.Config, error) {
@@ -173,6 +175,7 @@ func (c Config) Lookup(ctx context.Context, servicePassword, value string, byID 
 	if row.DN == "" {
 		return Entry{}, ErrDenied
 	}
+	entry := Entry{Subject: sub, Name: row.GetEqualFoldAttributeValue(c.Name), Email: strings.ToLower(strings.TrimSpace(row.GetEqualFoldAttributeValue(c.Email)))}
 	if userPassword != nil {
 		user, e := c.connect(ctx)
 		if e != nil {
@@ -187,6 +190,21 @@ func (c Config) Lookup(ctx context.Context, servicePassword, value string, byID 
 		if e != nil || len(check.Entries) != 1 || string(check.Entries[0].GetEqualFoldRawAttributeValue(c.ID)) != string(ids[0]) {
 			return Entry{}, ErrDenied
 		}
+		if c.AutoBind && entry.Email != "" && len(row.GetEqualFoldAttributeValues(c.Email)) == 1 {
+			// 在整个 Base DN 下反查，不让准入过滤器隐藏另一个邮箱所有者。
+			filter := "(" + c.Email + "=" + ldap.EscapeFilter(entry.Email) + ")"
+			matches, err := conn.Search(ldap.NewSearchRequest(c.Base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 4, false, filter, []string{c.ID, c.Email}, nil))
+			entry.UniqueEmail = err == nil && c.sameEmailOwner(matches, ids[0], entry.Email)
+		}
 	}
-	return Entry{sub, row.GetEqualFoldAttributeValue(c.Name), strings.ToLower(strings.TrimSpace(row.GetEqualFoldAttributeValue(c.Email)))}, nil
+	return entry, nil
+}
+
+func (c Config) sameEmailOwner(result *ldap.SearchResult, id []byte, email string) bool {
+	if result == nil || len(result.Referrals) != 0 || len(result.Entries) != 1 {
+		return false
+	}
+	row := result.Entries[0]
+	ids, emails := row.GetEqualFoldRawAttributeValues(c.ID), row.GetEqualFoldAttributeValues(c.Email)
+	return len(ids) == 1 && string(ids[0]) == string(id) && len(emails) == 1 && strings.EqualFold(emails[0], email)
 }
