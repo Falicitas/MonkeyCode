@@ -161,6 +161,33 @@ func mcpRemote(t *testing.T, beforeList func()) *httptest.Server {
 	t.Cleanup(s.Close)
 	return s
 }
+func TestCentralizedClientTest(t *testing.T) {
+	f := setup(t)
+	f.sql("UPDATE users SET role='user' WHERE id=$1", f.users["other"])
+	var lists atomic.Int32
+	remote := mcpRemote(t, func() { lists.Add(1) })
+	c := f.call("POST", "/admin/connectors", resource.Object{
+		"name": "集中认证", "url": remote.URL, "authorization_mode": "centralized", "authorization_method": "http_header",
+		"credential": resource.Object{"name": "共享凭证", "http_headers": resource.Object{"Authorization": "header-secret"}},
+		"grants":     []resource.Object{{"user_id": f.users["other"]}},
+	}, "owner", "", 200)
+	path := "/agent/connectors/" + c.String("id")
+	before := lists.Load()
+	result := f.call("POST", path+"/test", nil, "other", "", 200)
+	id := result.String("credential_id")
+	if id == "" || result.String("connection_status") != "connected" || result.Int("tool_count") != 1 {
+		t.Fatalf("集中凭证测试结果错误：%v", result)
+	}
+	credentialPath := path + "/credentials/" + id + "/test"
+	f.call("POST", credentialPath, nil, "other", "", 200)
+	f.call("POST", path+"/credentials/"+resource.ID()+"/test", nil, "other", "", 404)
+	f.call("POST", path+"/test", nil, "owner", "", 404)
+	f.call("POST", credentialPath, nil, "owner", "", 404)
+	if lists.Load()-before != 2 {
+		t.Fatal("只有已授权的两次测试应触发上游工具发现")
+	}
+}
+
 func TestCredentialIsolation(t *testing.T) {
 	f := setup(t)
 	remote := mcpRemote(t, nil)

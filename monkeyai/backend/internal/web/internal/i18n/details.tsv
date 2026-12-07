@@ -722,7 +722,6 @@ user 搜索条件过长	The user search query is too long.
 配置已更新，请重新加载后保存	The configuration has changed. Reload it before saving.
 重置密码失败	The password could not be reset.
 钱包归属已改变，需核查原交易	The wallet owner has changed. Review the original transaction.
-集中认证连接由管理员测试	Connections with centralized authentication must be tested by an administrator.
 需先通过百智云核实预扣状态，不能仅在本地解除冻结	Verify the reservation status with Baizhiyun first. It cannot be released only locally.
 需要 OAuth 用户上下文	An OAuth user context is required.
 需要会话清除审计权限	Session purge audit permission is required.

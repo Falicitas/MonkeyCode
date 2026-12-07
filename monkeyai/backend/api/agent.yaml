@@ -3579,7 +3579,7 @@ paths:
   /api/v1/connectors/{id}/test:
     post:
       summary: 执行真实 MCP 握手与全量工具发现
-      description: 独立认证必须使用包含 credential_id 的接口，否则返回 400 credential_selection_required。连接级工具适用于 none / centralized；集中测试仅限管理员。
+      description: 有连接访问权限的用户可测试免认证或集中认证连接。集中凭证由服务端使用，客户端无需提交。独立认证必须使用包含 credential_id 的接口，否则返回 400 credential_selection_required。
       responses:
         '200':
           description: 执行真实 MCP 握手与全量工具发现
@@ -4530,7 +4530,7 @@ paths:
   /api/v1/connectors/{id}/credentials/{credential_id}/test:
     post:
       summary: 执行真实 MCP 握手与全量工具发现
-      description: 操作明确指定的凭证上下文；校验连接、凭证、当前用户和配置版本。管理端工具只读上下文允许查看系统连接用户工具，不能代用户测试。
+      description: 有连接访问权限的用户可指定该连接的集中凭证，或自己的独立凭证。服务端校验凭证归属和配置版本，不返回凭证秘密。
       responses:
         '200':
           description: 执行真实 MCP 握手与全量工具发现

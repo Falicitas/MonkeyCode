@@ -455,9 +455,9 @@ HTTP Header 没有统一续期机制，不自动刷新。上游认证失败时�
 
 | 方法与路径 | 适用模式 | 语义 |
 | --- | --- | --- |
-| `POST /connectors/{id}/test` | 免认证；管理端集中认证 | 测试连接级上下文 |
+| `POST /connectors/{id}/test` | 免认证、集中认证 | 测试连接级上下文 |
 | `GET /connectors/{id}/tools` | 免认证、集中认证 | 读取连接级上下文目录 |
-| `POST /connectors/{id}/credentials/{credential_id}/test` | 用户独立认证；管理端集中认证 | 测试明确指定的凭证 |
+| `POST /connectors/{id}/credentials/{credential_id}/test` | 用户自己的独立凭证；该连接的集中凭证 | 测试明确指定的凭证 |
 | `GET /connectors/{id}/credentials/{credential_id}/tools` | 用户独立认证；管理端具备工具管理权限时 | 读取明确指定的凭证目录 |
 | `GET /connectors/{id}/tool-contexts` | 仅管理端系统连接 | 获取凭证 ID、名称和工具上下文元数据 |
 | `PATCH /connectors/{id}/tools/{tool_id}` | 仅管理端系统连接 | 设置工具启停和积分，同时校验工具所属连接 |
@@ -675,4 +675,4 @@ API Key 通过全局 `POST /api/v1/api-keys` 创建，仅保存用户、名称�
 
 目录、专家清单和 resolve 返回 `mcp_gateway`；客户端保存选定地址并复用全局 Key。集中和独立凭证被撤销后，旧地址均不可用，后续新增凭证会有新地址；重新授权保留同一凭证 ID。配置变化仍使不匹配版本的凭证及目录失效，不回退到其他凭证。密钥轮换保持 scope 并撤销旧密钥；资源权限始终实时校验。
 
-单个连接的测试和工具查看继续使用第 9.2 节的 REST 接口及登录 access token。集中认证测试仅管理员操作。完整请求、回包和 MCP Inspector 接入示例见 [API 接入说明](../backend/api/README.md)。
+单个连接的测试和工具查看继续使用第 9.2 节的 REST 接口及登录 access token。有连接访问权限的用户可以发起集中认证测试，不能修改集中凭证。完整请求、回包和 MCP Inspector 接入示例见 [API 接入说明](../backend/api/README.md)。

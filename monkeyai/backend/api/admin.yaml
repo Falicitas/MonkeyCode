@@ -5491,7 +5491,7 @@ paths:
         schema:
           type: string
           format: uuid
-      description: 独立认证必须使用包含 credential_id 的接口，否则返回 400 credential_selection_required。连接级工具适用于 none / centralized；集中测试仅限管理员。
+      description: 管理员可测试免认证或集中认证连接，不能代用户测试独立凭证。
   /api/admin/v1/connectors/{id}/tools:
     get:
       summary: 实时读取认证上下文的工具目录

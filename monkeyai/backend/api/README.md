@@ -300,10 +300,10 @@ OAuth MCP 创建、详情和管理列表响应提供 `callback_url`，格式为 
 
 | 操作 | 独立认证 | 免认证 | 集中认证 |
 | --- | --- | --- | --- |
-| 测试连接 | `POST /api/v1/connectors/{id}/credentials/{credential_id}/test` | `POST /api/v1/connectors/{id}/test` | 管理员 `POST /api/admin/v1/connectors/{id}/test` |
+| 测试连接 | `POST /api/v1/connectors/{id}/credentials/{credential_id}/test` | `POST /api/v1/connectors/{id}/test` | `POST /api/v1/connectors/{id}/test` |
 | 查看工具 | `GET /api/v1/connectors/{id}/credentials/{credential_id}/tools` | `GET /api/v1/connectors/{id}/tools` | `GET /api/v1/connectors/{id}/tools` |
 
-独立认证有多份凭证时，界面先明确选中一份。团队/个人分区表示资源归属，路径根据 `authorization_mode` 选择。集中认证不向普通用户开放测试操作，界面应隐藏或禁用该菜单。
+独立认证有多份凭证时，界面先明确选中一份。团队/个人分区表示资源归属，路径根据 `authorization_mode` 选择。有连接访问权限的用户可以测试集中认证连接，无需填写凭证；服务端使用当前集中凭证执行测试，凭证仍由管理员维护。
 
 测试执行上游握手及工具发现，成功返回：
 

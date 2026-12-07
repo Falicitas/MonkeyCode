@@ -85,7 +85,7 @@
   "mcp_auth_config_invalid": {"zh-CN":"连接认证配置无效，请检查认证方式及 OAuth 配置。", "en-US":"The connection authentication settings are invalid. Check the authentication method and OAuth configuration."},
   "mcp_proxy_unavailable": {"zh-CN":"网络代理不可用，请检查代理配置。", "en-US":"The network proxy is unavailable. Please check its configuration."},
   "mcp_proxy_not_allowed": {"zh-CN":"个人连接不能使用系统代理。", "en-US":"Personal connections cannot use a system proxy."},
-  "mcp_test_denied": {"zh-CN":"请由凭证所有者测试独立认证连接，或由管理员测试集中认证连接。", "en-US":"Independent connections must be tested by the credential owner; shared connections must be tested by an administrator."},
+  "mcp_test_denied": {"zh-CN":"请由凭证所有者测试独立认证连接。", "en-US":"Independent connections must be tested by the credential owner."},
   "rule_content_required": {"zh-CN":"规则正文不能为空。", "en-US":"Rule content is required."},
   "expert_prompt_required": {"zh-CN":"专家提示词不能为空。", "en-US":"An expert prompt is required."},
   "expert_dependencies_invalid": {"zh-CN":"专家依赖配置无效，请检查关联格式及资源权限。", "en-US":"The expert dependencies are invalid. Check the reference format and resource permissions."},
