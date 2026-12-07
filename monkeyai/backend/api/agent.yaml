@@ -8,6 +8,36 @@ servers:
 security:
   - OAuthAccessToken: []
 paths:
+  /api/v1/me/password:
+    post:
+      summary: 交互客户端修改本人密码
+      description: 仅接受交互用户的 Bearer access token，不接受设备运行令牌或浏览器 Cookie。与浏览器改密共享每用户每 15 分钟 10 次的密码校验额度。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: {type: string, format: password, writeOnly: true, minLength: 1, maxLength: 1024, description: 当前密码，最多 1024 字节}
+                new_password: {type: string, format: password, writeOnly: true, minLength: 12, maxLength: 1024, description: 新密码，至少 12 个 Unicode 字符且最多 1024 字节，不能与当前密码相同}
+      responses:
+        '204': {description: 修改成功，无响应体。包括当前客户端在内的旧会话和授权令牌已撤销，须重新登录，不签发新令牌或 Cookie。}
+        '400':
+          description: invalid_request、password_not_set 或 unchanged_password
+          content: &passwordError {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '401': {description: 令牌无效、过期或会话已失效, content: *passwordError}
+        '403': {description: invalid_password 或 permission_denied, content: *passwordError}
+        '409': {description: password_changed 或 authorization_changed，并发更新导致本次改密回滚, content: *passwordError}
+        '429':
+          description: rate_limited，校验次数已达上限
+          headers:
+            Retry-After: {schema: {type: string, const: '900'}}
+          content: *passwordError
+        '500': {description: server_error，改密未确认成功, content: *passwordError}
+        '503': {description: 认证服务暂不可用, content: *passwordError}
   /api/v1/resources/mine:
     get:
       summary: 作者管理列表（不可作为运行目录）

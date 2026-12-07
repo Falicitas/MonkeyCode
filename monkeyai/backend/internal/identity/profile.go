@@ -73,6 +73,20 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !s.profileMutation(w, r) {
 		return
 	}
+	session, _ := r.Context().Value(browserSessionContextKey{}).(string)
+	if session == "" {
+		profileFailure(r.Context(), w, pgx.ErrNoRows)
+		return
+	}
+	s.updatePassword(w, r, session)
+}
+
+func (s *Service) changeClientPassword(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	s.updatePassword(w, r, "")
+}
+
+func (s *Service) updatePassword(w http.ResponseWriter, r *http.Request, browserSession string) {
 	var in struct {
 		Current string `json:"current_password"`
 		Next    string `json:"new_password"`
@@ -120,11 +134,6 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		profileFailure(ctx, w, err)
 		return
 	}
-	newToken, err := randomToken(32)
-	if err != nil {
-		profileFailure(ctx, w, err)
-		return
-	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		profileFailure(ctx, w, err)
@@ -165,8 +174,12 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(ctx, w, 409, "authorization_changed", "设备授权正在变化，请重新提交密码修改")
 		return
 	}
-	cookie, _ := r.Cookie(sessionCookie)
-	if _, err = q.LockProfileBrowserSession(ctx, sqlc.LockProfileBrowserSessionParams{UserID: user.ID, TokenHash: tokenHash(cookie.Value)}); err != nil {
+	if browserSession != "" {
+		_, err = q.LockProfileBrowserSession(ctx, sqlc.LockProfileBrowserSessionParams{UserID: user.ID, TokenHash: browserSession})
+	} else {
+		err = lockPasswordGrant(ctx, q, user.ID)
+	}
+	if err != nil {
 		profileFailure(ctx, w, err)
 		return
 	}
@@ -190,10 +203,13 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = q.ClearProfilePasswordAttempts(ctx, user.ID)
 	}
-	if err == nil {
-		_, err = q.CreateBrowserSession(ctx, sqlc.CreateBrowserSessionParams{
-			TokenHash: tokenHash(newToken), UserID: user.ID, AuthenticationMethod: "password", ExpiresAt: s.now().Add(s.sessionTTL),
-		})
+	var newToken string
+	if err == nil && browserSession != "" {
+		if newToken, err = randomToken(32); err == nil {
+			_, err = q.CreateBrowserSession(ctx, sqlc.CreateBrowserSessionParams{
+				TokenHash: tokenHash(newToken), UserID: user.ID, AuthenticationMethod: "password", ExpiresAt: s.now().Add(s.sessionTTL),
+			})
+		}
 	}
 	if err == nil {
 		err = audit.Write(ctx, tx, audit.Event{ActorID: user.ID, Action: "change_password", Category: "security", TargetType: "user", TargetID: user.ID})
@@ -205,7 +221,6 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		profileFailure(ctx, w, err)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: newToken, Path: "/", HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteLaxMode, MaxAge: int(s.sessionTTL.Seconds())})
 	if len(grants) > 0 && s.grantRevoker != nil {
 		// Revocation is already durable. Disconnect live clients without making
 		// the response wait for per-grant host storage cleanup.
@@ -215,8 +230,30 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
+	if browserSession == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: newToken, Path: "/", HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteLaxMode, MaxAge: int(s.sessionTTL.Seconds())})
 	// The old session and its CSRF token are invalid after rotation.
 	r = r.Clone(ctx)
 	r.Header.Set("Cookie", (&http.Cookie{Name: sessionCookie, Value: newToken}).String())
 	writeJSON(ctx, w, 200, map[string]string{"csrf_token": consentToken(r, profileCSRF)})
+}
+
+func lockPasswordGrant(ctx context.Context, q *sqlc.Queries, userID string) error {
+	p, ok := PrincipalFromContext(ctx)
+	credential, authenticated := CredentialFromContext(ctx)
+	if !ok || !authenticated || p.UserID != userID || credential.UserID != userID {
+		return pgx.ErrNoRows
+	}
+	// 与刷新、撤销串行；拿到授权锁后再次核对本次请求的 access token。
+	if _, err := q.LockGrant(ctx, p.GrantID); err != nil {
+		return err
+	}
+	row, err := q.GetAccessCredential(ctx, credential.Reference)
+	if err == nil && (row.UserID != userID || row.GrantID != p.GrantID || row.Audience != Audience || row.Purpose != "user") {
+		return pgx.ErrNoRows
+	}
+	return err
 }
