@@ -1233,6 +1233,26 @@ func (q *Queries) LockActiveAdmin(ctx context.Context, id string) (string, error
 	return id, err
 }
 
+const lockDirectoryLinkCandidate = `-- name: LockDirectoryLinkCandidate :one
+SELECT u.id, (u.status = 'active' AND u.role = 'user' AND NOT EXISTS (
+    SELECT FROM user_identities i WHERE i.user_id = u.id AND i.deleted_at IS NULL
+))::boolean AS eligible
+FROM users u WHERE lower(u.email) = lower($1::text) AND u.deleted_at IS NULL
+FOR UPDATE OF u
+`
+
+type LockDirectoryLinkCandidateRow struct {
+	ID       string
+	Eligible bool
+}
+
+func (q *Queries) LockDirectoryLinkCandidate(ctx context.Context, email string) (LockDirectoryLinkCandidateRow, error) {
+	row := q.db.QueryRow(ctx, lockDirectoryLinkCandidate, email)
+	var i LockDirectoryLinkCandidateRow
+	err := row.Scan(&i.ID, &i.Eligible)
+	return i, err
+}
+
 const lockEmailDelivery = `-- name: LockEmailDelivery :exec
 SELECT pg_advisory_xact_lock(741210)
 `

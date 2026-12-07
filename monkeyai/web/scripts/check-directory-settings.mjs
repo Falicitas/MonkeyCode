@@ -55,7 +55,8 @@ try {
           if (action === "save") {
             assert.equal(body.config.ca, pem)
             assert.equal(body.config.id_attribute, "objectGUID")
-            assert.equal(body.config.auto_register, true)
+            assert.equal(body.config.auto_register, false)
+            assert.equal(body.config.auto_bind_by_email, true)
             Object.assign(state, {
               revision: 1,
               enabled: true,
@@ -146,7 +147,11 @@ try {
         "滚动到末尾时标题和操作按钮应仍完整可见"
       )
     }
-    await dlg.getByRole("switch").focus()
+    const autoBind = dlg.getByRole("switch", {
+      name: "自动绑定同邮箱的已有成员",
+    })
+    assert.equal(await autoBind.getAttribute("aria-checked"), "false")
+    await autoBind.focus()
     await page.keyboard.press("Space")
     await dlg.getByRole("button", { name: "仅测试" }).click()
     await dlg.getByText("已找到样例用户").waitFor()

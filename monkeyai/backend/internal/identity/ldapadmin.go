@@ -132,7 +132,7 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		return audit.Write(ctx, tx, audit.Event{ActorID: actor.ID, Action: "configure_ldap", Category: "security", Params: map[string]bool{"enabled": !disable, "replace": in.Replace}})
+		return audit.Write(ctx, tx, audit.Event{ActorID: actor.ID, Action: "configure_ldap", Category: "security", Params: map[string]bool{"enabled": !disable, "replace": in.Replace, "auto_bind_by_email": !disable && in.Config.AutoBind}})
 	})
 	if e != nil {
 		ldapAdminError(ctx, w, e)
@@ -219,20 +219,24 @@ func (s *Service) ldapBind(w http.ResponseWriter, r *http.Request) {
 		if e = ensureLocalAdmin(ctx, tx, id); e != nil {
 			return e
 		}
-		if e = bindIdentity(ctx, tx, id, v.ID, p); e != nil {
-			return e
-		}
-		if _, e = tx.Exec(ctx, "UPDATE users SET password_hash=NULL WHERE id=$1", id); e != nil {
-			return e
-		}
-		if e = revokeDirectoryAccess(ctx, tx, id, email); e != nil {
-			return e
-		}
-		return audit.Write(ctx, tx, audit.Event{ActorID: actor.ID, Action: "bind_ldap", Category: "security", TargetType: "user", TargetID: id, Params: map[string]string{"connector_id": v.ID, "external_user_id": p.Subject}})
+		return convertDirectoryMember(ctx, tx, actor.ID, id, v.ID, email, p, "manual")
 	})
 	if e != nil {
 		ldapAdminError(ctx, w, e)
 		return
 	}
 	writeJSON(ctx, w, 200, map[string]bool{"bound": true})
+}
+
+func convertDirectoryMember(ctx context.Context, tx pgx.Tx, actor, id, issuer, email string, p directory.Entry, method string) error {
+	if err := bindIdentity(ctx, tx, id, issuer, p); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE users SET password_hash=NULL WHERE id=$1", id); err != nil {
+		return err
+	}
+	if err := revokeDirectoryAccess(ctx, tx, id, email); err != nil {
+		return err
+	}
+	return audit.Write(ctx, tx, audit.Event{ActorID: actor, Action: "bind_ldap", Category: "security", TargetType: "user", TargetID: id, Params: map[string]string{"connector_id": issuer, "external_user_id": p.Subject, "method": method}})
 }

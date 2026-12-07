@@ -67,6 +67,7 @@ const defaults = {
   email_attribute: "mail",
   filter: "(&(objectClass=inetOrgPerson)(!(pwdAccountLockedTime=*)))",
   auto_register: false,
+  auto_bind_by_email: false,
 }
 const templates = {
   openldap: {
@@ -420,6 +421,26 @@ export function DirectorySettings() {
                               onCheckedChange={(v) =>
                                 setCfg({ ...cfg, auto_register: v })
                               }
+                            />
+                          </Field>
+                          <Field orientation="horizontal">
+                            <FieldContent>
+                              <FieldLabel htmlFor="ldap-auto-bind">
+                                {t(ns + "autoBind")}
+                              </FieldLabel>
+                              <FieldDescription id="ldap-auto-bind-hint">
+                                {t(ns + "autoBindHint")}
+                              </FieldDescription>
+                            </FieldContent>
+                            <Switch
+                              id="ldap-auto-bind"
+                              aria-describedby="ldap-auto-bind-hint"
+                              disabled={busy}
+                              checked={cfg.auto_bind_by_email ?? false}
+                              onCheckedChange={(v) => {
+                                setCfg({ ...cfg, auto_bind_by_email: v })
+                                setTested(null)
+                              }}
                             />
                           </Field>
                           {!state.enabled && state.revision > 0 && (

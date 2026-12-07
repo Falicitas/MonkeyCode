@@ -111,28 +111,11 @@ func (s *Service) directoryMember(ctx context.Context, v directoryState, entry d
 		var id string
 		e = tx.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider='ldap' AND issuer=$1 AND provider_subject=$2 AND deleted_at IS NULL`, v.ID, entry.Subject).Scan(&id)
 		if errors.Is(e, pgx.ErrNoRows) {
-			if admin || !v.Config.Auto || !validEmail(entry.Email) {
+			if admin || (!state.Config.Auto && !state.Config.AutoBind) || entry.Subject == "" || !validEmail(entry.Email) {
 				return directory.ErrDenied
 			}
-			var exists bool
-			if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM users WHERE lower(email)=lower($1) AND deleted_at IS NULL)", entry.Email).Scan(&exists); e != nil {
-				return e
-			}
-			if exists {
-				return directory.ErrDenied
-			}
-			creator, ok := s.writer.(interface {
-				CreateDirectoryUser(context.Context, pgx.Tx, string, string) (member.User, error)
-			})
-			if !ok {
-				return member.ErrWriterUnavailable
-			}
-			created, e := creator.CreateDirectoryUser(ctx, tx, entry.Name, entry.Email)
+			id, e = s.firstDirectoryMember(ctx, tx, state, entry)
 			if e != nil {
-				return e
-			}
-			id = created.ID
-			if e = bindIdentity(ctx, tx, id, v.ID, entry); e != nil {
 				return e
 			}
 		} else if e != nil {
@@ -150,6 +133,34 @@ func (s *Service) directoryMember(ctx context.Context, v directoryState, entry d
 	})
 	return
 }
+func (s *Service) firstDirectoryMember(ctx context.Context, tx pgx.Tx, state directoryState, entry directory.Entry) (string, error) {
+	candidate, err := sqlc.New(tx).LockDirectoryLinkCandidate(ctx, entry.Email)
+	if err == nil {
+		if !state.Config.AutoBind || !entry.UniqueEmail || !candidate.Eligible {
+			return "", directory.ErrDenied
+		}
+		id := candidate.ID
+		return id, convertDirectoryMember(ctx, tx, id, id, state.ID, entry.Email, entry, "email")
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	if !state.Config.Auto {
+		return "", directory.ErrDenied
+	}
+	creator, ok := s.writer.(interface {
+		CreateDirectoryUser(context.Context, pgx.Tx, string, string) (member.User, error)
+	})
+	if !ok {
+		return "", member.ErrWriterUnavailable
+	}
+	u, err := creator.CreateDirectoryUser(ctx, tx, entry.Name, entry.Email)
+	if err != nil {
+		return "", err
+	}
+	return u.ID, bindIdentity(ctx, tx, u.ID, state.ID, entry)
+}
+
 func bindIdentity(ctx context.Context, tx pgx.Tx, id, issuer string, p directory.Entry) error {
 	_, e := tx.Exec(ctx, `INSERT INTO user_identities(user_id,provider,issuer,provider_subject,email) VALUES($1,'ldap',$2,$3,$4)`, id, issuer, p.Subject, p.Email)
 	return e
