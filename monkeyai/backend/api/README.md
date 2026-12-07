@@ -16,6 +16,8 @@ OpenAPI 源文件按调用方分为 `admin.yaml` 和 `agent.yaml`。管理后台
 
 ## 本人账户设置
 
+交互客户端使用 `POST /api/v1/me/password`，携带 `Authorization: Bearer <access_token>` 和 JSON 字段 `current_password`、`new_password`。校验规则、限流和凭据撤销与浏览器改密一致，不使用 Cookie 或 CSRF。成功返回 `204`，无响应体；客户端应清除已失效的 access token 和 refresh token，重新登录。运行环境令牌不能调用此接口。
+
 浏览器会话接口统一在 `admin.yaml` 记录。`GET /api/auth/v1/profile` 返回当前用户、`custom_avatar_url`、`synced_avatar_url`、`has_password` 和 CSRF 令牌。本人修改无需管理员角色；上传、清除和修改密码都必须携带 `X-CSRF-Token`，有 Origin 时还需匹配公开服务地址。
 
 - `PUT /api/auth/v1/profile/avatar`：直接发送 JPG/PNG/WebP 图片二进制，最多 5 MiB、2500 万像素、单边 8192 像素；服务端完整解码校验后写入现有 S3 存储，并更新自定义头像。
