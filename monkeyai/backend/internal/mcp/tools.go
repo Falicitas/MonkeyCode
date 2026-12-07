@@ -181,10 +181,6 @@ func (s *Service) test(w http.ResponseWriter, r *http.Request, admin bool) {
 		resource.Fail(r.Context(), w, resource.InvalidCode("mcp_test_denied", "独立认证连接由凭证所有者测试"))
 		return
 	}
-	if !admin && c.String("authorization_mode") == "centralized" {
-		resource.Fail(r.Context(), w, resource.InvalidCode("mcp_test_denied", "集中认证连接由管理员测试"))
-		return
-	}
 	cred, err := s.Credential(ctx, s.Store.Pool, c, u.ID, chi.URLParam(r, "credentialID"))
 	if err != nil {
 		resource.Fail(r.Context(), w, err)

@@ -99,7 +99,7 @@ Replace the illustrative UUID with a library the caller can read. A `200` report
    | Mode | Inspect and test with OAuth | Invoke with the MCP key |
    | --- | --- | --- |
    | `none` | Call connector-level `/tools` or `/test`. | Use the connector's gateway URL without a credential ID. |
-   | `centralized` | Call connector-level `/tools`. Only administrators can test centrally. | Use the published gateway URL for the centralized credential. |
+   | `centralized` | Call connector-level `/tools` or `/test`. The server uses the shared credential. | Use the published gateway URL for the centralized credential. |
    | `independent` | List `/credentials`, pick a credential, then use its `/tools` or `/test` path. | Use that credential's gateway URL. Sharing the connector does not share the owner's secrets. |
 
 2. Add a named Header credential with `POST /api/v1/connectors/{id}/credentials` and JSON containing `name` and `http_headers`. A `201` returns metadata and an ETag, not Header values. The server attempts a test after saving; a failed test does not undo the save. Alternatively, start OAuth authorization with `name`, open the returned authorization URL, and poll `GET /api/v1/connector-authorizations/{id}` using the initiator's token. `succeeded` includes `credential_id`; inspect the connection status separately. Use the credential ETag when replacing Headers, revoking, or reauthorizing that credential. The OAuth callback is a browser page, not a client JSON endpoint.
