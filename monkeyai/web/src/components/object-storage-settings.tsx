@@ -36,14 +36,6 @@ import {
 } from "@/components/ui/select"
 
 const endpoint = "/api/admin/v1/settings/object-storage"
-const fields = [
-  "endpoint",
-  "region",
-  "bucket",
-  "prefix",
-  "access_key",
-  "download_root",
-] as const
 const names = {
   endpoint: "endpoint",
   region: "region",
@@ -51,9 +43,10 @@ const names = {
   prefix: "prefix",
   access_key: "accessKey",
   download_root: "downloadRoot",
+  download_base: "downloadBase",
 } as const
 type Destination = { kind: "oss" | "instance" } & Partial<
-  Record<(typeof fields)[number], string>
+  Record<keyof typeof names, string>
 >
 type Settings = {
   destination: Destination
@@ -143,6 +136,25 @@ export function ObjectStorageSettings({
       setBusy(null)
     }
   }
+  function field(k: keyof typeof names, hint?: string) {
+    const isUrl =
+      k === "endpoint" || k === "download_base" || k === "download_root"
+    return (
+      <Field className={isUrl ? "sm:col-span-2" : ""}>
+        <FieldLabel htmlFor={"oss-" + k}>{label(names[k])}</FieldLabel>
+        <Input
+          id={"oss-" + k}
+          type={isUrl ? "url" : "text"}
+          autoComplete="off"
+          required={k === "endpoint" || k === "access_key"}
+          disabled={!!busy}
+          value={draft[k] ?? ""}
+          onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+        />
+        {hint && <FieldDescription>{label(hint)}</FieldDescription>}
+      </Field>
+    )
+  }
   return (
     <Card id="object-storage" className="order-3 scroll-mt-16">
       <CardHeader>
@@ -172,7 +184,7 @@ export function ObjectStorageSettings({
         </Badge>
         {saved?.destination.kind === "oss" && (
           <span className="min-w-0 break-all text-sm text-muted-foreground">
-            {saved.destination.bucket}
+            {saved.destination.bucket || saved.destination.endpoint}
           </span>
         )}
         <Button
@@ -243,36 +255,9 @@ export function ObjectStorageSettings({
               </Field>
               {draft.kind === "oss" && (
                 <>
-                  {fields.map((k) => (
-                    <Field
-                      key={k}
-                      className={
-                        k === "endpoint" || k === "download_root"
-                          ? "sm:col-span-2"
-                          : ""
-                      }
-                    >
-                      <FieldLabel htmlFor={"oss-" + k}>
-                        {label(names[k])}
-                      </FieldLabel>
-                      <Input
-                        id={"oss-" + k}
-                        type={
-                          k === "endpoint" || k === "download_root"
-                            ? "url"
-                            : "text"
-                        }
-                        autoComplete="off"
-                        required={k !== "prefix"}
-                        disabled={!!busy}
-                        value={draft[k] ?? ""}
-                        onChange={(e) =>
-                          setDraft({ ...draft, [k]: e.target.value })
-                        }
-                      />
-                    </Field>
-                  ))}
-                  <Field className="sm:col-span-2">
+                  {field("endpoint", "addressHint")}
+                  {field("access_key")}
+                  <Field>
                     <FieldLabel htmlFor="oss-secret">
                       {label("secret")}
                     </FieldLabel>
@@ -291,6 +276,28 @@ export function ObjectStorageSettings({
                     />
                     <FieldDescription>{label("secretHint")}</FieldDescription>
                   </Field>
+                  <details
+                    className="sm:col-span-2"
+                    open={
+                      !!editing?.destination.bucket ||
+                      !!editing?.destination.download_root ||
+                      !!editing?.destination.download_base ||
+                      !!editing?.destination.region ||
+                      !!editing?.destination.prefix
+                    }
+                  >
+                    <summary className="cursor-pointer text-sm font-medium">
+                      {label("advanced")}
+                    </summary>
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                      {field("bucket")}
+                      {field("region")}
+                      {field("prefix")}
+                      {editing?.destination.download_root
+                        ? field("download_root", "legacyRootHint")
+                        : field("download_base", "downloadBaseHint")}
+                    </div>
+                  </details>
                 </>
               )}
             </FieldGroup>

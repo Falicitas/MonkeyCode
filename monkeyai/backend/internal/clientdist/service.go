@@ -94,7 +94,7 @@ type storageInput struct {
 }
 
 func (s *Service) saveStorage(ctx context.Context, input storageInput, actor string) error {
-	if e := input.Destination.validate(); e != nil {
+	if _, _, e := input.Destination.resolve(); e != nil {
 		return resource.Invalid(e.Error())
 	}
 	var enc []byte

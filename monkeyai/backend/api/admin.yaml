@@ -492,6 +492,7 @@ paths:
         '200': {description: 系统对象存储配置}
     put:
       summary: 保存系统对象存储 destination、revision 及可选密钥 secret，不改变更新模式或活动版本
+      description: 第三方存储最少提交 kind=oss、endpoint（HTTPS 桶地址，可带对象前缀）、access_key 和首次使用的 secret。也支持 endpoint 加独立 bucket、prefix；region 可省略，阿里云由端点识别，其余默认 us-east-1。可选 download_base 自动追加对象前缀；旧 download_root 表示最终根地址，两者不能同时设置。路径首尾及连续斜杠自动处理。变更目标须重新输入密钥。
       responses:
         '200': {description: 操作成功}
   /api/admin/v1/settings/object-storage/test:
