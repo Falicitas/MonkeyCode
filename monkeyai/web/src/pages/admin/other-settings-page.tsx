@@ -88,7 +88,6 @@ import { Switch } from "@/components/ui/switch"
 import { useSkillTags } from "@/hooks/use-skill-tags"
 import { api } from "@/lib/api"
 import { ProxySettings } from "@/components/proxy-settings"
-import { ObjectStorageSettings } from "@/components/object-storage-settings"
 import { ClientDistributionSettings } from "@/components/client-distribution-settings"
 import { RegistrationDomainAllowlist } from "@/components/registration-domain-allowlist"
 import { PaidLicenseCard } from "@/components/paid-license-card"
@@ -244,8 +243,6 @@ export function OtherSettingsPage() {
   const { refreshBranding } = useBranding()
   const capabilities = useCapabilities()
   const canCustomizeBranding = capabilities?.allow_custom_branding === true
-  const [distributionRefresh, setDistributionRefresh] = useState(0)
-  const refreshDistribution = () => setDistributionRefresh(n => n + 1)
   const { tags: skillTags, addTag, deleteTag, renameTag } = useSkillTags()
   const [teamName, setTeamName] = useState("Monkey AI")
   const [savedTeamName, setSavedTeamName] = useState("Monkey AI")
@@ -785,8 +782,7 @@ export function OtherSettingsPage() {
   return (
     <section className="flex flex-1 flex-col gap-4 p-4 pt-0">
       <ProxySettings />
-      <ObjectStorageSettings refreshKey={distributionRefresh} onChanged={refreshDistribution} />
-      <ClientDistributionSettings refreshKey={distributionRefresh} onChanged={refreshDistribution} />
+      <ClientDistributionSettings />
       <Card className="relative isolate">
         <CardHeader>
           <CardTitle>{t("pages.otherSettings.brandInfo.title")}</CardTitle>
