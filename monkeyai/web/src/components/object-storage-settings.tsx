@@ -146,7 +146,7 @@ export function ObjectStorageSettings({
           id={"oss-" + k}
           type={isUrl ? "url" : "text"}
           autoComplete="off"
-          required={k === "endpoint" || k === "access_key"}
+          required={k === "endpoint" || k === "bucket" || k === "access_key"}
           disabled={!!busy}
           value={draft[k] ?? ""}
           onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
@@ -256,6 +256,8 @@ export function ObjectStorageSettings({
               {draft.kind === "oss" && (
                 <>
                   {field("endpoint", "addressHint")}
+                  {field("bucket")}
+                  {field("prefix")}
                   {field("access_key")}
                   <Field>
                     <FieldLabel htmlFor="oss-secret">
@@ -279,20 +281,16 @@ export function ObjectStorageSettings({
                   <details
                     className="sm:col-span-2"
                     open={
-                      !!editing?.destination.bucket ||
                       !!editing?.destination.download_root ||
                       !!editing?.destination.download_base ||
-                      !!editing?.destination.region ||
-                      !!editing?.destination.prefix
+                      !!editing?.destination.region
                     }
                   >
                     <summary className="cursor-pointer text-sm font-medium">
                       {label("advanced")}
                     </summary>
                     <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                      {field("bucket")}
                       {field("region")}
-                      {field("prefix")}
                       {editing?.destination.download_root
                         ? field("download_root", "legacyRootHint")
                         : field("download_base", "downloadBaseHint")}

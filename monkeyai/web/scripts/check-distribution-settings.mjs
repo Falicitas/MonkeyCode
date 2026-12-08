@@ -195,10 +195,21 @@ try {
     await dialog.getByRole("combobox").click()
     await page.getByRole("option", { name: "第三方 OSS" }).click()
     const address =
-      "https://client-packages.oss-cn-hangzhou.aliyuncs.com//public/dev/"
+      width === 390
+        ? "https://s3.example.test:9443"
+        : "https://oss-cn-hangzhou.aliyuncs.com/"
+    const bucket = "client-packages"
+    const prefix = width === 390 ? "" : "/public//dev/"
     assert.equal(await dialog.locator("#oss-region").isVisible(), false)
+    assert(
+      await dialog
+        .locator("#oss-bucket")
+        .evaluate((e) => e.required && !e.validity.valid)
+    )
     for (const [key, value] of Object.entries({
       endpoint: address,
+      bucket,
+      ...(prefix && { prefix }),
       access_key: "example",
       secret: "fixture-only",
     }))
@@ -211,10 +222,12 @@ try {
     }
     assert(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 1))
     await dialog.getByRole("button", { name: "保存", exact: true }).click()
-    await card.getByText(address, { exact: true }).waitFor()
+    await card.getByText(bucket, { exact: true }).waitFor()
     assert.deepEqual(config, {
       kind: "oss",
       endpoint: address,
+      bucket,
+      ...(prefix && { prefix }),
       access_key: "example",
       ...(width === 1440 && {
         download_base: "https://download.example.test///",

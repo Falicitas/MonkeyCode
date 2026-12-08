@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-var aliyunHost = regexp.MustCompile(`^(?:s3.|(?:([a-z0-9-]+).)(?:s3.)?)?oss-([a-z0-9-]+).aliyuncs.com$`)
+var aliyunHost = regexp.MustCompile(`^(?:s3[.]|(?:([a-z0-9-]+)[.])(?:s3[.])?)?oss-([a-z0-9-]+)[.]aliyuncs[.]com$`)
 var aliyunBucket = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
 
 func trimSlashes(s string) string {
@@ -33,6 +33,16 @@ func storageURL(raw string) (*url.URL, error) {
 	}
 	u.Path, u.RawPath = strings.TrimRight("/"+p, "/"), ""
 	return u, nil
+}
+
+// 旧版允许只填完整桶地址；编辑时拆成独立字段，不回填推导出的下载地址或区域。
+func (d Destination) forForm() Destination {
+	if d.Kind == "oss" && d.Bucket == "" {
+		if v, _, err := d.resolve(); err == nil {
+			d.Endpoint, d.Bucket, d.Prefix = v.Endpoint, v.Bucket, v.Prefix
+		}
+	}
+	return d
 }
 
 // 仅解析运行时副本；原始配置同时是已保存密钥的加密关联数据。
