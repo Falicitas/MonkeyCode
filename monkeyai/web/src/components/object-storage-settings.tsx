@@ -5,14 +5,6 @@ import { useAppToast } from "@/components/animated-toast-provider"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -36,14 +28,6 @@ import {
 } from "@/components/ui/select"
 
 const endpoint = "/api/admin/v1/settings/object-storage"
-const fields = [
-  "endpoint",
-  "region",
-  "bucket",
-  "prefix",
-  "access_key",
-  "download_root",
-] as const
 const names = {
   endpoint: "endpoint",
   region: "region",
@@ -51,9 +35,10 @@ const names = {
   prefix: "prefix",
   access_key: "accessKey",
   download_root: "downloadRoot",
+  download_base: "downloadBase",
 } as const
 type Destination = { kind: "oss" | "instance" } & Partial<
-  Record<(typeof fields)[number], string>
+  Record<keyof typeof names, string>
 >
 type Settings = {
   destination: Destination
@@ -143,12 +128,46 @@ export function ObjectStorageSettings({
       setBusy(null)
     }
   }
+  function field(k: keyof typeof names, hint?: string) {
+    const isUrl =
+      k === "endpoint" || k === "download_base" || k === "download_root"
+    return (
+      <Field className={isUrl ? "sm:col-span-2" : ""}>
+        <FieldLabel htmlFor={"oss-" + k}>{label(names[k])}</FieldLabel>
+        <Input
+          id={"oss-" + k}
+          type={isUrl ? "url" : "text"}
+          autoComplete="off"
+          required={k === "endpoint" || k === "bucket" || k === "access_key"}
+          disabled={!!busy}
+          value={draft[k] ?? ""}
+          onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+        />
+        {hint && <FieldDescription>{label(hint)}</FieldDescription>}
+      </Field>
+    )
+  }
   return (
-    <Card id="object-storage" className="order-3 scroll-mt-16">
-      <CardHeader>
-        <CardTitle>{label("storage")}</CardTitle>
-        <CardDescription>{label("storageHint")}</CardDescription>
-        <CardAction>
+    <section
+      id="object-storage"
+      aria-labelledby="dist-storage-title"
+      className="scroll-mt-16 border-t pt-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h3 id="dist-storage-title" className="font-medium">
+            {label("storage")}
+          </h3>
+          <Badge variant="secondary">
+            {saved ? label(saved.destination.kind) : label("loading")}
+          </Badge>
+          {saved?.destination.kind === "oss" && (
+            <span className="min-w-0 break-all text-muted-foreground">
+              {saved.destination.bucket || saved.destination.endpoint}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             variant="outline"
@@ -164,33 +183,22 @@ export function ObjectStorageSettings({
           >
             {label("configure")}
           </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-wrap items-center gap-3">
-        <Badge variant="secondary">
-          {saved ? label(saved.destination.kind) : label("loading")}
-        </Badge>
-        {saved?.destination.kind === "oss" && (
-          <span className="min-w-0 break-all text-sm text-muted-foreground">
-            {saved.destination.bucket}
-          </span>
-        )}
-        <Button
-          className="ms-auto"
-          variant="outline"
-          size="sm"
-          loading={busy === "test"}
-          disabled={!saved || !!busy}
-          onClick={test}
-        >
-          {label("test")}
-        </Button>
-        {!editing && error && (
-          <p role="alert" className="w-full text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </CardContent>
+          <Button
+            variant="outline"
+            size="sm"
+            loading={busy === "test"}
+            disabled={!saved || !!busy}
+            onClick={test}
+          >
+            {label("test")}
+          </Button>
+        </div>
+      </div>
+      {!editing && error && (
+        <p role="alert" className="mt-2 text-sm text-destructive">
+          {error}
+        </p>
+      )}
       <Dialog
         open={!!editing}
         onOpenChange={(v) => {
@@ -243,36 +251,11 @@ export function ObjectStorageSettings({
               </Field>
               {draft.kind === "oss" && (
                 <>
-                  {fields.map((k) => (
-                    <Field
-                      key={k}
-                      className={
-                        k === "endpoint" || k === "download_root"
-                          ? "sm:col-span-2"
-                          : ""
-                      }
-                    >
-                      <FieldLabel htmlFor={"oss-" + k}>
-                        {label(names[k])}
-                      </FieldLabel>
-                      <Input
-                        id={"oss-" + k}
-                        type={
-                          k === "endpoint" || k === "download_root"
-                            ? "url"
-                            : "text"
-                        }
-                        autoComplete="off"
-                        required={k !== "prefix"}
-                        disabled={!!busy}
-                        value={draft[k] ?? ""}
-                        onChange={(e) =>
-                          setDraft({ ...draft, [k]: e.target.value })
-                        }
-                      />
-                    </Field>
-                  ))}
-                  <Field className="sm:col-span-2">
+                  {field("endpoint", "addressHint")}
+                  {field("bucket")}
+                  {field("prefix")}
+                  {field("access_key")}
+                  <Field>
                     <FieldLabel htmlFor="oss-secret">
                       {label("secret")}
                     </FieldLabel>
@@ -291,6 +274,24 @@ export function ObjectStorageSettings({
                     />
                     <FieldDescription>{label("secretHint")}</FieldDescription>
                   </Field>
+                  <details
+                    className="sm:col-span-2"
+                    open={
+                      !!editing?.destination.download_root ||
+                      !!editing?.destination.download_base ||
+                      !!editing?.destination.region
+                    }
+                  >
+                    <summary className="cursor-pointer text-sm font-medium">
+                      {label("advanced")}
+                    </summary>
+                    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                      {field("region")}
+                      {editing?.destination.download_root
+                        ? field("download_root", "legacyRootHint")
+                        : field("download_base", "downloadBaseHint")}
+                    </div>
+                  </details>
                 </>
               )}
             </FieldGroup>
@@ -319,6 +320,6 @@ export function ObjectStorageSettings({
           </form>
         </DialogContent>
       </Dialog>
-    </Card>
+    </section>
   )
 }

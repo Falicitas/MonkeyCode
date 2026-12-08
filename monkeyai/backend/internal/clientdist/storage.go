@@ -32,30 +32,19 @@ import (
 )
 
 type Destination struct {
-	Kind     string `json:"kind"`
-	Endpoint string `json:"endpoint,omitempty"`
-	Region   string `json:"region,omitempty"`
-	Bucket   string `json:"bucket,omitempty"`
-	Prefix   string `json:"prefix,omitempty"`
-	Root     string `json:"download_root,omitempty"`
-	Access   string `json:"access_key,omitempty"`
+	Kind         string `json:"kind"`
+	Endpoint     string `json:"endpoint,omitempty"`
+	Region       string `json:"region,omitempty"`
+	Bucket       string `json:"bucket,omitempty"`
+	Prefix       string `json:"prefix,omitempty"`
+	Root         string `json:"download_root,omitempty"`
+	Access       string `json:"access_key,omitempty"`
+	DownloadBase string `json:"download_base,omitempty"`
 }
 
 func validEndpoint(raw string, https bool) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Hostname() != "" && (u.Scheme == "https" || !https && u.Scheme == "http") && u.User == nil && !strings.ContainsAny(raw, "?#\\") && (u.Path == "" || u.Path == "/" || safeName(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/")))
-}
-func (d Destination) validate() error {
-	if d.Kind == "instance" {
-		if d != (Destination{Kind: "instance"}) {
-			return errors.New("实例存储不接受外部参数")
-		}
-		return nil
-	}
-	if d.Kind != "oss" || !validEndpoint(d.Endpoint, true) || !validEndpoint(d.Root, true) || !strings.HasSuffix(d.Root, "/") || d.Access == "" || d.Region == "" || !safeName(d.Bucket) || strings.Contains(d.Bucket, "/") || d.Prefix != "" && !safeName(d.Prefix) {
-		return errors.New("OSS 需要 HTTPS 写入端点、桶、区域、凭据和末尾带 / 的 HTTPS 下载根")
-	}
-	return nil
 }
 func crypt(key []byte) (cipher.AEAD, error) {
 	b, e := aes.NewCipher(key)
@@ -106,11 +95,11 @@ func sameDownloadOrigin(public, root string) bool {
 }
 
 func newStore(d Destination, secret string, public string) (*store, error) {
-	if err := d.validate(); err != nil {
+	d, style, err := d.resolve()
+	if err != nil {
 		return nil, err
 	}
 	instance := d.Kind == "instance"
-	style := true
 	if instance {
 		d.Endpoint = os.Getenv("MONKEYAI_S3_ENDPOINT")
 		d.Region = os.Getenv("MONKEYAI_S3_REGION")

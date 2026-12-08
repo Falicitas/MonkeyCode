@@ -94,7 +94,7 @@ type storageInput struct {
 }
 
 func (s *Service) saveStorage(ctx context.Context, input storageInput, actor string) error {
-	if e := input.Destination.validate(); e != nil {
+	if _, _, e := input.Destination.resolve(); e != nil {
 		return resource.Invalid(e.Error())
 	}
 	var enc []byte
@@ -114,9 +114,10 @@ func (s *Service) saveStorage(ctx context.Context, input storageInput, actor str
 			if e != nil {
 				return e
 			}
-			if !v.HasSecret || v.Destination != input.Destination {
+			if !v.HasSecret || (v.Destination != input.Destination && v.Destination.forForm() != input.Destination) {
 				return resource.Invalid("修改 OSS 目标时请重新输入密钥")
 			}
+			input.Destination = v.Destination // 复用密文时保留原始密钥绑定。
 			enc = v.secret
 		}
 	}
@@ -145,7 +146,7 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 	r.Route("/settings/object-storage", func(r chi.Router) {
 		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
 			v, e := s.state(r.Context())
-			respond(w, r, resource.Object{"destination": v.Destination, "has_secret": v.HasSecret, "revision": v.Revision}, e)
+			respond(w, r, resource.Object{"destination": v.Destination.forForm(), "has_secret": v.HasSecret, "revision": v.Revision}, e)
 		})
 		r.Put("/", func(w http.ResponseWriter, r *http.Request) {
 			var v storageInput
