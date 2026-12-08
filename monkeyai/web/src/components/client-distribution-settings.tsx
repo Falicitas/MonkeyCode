@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api, ApiError } from "@/lib/api"
 import { distributionBase } from "@/lib/client-distribution"
+import { ObjectStorageSettings } from "@/components/object-storage-settings"
 import {
   Card,
   CardContent,
@@ -24,16 +25,9 @@ type State = {
   active: string
   previous: string
   version: string
-  storage_kind: "instance" | "oss"
 }
 
-export function ClientDistributionSettings({
-  refreshKey,
-  onChanged,
-}: {
-  refreshKey: number
-  onChanged: () => void
-}) {
+export function ClientDistributionSettings() {
   const { t } = useTranslation()
   const l = (key: string) => t("distributionUi." + key)
   const [state, setState] = useState<State | null>(null)
@@ -55,7 +49,7 @@ export function ClientDistributionSettings({
         if (!c.signal.aborted) setError(e.message)
       })
     return () => c.abort()
-  }, [reload, refreshKey])
+  }, [reload])
   async function change(action: "mode" | "rollback") {
     if (!state || busy) return
     setBusy(true)
@@ -72,7 +66,7 @@ export function ClientDistributionSettings({
       })
       setMessage(l(action === "mode" ? "saved" : "rolledBack"))
       setState(null)
-      onChanged()
+      refresh((n) => n + 1)
     } catch (e) {
       setError((e as Error).message)
       if (e instanceof ApiError && e.status === 412) {
@@ -125,10 +119,6 @@ export function ClientDistributionSettings({
                 </Button>
               )}
             </div>
-            <p>
-              {l("publishTo")}{" "}
-              <span className="font-medium">{l(state.storage_kind)}</span>
-            </p>
             {state.previous && (
               <Button
                 variant="outline"
@@ -147,6 +137,10 @@ export function ClientDistributionSettings({
             {error}
           </p>
         )}
+        <ObjectStorageSettings
+          refreshKey={reload}
+          onChanged={() => refresh((n) => n + 1)}
+        />
       </CardContent>
     </Card>
   )

@@ -5,14 +5,6 @@ import { useAppToast } from "@/components/animated-toast-provider"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -156,11 +148,26 @@ export function ObjectStorageSettings({
     )
   }
   return (
-    <Card id="object-storage" className="order-3 scroll-mt-16">
-      <CardHeader>
-        <CardTitle>{label("storage")}</CardTitle>
-        <CardDescription>{label("storageHint")}</CardDescription>
-        <CardAction>
+    <section
+      id="object-storage"
+      aria-labelledby="dist-storage-title"
+      className="scroll-mt-16 border-t pt-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h3 id="dist-storage-title" className="font-medium">
+            {label("storage")}
+          </h3>
+          <Badge variant="secondary">
+            {saved ? label(saved.destination.kind) : label("loading")}
+          </Badge>
+          {saved?.destination.kind === "oss" && (
+            <span className="min-w-0 break-all text-muted-foreground">
+              {saved.destination.bucket || saved.destination.endpoint}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             variant="outline"
@@ -176,33 +183,22 @@ export function ObjectStorageSettings({
           >
             {label("configure")}
           </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-wrap items-center gap-3">
-        <Badge variant="secondary">
-          {saved ? label(saved.destination.kind) : label("loading")}
-        </Badge>
-        {saved?.destination.kind === "oss" && (
-          <span className="min-w-0 break-all text-sm text-muted-foreground">
-            {saved.destination.bucket || saved.destination.endpoint}
-          </span>
-        )}
-        <Button
-          className="ms-auto"
-          variant="outline"
-          size="sm"
-          loading={busy === "test"}
-          disabled={!saved || !!busy}
-          onClick={test}
-        >
-          {label("test")}
-        </Button>
-        {!editing && error && (
-          <p role="alert" className="w-full text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </CardContent>
+          <Button
+            variant="outline"
+            size="sm"
+            loading={busy === "test"}
+            disabled={!saved || !!busy}
+            onClick={test}
+          >
+            {label("test")}
+          </Button>
+        </div>
+      </div>
+      {!editing && error && (
+        <p role="alert" className="mt-2 text-sm text-destructive">
+          {error}
+        </p>
+      )}
       <Dialog
         open={!!editing}
         onOpenChange={(v) => {
@@ -324,6 +320,6 @@ export function ObjectStorageSettings({
           </form>
         </DialogContent>
       </Dialog>
-    </Card>
+    </section>
   )
 }

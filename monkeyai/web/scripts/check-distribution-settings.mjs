@@ -189,7 +189,7 @@ try {
     await offline.waitFor()
     assert(await offline.isDisabled())
     await page.keyboard.press("Escape")
-    const card = page.locator("#object-storage")
+    const card = distribution.getByRole("region", { name: "对象存储" })
     await card.getByRole("button", { name: "配置", exact: true }).click()
     const dialog = page.getByRole("dialog")
     await dialog.getByRole("combobox").click()
