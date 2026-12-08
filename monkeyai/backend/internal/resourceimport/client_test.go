@@ -100,22 +100,19 @@ func TestClientDistributionRoundTrip(t *testing.T) {
 		}
 	}
 	initial := call("GET", base, nil, 200)
-	if initial["mode"] != "offline" || len(call("GET", "/downloads.json", nil, 200)) != 0 {
-		t.Fatal("未发布的新实例应为离线源且下载列表为空", initial)
+	if initial["mode"] != "online" || call("GET", "/downloads.json", nil, 200)["windows"] == nil {
+		t.Fatal("未发布的新实例应使用厂商在线源和下载列表", initial)
 	}
 	updates := call("GET", "/auth/branding", nil, 200)["client_updates"].(map[string]any)
 	call("GET", android, nil, 404)
-	if updates["mode"] != "offline" || len(updates["feed_urls"].(map[string]any)) != 0 {
-		t.Fatal("离线源不应向终端返回厂商更新地址", updates)
+	const vendor = "https://release.monkeycode-ai.com/public/monkeyai/"
+	feeds := updates["feed_urls"].(map[string]any)
+	if updates["mode"] != "online" || feeds["desktop"] != vendor+"desktop/" || feeds["mobile"] != vendor+"mobile/" || feeds["runtime"] != vendor+"desktop/runtime/" {
+		t.Fatal("终端应收到厂商更新地址", updates)
 	}
-	call("PATCH", base+"/mode", map[string]any{"mode": "online", "revision": initial["revision"]}, 200)
-	if call("GET", "/downloads.json", nil, 200)["windows"] == nil {
-		t.Fatal("在线基线丢失")
-	}
-	online := call("GET", base, nil, 200)
-	call("PATCH", base+"/mode", map[string]any{"mode": "offline", "revision": online["revision"]}, 200)
-	if len(call("GET", "/downloads.json", nil, 200)) != 0 {
-		t.Fatal("离线回退公网")
+	call("PATCH", base+"/mode", map[string]any{"mode": "offline", "revision": initial["revision"]}, 400)
+	if state := call("GET", base, nil, 200); state["revision"] != initial["revision"] || state["mode"] != "online" {
+		t.Fatal("拒绝切换时应保留原配置", state)
 	}
 	call("POST", oss+"/test", nil, 200)
 	publish := func(v, apk string) {
@@ -150,6 +147,9 @@ func TestClientDistributionRoundTrip(t *testing.T) {
 		in := map[string]any{"upload_id": id, "revision": prev["revision"], "package_sha256": "wrong"}
 		before := call("GET", "/admin/resource-imports", nil, 200)["items"].([]any)
 		call("POST", base+"/publish", in, 400)
+		if v == "1.0.0" {
+			call("PATCH", base+"/mode", map[string]any{"mode": "offline", "revision": prev["revision"]}, 400)
+		}
 		if items := call("GET", "/admin/resource-imports", nil, 200)["items"].([]any); len(items) != len(before) {
 			t.Fatal("发布失败不能产生成功导入记录")
 		}
@@ -158,6 +158,11 @@ func TestClientDistributionRoundTrip(t *testing.T) {
 	}
 	publish("1.0.0", "first-build.apk")
 	first := call("GET", base, nil, 200)
+	if first["mode"] != "online" {
+		t.Fatal("发布资源包不应自动切换更新源", first)
+	}
+	call("PATCH", base+"/mode", map[string]any{"mode": "offline", "revision": first["revision"]}, 200)
+	first = call("GET", base, nil, 200)
 	firstAPK := read.URL + "/" + first["active"].(string) + "/mobile/apk/first-build.apk"
 	redirect("GET", android, firstAPK)
 	redirect("HEAD", "/client-objects/desktop/win/x64/latest.yml", read.URL+"/"+first["active"].(string)+"/desktop/win/x64/latest.yml")

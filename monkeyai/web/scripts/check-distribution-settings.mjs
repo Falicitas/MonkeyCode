@@ -21,7 +21,7 @@ try {
     let revision = 1,
       kind = "instance",
       config = { kind },
-      mode = "offline",
+      mode = "online",
       tested = false
     const errors = []
     let session = null,
@@ -57,8 +57,9 @@ try {
           mode,
           revision,
           storage_kind: kind,
+          active: published ? "fixture-release" : "",
           previous: "",
-          version: "",
+          version: published ? "1.2.3" : "",
         })
       if (p === "/api/admin/v1/client-distribution/mode") {
         const data = req.postDataJSON()
@@ -134,6 +135,7 @@ try {
           revision,
         })
         published++
+        revision++
         session = null
         return json({})
       }
@@ -181,14 +183,12 @@ try {
     })
     await page.goto("http://localhost/admin/settings/other")
     const distribution = page.locator("#client-distribution")
-    await distribution.getByRole("combobox").getByText("实例离线源").waitFor()
+    await distribution.getByRole("combobox").getByText("厂商在线源").waitFor()
     await distribution.getByRole("combobox").click()
-    await page.getByRole("option", { name: "厂商在线源" }).click()
-    await distribution
-      .getByRole("button", { name: "保存", exact: true })
-      .click()
-    await distribution.getByText("设置已保存").waitFor()
-    assert.equal(mode, "online")
+    const offline = page.getByRole("option", { name: "实例离线源" })
+    await offline.waitFor()
+    assert(await offline.isDisabled())
+    await page.keyboard.press("Escape")
     const card = page.locator("#object-storage")
     await card.getByRole("button", { name: "配置", exact: true }).click()
     const dialog = page.getByRole("dialog")
@@ -214,13 +214,6 @@ try {
       .waitFor()
     assert(tested)
     await distribution.getByText("第三方 OSS", { exact: true }).waitFor()
-    await distribution.getByRole("combobox").click()
-    await page.getByRole("option", { name: "实例离线源" }).click()
-    await distribution
-      .getByRole("button", { name: "保存", exact: true })
-      .click()
-    await distribution.getByRole("combobox").getByText("实例离线源").waitFor()
-    assert.equal(mode, "offline")
     await page.goto("http://localhost/admin/resources/imports")
     await page.getByRole("button", { name: "导入资源包", exact: true }).click()
     await dialog.waitFor()
@@ -263,6 +256,15 @@ try {
     const row = page.getByRole("row").filter({ hasText: "客户端资源包" })
     await row.getByText("1.2.3", { exact: true }).waitFor()
     assert.match(await row.innerText(), /test.*linux/)
+    await page.goto("http://localhost/admin/settings/other")
+    await distribution.getByRole("combobox").getByText("厂商在线源").waitFor()
+    await distribution.getByRole("combobox").click()
+    await offline.click()
+    await distribution
+      .getByRole("button", { name: "保存", exact: true })
+      .click()
+    await distribution.getByText("设置已保存").waitFor()
+    assert.equal(mode, "offline")
     await page.close()
     console.log(
       width + "px：系统存储保存与连接测试、分发模式切换、弹窗无横向溢出均通过"

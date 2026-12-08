@@ -475,7 +475,7 @@ paths:
   /api/admin/v1/client-distribution:
     get:
       summary: 读取模式、发布状态和系统存储类型，不返回 OSS 配置或凭据
-      description: 默认使用实例离线源，未发布时不回退到厂商。管理员可在系统设置中显式切换更新源，切换不影响发布历史。
+      description: 默认使用厂商在线源。发布客户端资源包后，管理员可切换到实例离线源；发布本身不改变更新模式。
       responses:
         '200': {description: 操作成功}
   /api/admin/v1/client-distribution/mode:
@@ -483,6 +483,7 @@ paths:
       summary: 仅修改客户端更新模式；提交 mode 与 revision
       responses:
         '200': {description: 已保存}
+        '400': {description: 模式无效，或没有已发布的客户端资源包却请求离线模式}
         '412': {description: 配置已变化}
   /api/admin/v1/settings/object-storage:
     get:

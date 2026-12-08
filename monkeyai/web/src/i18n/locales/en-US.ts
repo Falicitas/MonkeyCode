@@ -1,6 +1,6 @@
 export const enUS = {
   distributionUi: {
-    sourceHint: "The instance feed is the default and only serves releases published here. Select the vendor feed to get updates from the vendor instead.",
+    sourceHint: "Clients use the vendor feed by default. Upload and publish a client package before switching to the instance feed.",
     loadFailed: "Could not load object storage settings.",
     storage: "Object storage",
     storageHint: "Set the instance storage used for client releases. Changing storage does not move published files or affect private attachments.",

@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/clientdist/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/enginehost"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
@@ -11,6 +12,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"io"
 	"log/slog"
@@ -189,7 +191,9 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 				} else {
 					var n int64
 					n, e = sqlc.New(s.db).SaveMode(r.Context(), sqlc.SaveModeParams{Mode: input.Mode, Revision: input.Revision})
-					if e == nil && n != 1 {
+					if pgErr, ok := errors.AsType[*pgconn.PgError](e); ok && pgErr.ConstraintName == "client_distribution_offline_requires_release" {
+						e = resource.Invalid("请先上传并发布客户端资源包，再切换到离线源")
+					} else if e == nil && n != 1 {
 						e = resource.Conflict
 					}
 				}
