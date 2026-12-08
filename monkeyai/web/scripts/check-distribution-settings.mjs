@@ -194,19 +194,45 @@ try {
     const dialog = page.getByRole("dialog")
     await dialog.getByRole("combobox").click()
     await page.getByRole("option", { name: "第三方 OSS" }).click()
+    const address =
+      width === 390
+        ? "https://s3.example.test:9443"
+        : "https://oss-cn-hangzhou.aliyuncs.com/"
+    const bucket = "client-packages"
+    const prefix = width === 390 ? "" : "/public//dev/"
+    assert.equal(await dialog.locator("#oss-region").isVisible(), false)
+    assert(
+      await dialog
+        .locator("#oss-bucket")
+        .evaluate((e) => e.required && !e.validity.valid)
+    )
     for (const [key, value] of Object.entries({
-      endpoint: "https://storage.example.test",
-      region: "us-east-1",
-      bucket: "client-packages",
-      prefix: "releases",
+      endpoint: address,
+      bucket,
+      ...(prefix && { prefix }),
       access_key: "example",
-      download_root: "https://download.example.test/releases/",
       secret: "fixture-only",
     }))
       await dialog.locator("#oss-" + key).fill(value)
+    if (width === 1440) {
+      await dialog.getByText("高级设置（可选）", { exact: true }).click()
+      await dialog
+        .locator("#oss-download_base")
+        .fill("https://download.example.test///")
+    }
     assert(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 1))
     await dialog.getByRole("button", { name: "保存", exact: true }).click()
-    await card.getByText("client-packages").waitFor()
+    await card.getByText(bucket, { exact: true }).waitFor()
+    assert.deepEqual(config, {
+      kind: "oss",
+      endpoint: address,
+      bucket,
+      ...(prefix && { prefix }),
+      access_key: "example",
+      ...(width === 1440 && {
+        download_base: "https://download.example.test///",
+      }),
+    })
     await card.getByRole("button", { name: "测试已保存的连接" }).click()
     await page
       .getByText("连接正常，已验证写入、匿名下载和断点续传", { exact: true })
