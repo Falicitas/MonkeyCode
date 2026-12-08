@@ -21,6 +21,7 @@ import {
 type State = {
   mode: "online" | "offline"
   revision: number
+  active: string
   previous: string
   version: string
   storage_kind: "instance" | "oss"
@@ -36,7 +37,7 @@ export function ClientDistributionSettings({
   const { t } = useTranslation()
   const l = (key: string) => t("distributionUi." + key)
   const [state, setState] = useState<State | null>(null)
-  const [mode, setMode] = useState<State["mode"]>("offline")
+  const [mode, setMode] = useState<State["mode"]>("online")
   const [reload, refresh] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -107,8 +108,12 @@ export function ClientDistributionSettings({
                   <SelectValue>{l(mode)}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {(["offline", "online"] as const).map((v) => (
-                    <SelectItem key={v} value={v}>
+                  {(["online", "offline"] as const).map((v) => (
+                    <SelectItem
+                      key={v}
+                      value={v}
+                      disabled={v === "offline" && !state.active}
+                    >
                       {l(v)}
                     </SelectItem>
                   ))}
