@@ -265,11 +265,11 @@ Agent REST 与 MCP 的文档列表、详情及写入回包增加 `url`：有原�
 ```yaml
 environment:
   PARSER_MAX_OUTPUT_BYTES: "16777216"
-  GLOG_GLOBAL_LEVEL: discard
+  GLOG_GLOBAL_LEVEL: ${GLOG_GLOBAL_LEVEL:-info}
   GLOG_DISABLE_AUTO_CHECK: "true"
 ```
 
-`PARSER_MAX_OUTPUT_BYTES` 将输出限制为知识库允许的 16 MiB；日志配置用于避免泄露图片回调签名 URL，代价是缺少业务日志。配置 HTTP 代理时，另将后端内部地址加入 `NO_PROXY`，确保图片回调直连。
+`PARSER_MAX_OUTPUT_BYTES` 将输出限制为知识库允许的 16 MiB。AnyDoc 默认使用 `info` 日志级别；若使用未对回调签名 URL 脱敏的旧镜像，请设置 `GLOG_GLOBAL_LEVEL=discard`。配置 HTTP 代理时，另将后端内部地址加入 `NO_PROXY`，确保图片回调直连。
 
 无需数据库、NATS 或对象存储凭证。图片回调地址及签名由 MonkeyAI 随 create 请求的 `uploader` 传入。
 

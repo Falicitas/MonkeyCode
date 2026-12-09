@@ -70,8 +70,7 @@ services:
       SERVER_ADDR: ":8080"
       PARSER_CONCURRENT: "${ANYDOC_PARSER_CONCURRENT:-2}"
       PARSER_MAX_OUTPUT_BYTES: "16777216"
-      # Current image logs callback credentials in task bodies and network errors.
-      GLOG_GLOBAL_LEVEL: discard
+      GLOG_GLOBAL_LEVEL: ${GLOG_GLOBAL_LEVEL:-info}
       GLOG_DISABLE_AUTO_CHECK: "true"
       NO_PROXY: db,rustfs,backend,anydoc,localhost,127.0.0.1,::1
 
