@@ -58,6 +58,7 @@ import { uiError, translateMessage, type UiMessage } from "@/lib/ui-message"
 
 const defaults = {
   url: "",
+  start_tls: false,
   base: "",
   bind_dn: "",
   ca: "",
@@ -149,6 +150,9 @@ export function DirectorySettings() {
     setEmail("")
     setLogin("")
   }
+  const ldap = cfg.url.toLowerCase().startsWith("ldap://")
+  const startTLS = ldap && cfg.start_tls
+  const plaintext = ldap && !startTLS
   async function submit(
     action: "test" | "save" | "disable" | "lookup" | "bind"
   ) {
@@ -157,7 +161,12 @@ export function DirectorySettings() {
     try {
       const revision = state.revision
       if (action === "test" || action === "save") {
-        const body = { revision, config: cfg, password, sample, replace }
+        const config = {
+          ...cfg,
+          start_tls: startTLS,
+          ca: plaintext ? "" : cfg.ca,
+        }
+        const body = { revision, config, password, sample, replace }
         if (action === "test") {
           setTested(null)
           setTested(await post<Entry>(action, body))
@@ -327,6 +336,32 @@ export function DirectorySettings() {
                             t(ns + "url"),
                             "ldaps://ldap.example.org:636"
                           )}
+                          {ldap && (
+                            <Field orientation="horizontal">
+                              <FieldContent>
+                                <FieldLabel htmlFor="ldap-starttls">
+                                  StartTLS
+                                </FieldLabel>
+                                {plaintext && (
+                                  <FieldDescription id="ldap-plaintext-hint">
+                                    {t(ns + "plaintextHint")}
+                                  </FieldDescription>
+                                )}
+                              </FieldContent>
+                              <Switch
+                                id="ldap-starttls"
+                                aria-describedby={
+                                  plaintext ? "ldap-plaintext-hint" : undefined
+                                }
+                                disabled={busy}
+                                checked={startTLS}
+                                onCheckedChange={(v) => {
+                                  setCfg({ ...cfg, start_tls: v })
+                                  setTested(null)
+                                }}
+                              />
+                            </Field>
+                          )}
                           {field(
                             "base",
                             "Base DN",
@@ -345,7 +380,11 @@ export function DirectorySettings() {
                               id="ldap-secret"
                               type="password"
                               autoComplete="new-password"
-                              required={!state.revision || replace}
+                              required={
+                                !state.revision ||
+                                replace ||
+                                !!state.config.start_tls !== startTLS
+                              }
                               placeholder={
                                 state.revision
                                   ? t(oauth + "secretUpdatePlaceholder")
@@ -358,26 +397,28 @@ export function DirectorySettings() {
                               }}
                             />
                           </Field>
-                          <Field>
-                            <FieldLabel htmlFor="ldap-ca">
-                              {t(ns + "ca")}
-                            </FieldLabel>
-                            <Textarea
-                              id="ldap-ca"
-                              dir="ltr"
-                              className="h-28 min-w-0 resize-none overflow-y-auto font-mono [field-sizing:fixed]"
-                              spellCheck={false}
-                              aria-describedby="ldap-ca-hint"
-                              value={cfg.ca}
-                              onChange={(e) => {
-                                setCfg({ ...cfg, ca: e.target.value })
-                                setTested(null)
-                              }}
-                            />
-                            <FieldDescription id="ldap-ca-hint">
-                              {t(ns + "caHint")}
-                            </FieldDescription>
-                          </Field>
+                          {!plaintext && (
+                            <Field>
+                              <FieldLabel htmlFor="ldap-ca">
+                                {t(ns + "ca")}
+                              </FieldLabel>
+                              <Textarea
+                                id="ldap-ca"
+                                dir="ltr"
+                                className="h-28 min-w-0 resize-none overflow-y-auto font-mono [field-sizing:fixed]"
+                                spellCheck={false}
+                                aria-describedby="ldap-ca-hint"
+                                value={cfg.ca}
+                                onChange={(e) => {
+                                  setCfg({ ...cfg, ca: e.target.value })
+                                  setTested(null)
+                                }}
+                              />
+                              <FieldDescription id="ldap-ca-hint">
+                                {t(ns + "caHint")}
+                              </FieldDescription>
+                            </Field>
+                          )}
                           <div className="grid gap-4 sm:grid-cols-2">
                             {field(
                               "login_attribute",

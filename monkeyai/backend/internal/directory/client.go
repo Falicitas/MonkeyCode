@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/url"
@@ -20,6 +21,7 @@ var attribute = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*$`)
 
 type Config struct {
 	URL      string `json:"url"`
+	StartTLS bool   `json:"start_tls"`
 	Base     string `json:"base"`
 	BindDN   string `json:"bind_dn"`
 	CA       string `json:"ca"`
@@ -38,10 +40,20 @@ type Entry struct {
 	UniqueEmail bool   `json:"-"`
 }
 
+func StoredConfig(raw []byte) (Config, error) {
+	// 旧版保存的 ldap:// 连接始终使用 StartTLS，不能在升级时降级。
+	c := Config{StartTLS: true}
+	err := json.Unmarshal(raw, &c)
+	if !strings.HasPrefix(strings.ToLower(c.URL), "ldap://") {
+		c.StartTLS = false
+	}
+	return c, err
+}
+
 func (c Config) validate() (*url.URL, *tls.Config, error) {
 	u, e := url.Parse(c.URL)
 	if e != nil || (u.Scheme != "ldaps" && u.Scheme != "ldap") || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-		return nil, nil, errors.New("请填写 LDAPS 或 StartTLS 服务器地址")
+		return nil, nil, errors.New("请填写 LDAP 或 LDAPS 服务器地址")
 	}
 	for _, v := range []string{c.Login, c.ID, c.Name, c.Email} {
 		if !attribute.MatchString(v) {
@@ -59,6 +71,15 @@ func (c Config) validate() (*url.URL, *tls.Config, error) {
 	}
 	if _, e = ldap.CompileFilter(c.Filter); e != nil || !strings.HasPrefix(c.Filter, "(") {
 		return nil, nil, errors.New("准入过滤条件无效")
+	}
+	if u.Scheme == "ldap" && !c.StartTLS {
+		if c.CA != "" {
+			return nil, nil, errors.New("明文 LDAP 不使用企业 CA，请清空 CA 或启用 TLS")
+		}
+		return u, nil, nil
+	}
+	if u.Scheme == "ldaps" && c.StartTLS {
+		return nil, nil, errors.New("LDAPS 不需要 StartTLS")
 	}
 	cfg := &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12}
 	if c.CA != "" {
@@ -101,7 +122,7 @@ func (c Config) connect(ctx context.Context) (*ldap.Conn, error) {
 	conn := ldap.NewConn(wire, u.Scheme == "ldaps")
 	conn.Start()
 	conn.SetTimeout(4 * time.Second)
-	if u.Scheme == "ldap" {
+	if c.StartTLS {
 		if e = conn.StartTLS(cfg); e != nil {
 			conn.Close()
 			return nil, errors.New("目录 StartTLS 验证失败")

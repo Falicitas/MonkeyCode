@@ -3029,6 +3029,7 @@ export const zhTW = {
     },
     otherSettings: {
       ldap: {
+        plaintextHint: "關閉 StartTLS 時，服務帳號密碼和成員登入密碼均以明文傳輸。僅於受信任的隔離網路中使用。",
         title: "企業目錄驗證（LDAP）",
         description: "允許成員使用企業目錄帳號登入。",
         account: "企業目錄帳號",

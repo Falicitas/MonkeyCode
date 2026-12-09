@@ -3131,6 +3131,7 @@ export const frFR = {
     },
     otherSettings: {
       ldap: {
+        plaintextHint: "Sans StartTLS, les mots de passe du compte de service et des membres circulent en clair. À utiliser uniquement sur un réseau isolé de confiance.",
         title: "Annuaire d’entreprise (LDAP)",
         description: "Autoriser les membres à se connecter avec leur compte d’annuaire.",
         account: "Compte d’annuaire",

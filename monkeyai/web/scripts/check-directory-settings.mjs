@@ -51,7 +51,13 @@ try {
             body = req.postDataJSON()
           calls.push(action)
           assert.equal(body.revision, state.revision)
-          if (action === "test") return json(entry)
+          if (action === "test") {
+            if (body.config.url.startsWith("ldap://")) {
+              assert.equal(body.config.start_tls, false)
+              assert.equal(body.config.ca, "")
+            }
+            return json(entry)
+          }
           if (action === "save") {
             assert.equal(body.config.ca, pem)
             assert.equal(body.config.id_attribute, "objectGUID")
@@ -123,6 +129,14 @@ try {
       "长 PEM 应在证书输入框内滚动"
     )
     await dlg.getByLabel("样例目录登录名").fill("alice")
+    await dlg.getByLabel("目录地址").fill("ldap://ldap.example.test:389")
+    const startTLS = dlg.getByRole("switch", { name: "StartTLS" })
+    assert.equal(await startTLS.getAttribute("aria-checked"), "false")
+    await dlg.getByText(/以明文传输/).waitFor()
+    assert.equal(await ca.count(), 0)
+    await dlg.getByRole("button", { name: "仅测试" }).click()
+    await dlg.getByText("已找到样例用户").waitFor()
+    await dlg.getByLabel("目录地址").fill("ldaps://ldap.example.test:636")
     const body = dlg.locator('[data-slot="scroll-area-viewport"]')
     assert.ok(
       await body.evaluate(
@@ -155,7 +169,7 @@ try {
     await page.keyboard.press("Space")
     await dlg.getByRole("button", { name: "仅测试" }).click()
     await dlg.getByText("已找到样例用户").waitFor()
-    assert.deepEqual(calls, ["test"])
+    assert.deepEqual(calls, ["test", "test"])
     assert.ok(await dlg.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
     await dlg.getByRole("button", { name: "验证并启用" }).click()
     await card.getByRole("button", { name: "绑定已有成员" }).click()
@@ -178,6 +192,7 @@ try {
     await alert.getByRole("button", { name: "禁用", exact: true }).click()
     await card.getByText("已禁用", { exact: true }).waitFor()
     assert.deepEqual(calls, [
+      "test",
       "test",
       "save",
       "lookup",

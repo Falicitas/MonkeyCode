@@ -29,7 +29,11 @@ type ldapQuery interface {
 }
 
 func loadDirectory(ctx context.Context, db ldapQuery, lock string) (v directoryState, e error) {
-	e = db.QueryRow(ctx, "SELECT id,revision,enabled,config,secret FROM ldap_connections WHERE singleton "+lock).Scan(&v.ID, &v.Revision, &v.Enabled, &v.Config, &v.secret)
+	var raw []byte
+	e = db.QueryRow(ctx, "SELECT id,revision,enabled,config,secret FROM ldap_connections WHERE singleton "+lock).Scan(&v.ID, &v.Revision, &v.Enabled, &raw, &v.secret)
+	if e == nil {
+		v.Config, e = directory.StoredConfig(raw)
+	}
 	return
 }
 func (s *Service) WithDirectory(dir string) *Service { s.ldapDir = dir; return s }

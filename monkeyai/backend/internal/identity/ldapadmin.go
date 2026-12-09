@@ -48,8 +48,8 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 	disable := strings.HasSuffix(r.URL.Path, "/disable")
 	if !disable {
 		if in.Password == "" {
-			if in.Replace || state.Config.URL != in.Config.URL || state.Config.CA != in.Config.CA || state.Config.BindDN != in.Config.BindDN {
-				writeError(ctx, w, 400, "invalid_request", "修改服务地址、信任证书或绑定身份时必须重新输入密码")
+			if in.Replace || state.Config.URL != in.Config.URL || state.Config.StartTLS != in.Config.StartTLS || state.Config.CA != in.Config.CA || state.Config.BindDN != in.Config.BindDN {
+				writeError(ctx, w, 400, "invalid_request", "修改服务地址、加密方式、信任证书或绑定身份时必须重新输入密码")
 				return
 			}
 			in.Password, e = directory.Open(s.ldapDir, state.secret)

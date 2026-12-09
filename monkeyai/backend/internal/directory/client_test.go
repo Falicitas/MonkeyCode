@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/google/uuid"
+	"net"
 	"testing"
 )
 
@@ -67,6 +68,47 @@ func TestDirectoryEmailOwner(t *testing.T) {
 	} {
 		if c.sameEmailOwner(&tc.result, id, email) != tc.want {
 			t.Fatalf("邮箱所有者判断错误：%+v", tc.result)
+		}
+	}
+}
+
+func TestLDAPTransport(t *testing.T) {
+	for _, tc := range []struct {
+		scheme   string
+		startTLS bool
+		wantOK   bool
+	}{{"ldap", false, true}, {"ldap", true, false}, {"ldaps", false, false}} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			// 此端点不支持任何 TLS 握手。
+			if c, err := ln.Accept(); err == nil {
+				c.Close()
+			}
+		}()
+		cfg := Config{URL: tc.scheme + "://" + ln.Addr().String(), StartTLS: tc.startTLS, Login: "uid", ID: "entryUUID", Email: "mail", Name: "cn", Base: "dc=test", BindDN: "cn=r", Filter: "(objectClass=person)"}
+		conn, err := cfg.connect(t.Context())
+		if conn != nil {
+			conn.Close()
+		}
+		ln.Close()
+		if (err == nil) != tc.wantOK {
+			t.Fatalf("%s StartTLS=%t: %v", tc.scheme, tc.startTLS, err)
+		}
+	}
+}
+
+func TestStoredTransport(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"url":"ldap://directory"}`:                   true,
+		`{"url":"ldap://directory","start_tls":false}`: false,
+		`{"url":"ldaps://directory"}`:                  false,
+	} {
+		cfg, err := StoredConfig([]byte(raw))
+		if err != nil || cfg.StartTLS != want {
+			t.Fatalf("%s: StartTLS=%t, err=%v", raw, cfg.StartTLS, err)
 		}
 	}
 }

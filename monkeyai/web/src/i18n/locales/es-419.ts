@@ -3116,6 +3116,7 @@ export const es419 = {
     },
     otherSettings: {
       ldap: {
+        plaintextHint: "Sin StartTLS, las contraseñas de servicio y de los miembros se envían sin cifrar. Usa esta opción solo en una red aislada de confianza.",
         title: "Directorio empresarial (LDAP)",
         description: "Permite a los miembros iniciar sesión con su cuenta del directorio.",
         account: "Cuenta de directorio",

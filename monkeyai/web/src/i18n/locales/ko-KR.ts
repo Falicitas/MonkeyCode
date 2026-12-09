@@ -3074,6 +3074,7 @@ export const koKR = {
     },
     otherSettings: {
       ldap: {
+        plaintextHint: "StartTLS를 끄면 서비스 계정과 구성원의 비밀번호가 평문으로 전송됩니다. 신뢰할 수 있는 격리된 네트워크에서만 사용하세요.",
         title: "기업 디렉터리 인증(LDAP)",
         description: "구성원이 기업 디렉터리 계정으로 로그인할 수 있습니다.",
         account: "디렉터리 계정",

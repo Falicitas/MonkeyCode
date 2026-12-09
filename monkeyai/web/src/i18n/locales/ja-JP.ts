@@ -3091,6 +3091,7 @@ export const jaJP = {
     },
     otherSettings: {
       ldap: {
+        plaintextHint: "StartTLS が無効の場合、サービスアカウントとメンバーのパスワードは平文で送信されます。信頼できる隔離ネットワークでのみ使用してください。",
         title: "社内ディレクトリ認証（LDAP）",
         description: "メンバーが社内ディレクトリのアカウントでログインできます。",
         account: "ディレクトリアカウント",
