@@ -142,14 +142,9 @@ WHERE
     user_id IS NOT NULL
         DO NOTHING;
 
--- name: UnshareableExpertKnowledge :many
-SELECT DISTINCT jsonb_build_object('id', k.id, 'name', k.name, 'enabled', k.enabled,
-    'ownership_type', k.ownership_type, 'owner_user_id', k.owner_user_id) AS kb
-FROM expert_knowledge_bases x JOIN knowledge_bases k ON k.id = x.kb_id
-JOIN experts e ON e.id = x.expert_id
-WHERE x.expert_id::text = ANY(sqlc.arg(expert_ids)::text[])
-    AND NOT (k.ownership_type = 'user' AND k.owner_user_id = e.owner_user_id)
-ORDER BY kb;
+-- name: ExpertScopeTarget :one
+SELECT jsonb_build_object('id', e.id, 'enabled', e.enabled, 'ownership_type', e.ownership_type, 'owner_user_id', e.owner_user_id)
+FROM experts e WHERE e.id = sqlc.arg(expert_id)::uuid AND e.deleted_at IS NULL AND e.ownership_type = 'user';
 
 -- name: HasAccess :one
 WITH RECURSIVE user_groups (
@@ -200,60 +195,6 @@ SELECT
                         group_id
                     FROM
                         user_groups)));
-
--- name: HasExpertSkillAccess :one
-WITH RECURSIVE user_groups(group_id) AS (
-    SELECT g.id FROM groups g JOIN group_users gu ON gu.group_id = g.id
-    WHERE gu.user_id = sqlc.arg(user_id)::uuid AND gu.removed_at IS NULL AND g.deleted_at IS NULL
-    UNION
-    SELECT parent.id FROM groups g
-    JOIN user_groups ug ON ug.group_id = g.id
-    JOIN groups parent ON parent.id = g.parent_id
-    WHERE g.deleted_at IS NULL AND parent.deleted_at IS NULL
-)
-SELECT EXISTS (
-    SELECT 1 FROM experts e
-    JOIN expert_skills x ON x.expert_id = e.id
-    JOIN skills d ON d.id = x.skill_id
-    JOIN resource_access_grants rag ON rag.resource_type = 'expert' AND rag.resource_id = e.id
-    WHERE d.id = sqlc.arg(resource_id)::uuid
-        AND e.ownership_type = 'user' AND e.enabled AND e.deleted_at IS NULL
-        AND d.ownership_type = 'user' AND d.owner_user_id = e.owner_user_id
-        AND d.enabled AND d.deleted_at IS NULL
-        AND (rag.user_id = sqlc.arg(user_id)::uuid
-            OR rag.group_id IN (SELECT group_id FROM user_groups)
-            OR (rag.all_users AND EXISTS (
-                SELECT 1 FROM users u
-                WHERE u.id = sqlc.arg(user_id)::uuid AND u.status = 'active' AND u.deleted_at IS NULL
-            )))
-);
-
--- name: HasExpertConnectorAccess :one
-WITH RECURSIVE user_groups(group_id) AS (
-    SELECT g.id FROM groups g JOIN group_users gu ON gu.group_id = g.id
-    WHERE gu.user_id = sqlc.arg(user_id)::uuid AND gu.removed_at IS NULL AND g.deleted_at IS NULL
-    UNION
-    SELECT parent.id FROM groups g
-    JOIN user_groups ug ON ug.group_id = g.id
-    JOIN groups parent ON parent.id = g.parent_id
-    WHERE g.deleted_at IS NULL AND parent.deleted_at IS NULL
-)
-SELECT EXISTS (
-    SELECT 1 FROM experts e
-    JOIN expert_connectors x ON x.expert_id = e.id
-    JOIN connectors d ON d.id = x.connector_id
-    JOIN resource_access_grants rag ON rag.resource_type = 'expert' AND rag.resource_id = e.id
-    WHERE d.id = sqlc.arg(resource_id)::uuid
-        AND e.ownership_type = 'user' AND e.enabled AND e.deleted_at IS NULL
-        AND d.ownership_type = 'user' AND d.owner_user_id = e.owner_user_id
-        AND d.enabled AND d.deleted_at IS NULL
-        AND (rag.user_id = sqlc.arg(user_id)::uuid
-            OR rag.group_id IN (SELECT group_id FROM user_groups)
-            OR (rag.all_users AND EXISTS (
-                SELECT 1 FROM users u
-                WHERE u.id = sqlc.arg(user_id)::uuid AND u.status = 'active' AND u.deleted_at IS NULL
-            )))
-);
 
 -- name: GetResourceImport :one
 SELECT publisher, slug, retired_at IS NOT NULL AS retired

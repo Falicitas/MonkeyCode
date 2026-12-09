@@ -2876,7 +2876,7 @@ paths:
       summary: 批量分享自己的资源给指定用户或分组
       parameters:
         - {in: header, name: Prefer, schema: {type: string, enum: [return=representation]}, description: 全部立即生效时也返回包含 results 的 200 JSON；省略时保留原 204。}
-      description: 支持 model、rule、skill、connector、expert、kb；个人规则共享后接收者可选择使用，但不能强制应用。个人 Connector 的接收方使用自己的独立凭证。分享个人专家时，其所有者持有的个人 skill、connector、知识库 自动随专家授予只读使用权限，新增或移除依赖即时生效；规则、系统资源及他人资源仍需单独授权，不允许借专家转分享。个人知识库分享可指定 access_level=read_only 或 read_write，读写包含内容删除，不包含转授权。省略权限的新授权默认只读，重复分享保留已有权限；明确权限可更新对应主体的权限。每批资源 1—100 项，用户与分组 ID 合计 1—100 项；任一资源非本人所有、任一接收用户无效或分组不存在时整批回滚。禁止直接分享给自己，不允许接收方转分享。组授权覆盖其后代组成员并随成员关系变化即时生效；全零 UUID 根组表示全员授权，包括后续新增用户。 同一批同时包含降权与新增接收人时，降权立即生效。新增或升权按策略执行。接收方只能使用已发布的正式内容。
+      description: 支持 model、rule、skill、connector、expert、kb；个人规则共享后接收者可选择使用，但不能强制应用。个人 Connector 的接收方使用自己的独立凭证。分享个人专家时，仅通过专家提供绑定的规则、技能、连接和只读知识库，不向个人目录新增授权；执行期网关逐次校验用户的专家使用权及资源绑定，不登记会话。个人知识库分享可指定 access_level=read_only 或 read_write，读写包含内容删除，不包含转授权。省略权限的新授权默认只读，重复分享保留已有权限；明确权限可更新对应主体的权限。每批资源 1—100 项，用户与分组 ID 合计 1—100 项；任一资源非本人所有、任一接收用户无效或分组不存在时整批回滚。禁止直接分享给自己，不允许接收方转分享。组授权覆盖其后代组成员并随成员关系变化即时生效；全零 UUID 根组表示全员授权，包括后续新增用户。 同一批同时包含降权与新增接收人时，降权立即生效。新增或升权按策略执行。接收方只能使用已发布的正式内容。
       requestBody:
         required: true
         content:
@@ -8184,6 +8184,7 @@ components:
     ExpertManifest:
       type: object
       properties:
+        expert_resource_access: {type: boolean, description: 为 true 时可经该专家使用其绑定资源；不授予独立访问权。}
         knowledge_base_ids:
           description: 仅包含调用者可读的绑定；有库不可读时返回非阻断的 knowledge_access_missing 问题。
           $ref: '#/components/schemas/ExpertKnowledgeIDs'
