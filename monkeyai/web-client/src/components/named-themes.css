@@ -1,0 +1,225 @@
+/* 桌面端 emboss.css 的纸面、外壳与控件色，转换为 Tailwind 使用的 sRGB 通道。 */
+:root[data-theme="century-blue"] {
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --theme-paper-rgb: 249 250 251;
+  --theme-shell-rgb: 232 236 240;
+  --theme-control-rgb: 236 239 243;
+  --theme-ink-rgb: 56 56 56;
+  --muted-foreground-rgb: 88 88 88;
+  --secondary-hover-rgb: 225 229 234;
+  --border-rgb: 186 190 195;
+  --input-alpha: 0;
+  --input: transparent;
+  --theme-grain: none;
+  --workspace-divider: #e3e5e7;
+  --emboss-well: #e2e7eb;
+  --emboss-edge: #acb2b9;
+  --menu-surface: var(--background);
+  --menu-edge: #d5d8db;
+  --menu-shadow: none;
+  --menu-highlight: var(--secondary-hover);
+  --emboss-raise: 0 0 0 1px var(--emboss-edge);
+  --emboss-raise-sm: var(--emboss-raise);
+  --emboss-inset-sm: inset 0 0 0 1px var(--emboss-edge);
+  --chat-prose-color: #000000eb;
+  --chat-emphasis-color: var(--chat-prose-color);
+  --chat-process-color: #7c7c7c;
+  --emboss-bubble: #fcfdff;
+  --emboss-bubble-ink: var(--chat-prose-color);
+  --emboss-bubble-shadow: 0 1px 2px rgb(51 60 69 / 14%), 0 3px 8px rgb(51 60 69 / 8%);
+  --composer-paper: #fcfcfd;
+  --composer-edge: rgb(0 0 0 / 4%);
+  --composer-radius: 24px;
+  --composer-shadow: 0 4px 16px -4px rgb(0 0 0 / 4%), 0 16px 48px -20px rgb(0 0 0 / 10%);
+  --radius: 1rem;
+  --settings-overlay: rgb(10 14 17 / 42%);
+  --settings-edge: #626a72;
+  --settings-shadow: none;
+}
+
+:root[data-theme="textured-gray"] {
+  color-scheme: dark;
+  --theme-paper-rgb: 55 57 62;
+  --theme-shell-rgb: 44 46 50;
+  --theme-control-rgb: 63 65 69;
+  --theme-ink-rgb: 226 229 233;
+  --muted-foreground-rgb: 161 165 171;
+  --secondary-hover-rgb: 79 83 89;
+  --border-rgb: 74 77 83;
+  --workspace-divider: #5b5e62;
+  --emboss-well: #292b2f;
+  --menu-surface: var(--emboss-well);
+  --menu-edge: rgb(8 9 12 / 90%);
+  --menu-shadow: 0 4px 12px rgb(0 0 0 / 50%);
+  --menu-highlight: var(--background);
+  --emboss-highlight: rgb(101 105 112 / 85%);
+  --emboss-shade: rgb(1 2 3 / 50%);
+  --emboss-rim: inset 1px 1px 0 rgb(130 134 142 / 75%), inset -1px -1px 0 rgb(1 2 3 / 70%);
+  --emboss-raise: var(--emboss-rim), -4px -4px 7px var(--emboss-highlight), 4px 4px 8px var(--emboss-shade);
+  --emboss-raise-sm: var(--emboss-rim), -2px -2px 3px var(--emboss-highlight), 2px 2px 4px var(--emboss-shade);
+  --emboss-inset-sm: inset 1px 2px 3px var(--emboss-shade), inset -1px -1px 3px var(--emboss-highlight);
+  --emboss-focus-offset: -2px;
+  /* 参照墨色按 OKLab 与纸色混合 88% / 95%，以 sRGB 表示。 */
+  --chat-prose-color: #ccced2;
+  --chat-emphasis-color: #d9dbdf;
+  --chat-process-color: var(--muted-foreground);
+  --emboss-bubble: var(--background);
+  --emboss-bubble-ink: var(--foreground);
+  --emboss-bubble-shadow: var(--emboss-raise-sm);
+  --composer-paper: var(--background);
+  --composer-edge: transparent;
+  --composer-radius: 22px;
+  --composer-shadow: var(--emboss-raise);
+  --settings-overlay: rgb(1 2 3 / 58%);
+  --settings-edge: rgb(130 134 142 / 55%);
+  --settings-shadow: var(--emboss-raise), 0 20px 48px rgb(0 0 0 / 50%);
+  --theme-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='0.2'/%3E%3C/svg%3E");
+}
+
+:root:is([data-theme="century-blue"], [data-theme="textured-gray"]) {
+  --background-rgb: var(--theme-paper-rgb);
+  --card-rgb: var(--theme-paper-rgb);
+  --popover-rgb: var(--theme-paper-rgb);
+  --foreground-rgb: var(--theme-ink-rgb);
+  --card-foreground-rgb: var(--theme-ink-rgb);
+  --popover-foreground-rgb: var(--theme-ink-rgb);
+  --secondary-foreground-rgb: var(--theme-ink-rgb);
+  --accent-foreground-rgb: var(--theme-ink-rgb);
+  --secondary-rgb: var(--theme-paper-rgb);
+  --accent-rgb: var(--theme-paper-rgb);
+  --muted-rgb: var(--theme-paper-rgb);
+  --emboss-control: rgb(var(--theme-control-rgb));
+  --secondary-hover: rgb(var(--secondary-hover-rgb));
+  --primary-hover: var(--palette-hover, var(--primary));
+  --action-ink: var(--palette-ink, var(--primary));
+  --sidebar-rgb: var(--theme-shell-rgb);
+  --sidebar-foreground-rgb: var(--theme-ink-rgb);
+  --sidebar-accent-rgb: var(--theme-shell-rgb);
+  --sidebar-accent-foreground-rgb: var(--theme-ink-rgb);
+  --sidebar-border-alpha: 0;
+  --sidebar-border: transparent;
+  --border-alpha: 1;
+  --border: rgb(var(--border-rgb));
+}
+
+:root[data-theme] :is(.workspace-device-shell, .dw-shell, .dw-rail, .dw-nav-sheet) {
+  background-color: rgb(var(--theme-shell-rgb));
+  background-image: var(--theme-grain);
+  background-size: 160px 160px;
+}
+
+/* 会话纸面承载颗粒，文件阅读区保持实色；中间的布局层不再铺第二层底。 */
+:root[data-theme] :is(.dw-main, .df-panel) {
+  border-color: transparent;
+  background-color: var(--background);
+}
+:root[data-theme] .dw-main {
+  background-image: var(--theme-grain);
+  background-size: 160px 160px;
+}
+:root[data-theme] :is(.dw-chat-header, .df-title, .df-tree),
+:root[data-theme] .df-reader .df-toolbar {
+  border-color: var(--workspace-divider);
+}
+:root[data-theme] .df-row:not(:disabled):is(:hover, [aria-current]) {
+  background: var(--emboss-control);
+}
+:root[data-theme="century-blue"] .dw-sidebar-list .dw-row {
+  color: #3d3d3d;
+}
+:root[data-theme="century-blue"] .dw-nav-actions .dw-shortcut {
+  color: #484848;
+}
+
+:root[data-theme] .dw-sidebar-list .dw-session-row[data-picked] {
+  background: rgb(var(--primary-rgb) / 14%);
+  box-shadow: inset 3px 0 0 var(--action-ink);
+}
+:root[data-theme] .dw-item-action:enabled:is(:hover, [aria-expanded="true"]),
+:root[data-theme] :is(.dw-nav-footer, .dw-chat-header) button:enabled:is(:hover, [aria-expanded="true"]) {
+  background: var(--secondary-hover);
+}
+
+/* Dialog、菜单和子菜单都可能通过 Portal 脱离原组件。按自己的表面绘制，不依赖父容器。 */
+:root[data-theme] :is([data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"]) {
+  background-color: var(--settings-overlay);
+}
+:root[data-theme] :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+  border: 1px solid var(--settings-edge);
+  border-radius: 22px;
+  background-color: var(--popover);
+  box-shadow: var(--settings-shadow);
+}
+:root[data-theme] [data-slot="popover-content"]:not(.dw-model-popup) {
+  border-radius: 22px;
+  background-color: var(--popover);
+  box-shadow: var(--emboss-raise);
+}
+:root[data-theme] :is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], .dw-model-popup):not(.dw-sidebar-popup) {
+  border: 1px solid var(--menu-edge);
+  border-radius: 10px;
+  background: var(--menu-surface);
+  box-shadow: var(--menu-shadow);
+}
+:root[data-theme] .dw-sidebar-popup[data-slot="dropdown-menu-content"] {
+  background: var(--menu-surface);
+  outline: 1px solid var(--menu-edge);
+  box-shadow: var(--menu-shadow);
+}
+:root[data-theme] :is([data-slot="select-scroll-up-button"], [data-slot="select-scroll-down-button"]) {
+  background: var(--menu-surface);
+}
+:root[data-theme] :is(.dc-menu[data-slot], .dw-model-popup[data-slot]) {
+  --menu-highlight: var(--secondary-hover);
+  border-radius: 16px;
+}
+:root[data-theme] :is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]):not(.dc-menu):not(.dw-sidebar-popup) {
+  max-height: min(320px, var(--available-height, 320px));
+  padding: 3px;
+}
+:root[data-theme] :is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]):not(.dc-menu) :is([role="menuitemcheckbox"], [role="menuitemradio"])[data-checked]:not([data-disabled]) {
+  background-color: var(--menu-highlight);
+}
+:root[data-theme] :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [data-slot="select-item"]):not([data-disabled]):not([data-variant="destructive"]):is(:hover, :focus, [data-highlighted], [data-popup-open], [data-open]) {
+  background: var(--menu-highlight);
+  color: var(--foreground);
+}
+:root[data-theme] [data-slot="select-item"][data-selected]:not([data-disabled]) {
+  background: var(--menu-highlight);
+}
+
+/* 设置的控件是平面的；工作台和普通对话框用细线或浮雕。发送、审批等专用控件保留自己的造型。 */
+:root[data-theme] :is(.workspace-device-shell, .dw-banner, [data-slot="dialog-content"]) button[data-variant="default"] {
+  border-radius: var(--action-radius, 999px);
+  box-shadow: var(--action-shadow, var(--emboss-raise-sm));
+}
+:root[data-theme] :is(.workspace-device-shell, .dw-banner, [data-slot="dialog-content"]) button[data-variant="outline"],
+:root[data-theme] [data-slot="select-trigger"]:not([aria-invalid="true"]) {
+  border-color: transparent;
+  border-radius: var(--action-radius, 14px);
+  background: var(--emboss-control);
+  box-shadow: var(--action-shadow, var(--emboss-raise-sm));
+}
+:root[data-theme] :is(.workspace-device-shell, .dw-banner, [data-slot="dialog-content"]) button:is([data-variant="outline"], [data-variant="default"]):enabled:active {
+  box-shadow: var(--action-shadow, var(--emboss-inset-sm));
+}
+:root[data-theme] :is([data-slot="input"], [data-slot="textarea"]):not([aria-invalid="true"]) {
+  border-color: var(--field-edge, transparent);
+  border-radius: var(--action-radius, 14px);
+  background: var(--field-surface, var(--emboss-well));
+  box-shadow: var(--action-shadow, var(--emboss-inset-sm));
+}
+:root[data-theme] :is(.workspace-device-shell, .dw-banner, [data-slot="dialog-content"]) button[data-variant]:focus-visible,
+:root[data-theme] :is([data-slot="select-trigger"], [data-slot="input"], [data-slot="textarea"]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: var(--emboss-focus-offset, 2px);
+}
+:root[data-theme] :is(.workspace-device-shell, .dw-banner, [data-slot="dialog-content"]) button[data-variant="outline"]:enabled:hover,
+:root[data-theme] .dw-search-option[aria-selected="true"] {
+  background: var(--secondary-hover);
+}
+:root[data-theme] button.bg-primary[data-variant="default"]:enabled:hover {
+  background-color: var(--primary-hover);
+}

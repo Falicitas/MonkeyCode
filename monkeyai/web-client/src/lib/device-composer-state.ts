@@ -1,0 +1,127 @@
+import type { PlanStep } from "./device-workspace"
+
+export const activityLabels = {
+  creating: "正在创建任务…",
+  uploading: "正在上传附件…",
+  submitting: "正在发送…",
+  preparing: "正在准备会话…",
+  running: "任务执行中",
+  awaitingApproval: "等待你的授权",
+  awaitingInput: "等待你的回答",
+  configuring: "正在应用设置…",
+  compacting: "正在压缩上下文…",
+  interrupted: "本轮已中断",
+  error: "执行出错",
+}
+
+export type SubmissionPhase = "creating" | "uploading" | "submitting"
+export type Awaiting = "permission" | "question"
+
+export function composerActivity(state: {
+  awaiting?: Awaiting
+  dispatch?: { preparing: boolean }
+  submission?: SubmissionPhase
+  status?: string
+  compacting: boolean
+  configuring: boolean
+}): keyof typeof activityLabels | undefined {
+  if (state.awaiting) return state.awaiting === "permission" ? "awaitingApproval" : "awaitingInput"
+  if (state.dispatch) return state.dispatch.preparing ? "preparing" : "submitting"
+  if (state.submission) return state.submission
+  if (state.status === "error" || state.status === "running") return state.status
+  if (state.compacting) return "compacting"
+  if (state.status === "interrupted") return "interrupted"
+  if (state.configuring) return "configuring"
+}
+
+export const inputStageLabels = {
+  session: "正在启动引擎，并装入技能和规则…",
+  skill: "正在等待技能就绪…",
+  files: "正在核对附件…",
+  resources: "正在装入技能和规则…",
+}
+export type InputStage = keyof typeof inputStageLabels
+
+export type RunningTask = { id: string; type: "agent" | "process"; subject: string }
+
+type TaskSummary = { agentsRunning: boolean; processesRunning?: boolean }
+export type ComposerTasks = { plan: PlanStep[]; runningTasks?: RunningTask[]; taskSummary?: TaskSummary; taskStatus?: string }
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value)
+const sequence = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : -1
+
+export function planSteps(value: unknown): PlanStep[] | undefined {
+  if (!Array.isArray(value)) return
+  const result: PlanStep[] = []
+  for (const step of value) {
+    if (!record(step) || typeof step.content !== "string" || (step.status !== "pending" && step.status !== "in_progress" && step.status !== "completed")) return
+    result.push({ content: step.content, status: step.status })
+  }
+  return result
+}
+export function runningTasks(value: unknown): RunningTask[] | undefined {
+  if (!Array.isArray(value)) return
+  return value.flatMap((task): RunningTask[] => record(task) && task.status === "running" && (task.type === "agent" || task.type === "process") && typeof task.id === "string"
+    ? [{ id: task.id, type: task.type, subject: typeof task.subject === "string" ? task.subject : "" }] : [])
+}
+
+// 计划和子任务可在不同通知中更新，分别按版本合并，不能用旧历史覆盖较新的推送。
+export function composerTaskFeed() {
+  let value: ComposerTasks = { plan: [] }
+  let planSeq = -1, tasksSeq = -1, statusSeq = -1
+  return {
+    history(page: ComposerTasks & { eventSeq?: number; status?: string }) {
+      const seq = sequence(page.eventSeq)
+      if (seq >= statusSeq && page.status) { statusSeq = seq; value = { ...value, taskStatus: page.status } }
+      if (seq >= planSeq) { planSeq = seq; value = { ...value, plan: page.plan } }
+      if (seq >= tasksSeq) {
+        const sameRevision = seq === tasksSeq
+        tasksSeq = seq
+        value = { ...value, runningTasks: page.runningTasks, taskSummary: page.taskSummary ?? (page.runningTasks ? {
+          agentsRunning: page.runningTasks.some(t => t.type === "agent"), processesRunning: page.runningTasks.some(t => t.type === "process"),
+        } : sameRevision ? value.taskSummary : undefined) }
+      }
+      return value
+    },
+    notice(method: string, params: Record<string, unknown>): ComposerTasks | undefined {
+      const update = record(params.update) ? params.update : undefined
+      const state = method === "_monkeyai/session/state" && record(params.state) ? params.state : undefined
+      const planOnly = method === "session/update" && update?.sessionUpdate === "plan"
+      if (!planOnly && !state) return
+      const seq = sequence(planOnly && record(params._meta) ? params._meta.eventSeq : params.eventSeq)
+      if (seq < 0) return // 无修订的旧设备仍使用原有历史读取。
+      const before = value
+      if (state && seq >= statusSeq && typeof state.status === "string" && state.status) {
+        statusSeq = seq; value = { ...value, taskStatus: state.status }
+      }
+      const plan = planSteps(planOnly ? update?.entries : state?.plan)
+      if (plan && seq >= planSeq) { planSeq = seq; value = { ...value, plan } }
+      if (state && seq >= tasksSeq) {
+        const tasks = runningTasks(state.tasks)
+        const raw = params.taskSummary
+        const summary = record(raw) && typeof raw.agentsRunning === "boolean" ? { agentsRunning: raw.agentsRunning,
+          ...(typeof raw.processesRunning === "boolean" ? { processesRunning: raw.processesRunning } : {}) } : undefined
+        if (tasks || summary || (Array.isArray(params.stateDeferred) && params.stateDeferred.includes("tasks"))) {
+          tasksSeq = seq
+          value = { ...value, runningTasks: tasks, taskSummary: summary ?? (tasks ? {
+            agentsRunning: tasks.some(t => t.type === "agent"), processesRunning: tasks.some(t => t.type === "process"),
+          } : value.taskSummary) }
+        }
+      }
+      return value !== before ? value : undefined
+    },
+  }
+}
+
+export function backgroundActivity(tasks?: RunningTask[], summary?: { agentsRunning?: boolean; processesRunning?: boolean }) {
+  const agents = tasks?.filter(task => task.type === "agent").length ?? 0
+  const processes = (tasks?.length ?? 0) - agents
+  const hasAgents = summary?.agentsRunning ?? !!agents
+  const hasProcesses = summary?.processesRunning ?? !!processes
+  if (!hasAgents && !hasProcesses) return
+  // 摘要先到而清单还没跟上时，只报类型，不显示上一份清单的数量。
+  if (!tasks || hasAgents !== !!agents || hasProcesses !== !!processes) return {
+    label: hasAgents && hasProcesses ? "后台命令和任务运行中" : hasAgents ? "后台任务运行中" : "后台命令运行中",
+  }
+  const items = [processes && processes + " 条后台命令", agents && agents + " 个后台任务"].filter(Boolean)
+  return { label: items.join("、") + "运行中", tasks }
+}
