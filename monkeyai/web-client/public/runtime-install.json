@@ -1,0 +1,5 @@
+{
+  "readBase": "/client/runtime-releases/",
+  "downloadBase": "https://release.monkeycode-ai.com/public/monkeyai/desktop/runtime/",
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA8wW9ReONiW0yK/qFH0R14CoK4PkqmCx1faaLQl7YB/w=\n-----END PUBLIC KEY-----"
+}
