@@ -1,4 +1,5 @@
 /* 桌面端 emboss.css 的纸面、外壳与控件色，转换为 Tailwind 使用的 sRGB 通道。 */
+/* 皮肤只绘制表面；圆角、边框宽度和布局沿用组件。 */
 :root[data-theme="century-blue"] {
   color-scheme: light;
   -webkit-font-smoothing: antialiased;
@@ -31,9 +32,7 @@
   --emboss-bubble-shadow: 0 1px 2px rgb(51 60 69 / 14%), 0 3px 8px rgb(51 60 69 / 8%);
   --composer-paper: #fcfcfd;
   --composer-edge: rgb(0 0 0 / 4%);
-  --composer-radius: 24px;
   --composer-shadow: 0 4px 16px -4px rgb(0 0 0 / 4%), 0 16px 48px -20px rgb(0 0 0 / 10%);
-  --radius: 1rem;
   --settings-overlay: rgb(10 14 17 / 42%);
   --settings-edge: #626a72;
   --settings-shadow: none;
@@ -70,7 +69,6 @@
   --emboss-bubble-shadow: var(--emboss-raise-sm);
   --composer-paper: var(--background);
   --composer-edge: transparent;
-  --composer-radius: 22px;
   --composer-shadow: var(--emboss-raise);
   --settings-overlay: rgb(1 2 3 / 58%);
   --settings-edge: rgb(130 134 142 / 55%);
@@ -147,19 +145,18 @@
   background-color: var(--settings-overlay);
 }
 :root[data-theme] :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
-  border: 1px solid var(--settings-edge);
-  border-radius: 22px;
+  outline: 1px solid var(--settings-edge);
+  outline-offset: -1px;
   background-color: var(--popover);
   box-shadow: var(--settings-shadow);
 }
 :root[data-theme] [data-slot="popover-content"]:not(.dw-model-popup) {
-  border-radius: 22px;
   background-color: var(--popover);
   box-shadow: var(--emboss-raise);
 }
 :root[data-theme] :is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], .dw-model-popup):not(.dw-sidebar-popup) {
-  border: 1px solid var(--menu-edge);
-  border-radius: 10px;
+  outline: 1px solid var(--menu-edge);
+  outline-offset: -1px;
   background: var(--menu-surface);
   box-shadow: var(--menu-shadow);
 }
@@ -173,11 +170,6 @@
 }
 :root[data-theme] :is(.dc-menu[data-slot], .dw-model-popup[data-slot]) {
   --menu-highlight: var(--secondary-hover);
-  border-radius: 16px;
-}
-:root[data-theme] :is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]):not(.dc-menu):not(.dw-sidebar-popup) {
-  max-height: min(320px, var(--available-height, 320px));
-  padding: 3px;
 }
 :root[data-theme] :is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]):not(.dc-menu) :is([role="menuitemcheckbox"], [role="menuitemradio"])[data-checked]:not([data-disabled]) {
   background-color: var(--menu-highlight);
@@ -190,15 +182,19 @@
   background: var(--menu-highlight);
 }
 
+/* 仅磨砂灰的设备操作去掉浮雕；透明描边保留按钮尺寸。 */
+:root[data-theme="textured-gray"] .workspace-device-shell button:is([data-variant="default"], [data-variant="outline"]) {
+  --action-shadow: none;
+  border-color: transparent;
+}
+
 /* 设置的控件是平面的；工作台和普通对话框用细线或浮雕。发送、审批等专用控件保留自己的造型。 */
 :root[data-theme] :is(.workspace-device-shell, .dw-banner, [data-slot="dialog-content"]) button[data-variant="default"] {
-  border-radius: var(--action-radius, 999px);
   box-shadow: var(--action-shadow, var(--emboss-raise-sm));
 }
 :root[data-theme] :is(.workspace-device-shell, .dw-banner, [data-slot="dialog-content"]) button[data-variant="outline"],
 :root[data-theme] [data-slot="select-trigger"]:not([aria-invalid="true"]) {
   border-color: transparent;
-  border-radius: var(--action-radius, 14px);
   background: var(--emboss-control);
   box-shadow: var(--action-shadow, var(--emboss-raise-sm));
 }
@@ -207,7 +203,6 @@
 }
 :root[data-theme] :is([data-slot="input"], [data-slot="textarea"]):not([aria-invalid="true"]) {
   border-color: var(--field-edge, transparent);
-  border-radius: var(--action-radius, 14px);
   background: var(--field-surface, var(--emboss-well));
   box-shadow: var(--action-shadow, var(--emboss-inset-sm));
 }

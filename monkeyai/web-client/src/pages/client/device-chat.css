@@ -144,7 +144,6 @@
   color: #dfdfdf;
 }
 :root[data-theme] .dc-user-bubble {
-  border-radius: 18px;
   background: var(--emboss-bubble);
   color: var(--emboss-bubble-ink);
   box-shadow: var(--emboss-bubble-shadow);

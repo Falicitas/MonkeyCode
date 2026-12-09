@@ -20,7 +20,6 @@
   background: var(--primary-hover, color-mix(in srgb, var(--primary) 90%, var(--foreground)));
 }
 :root:is([data-theme="century-blue"], [data-theme="textured-gray"]) [data-interaction="approval"] .permission-actions button {
-  border-radius: 8px;
   box-shadow: none;
 }
 :root:is([data-theme="century-blue"], [data-theme="textured-gray"]) [data-interaction="approval"] .permission-actions .border-border {

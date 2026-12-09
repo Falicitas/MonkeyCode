@@ -25,13 +25,11 @@
 /* 普通输入卡由 frame 绘制；展开时改由 form 绘制，内层不重复叠阴影。 */
 :root[data-theme] .dw-composer:not([data-expanded]) .dw-frame,
 :root[data-theme] .dw-composer[data-expanded] {
-  border: 1px solid var(--composer-edge);
-  border-radius: var(--composer-radius);
+  border-color: var(--composer-edge);
   background: var(--composer-paper);
   box-shadow: var(--composer-shadow);
 }
 :root[data-theme] .dw-composer[data-expanded] .dw-frame {
-  border: 0;
   background: transparent;
   box-shadow: none;
 }
@@ -40,7 +38,7 @@
   animation: none;
 }
 :root[data-theme="century-blue"] .dc-composer-footer.dc-environment {
-  border: 0;
+  border-top-color: transparent;
   background: #eff3f6;
 }
 :root[data-theme="textured-gray"] .dw-composer .dq-quote {

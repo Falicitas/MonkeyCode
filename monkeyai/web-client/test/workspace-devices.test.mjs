@@ -8,6 +8,7 @@ import {
   completeDeviceAuthorization,
   restoreDeviceGrant,
   saveDeviceGrant,
+  usableDeviceGrant,
 } from "../src/lib/workspace-oauth.ts"
 import { endpointAvailability, lastDeviceDirectory, listWorkspaceDevices, rememberDeviceDirectory } from "../src/lib/workspace-devices.ts"
 
@@ -75,6 +76,40 @@ test("过期、损坏或退出会话的设备授权不会恢复", (t) => {
   saveDeviceGrant("alice", { token: "valid", expiresAt: Date.now() + 60_000 })
   assert.equal(restoreDeviceGrant(null), null)
   assert.equal(values.has(key), false)
+})
+
+test("同一标签休眠超过访问期限：并发恢复只轮换一次，登出后不恢复迟到的令牌", async t => {
+  const storage = browser(t)
+  let now = Date.now(), rotations = 0, resume, entered
+  t.mock.method(Date, "now", () => now)
+  const response = n => Response.json({ token_type: "Bearer", access_token: "access-" + n, refresh_token: "rotation-" + n, expires_in: 3600, scope: n ? "device:connect session:read" : "device:connect session:read session:control" })
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/v1/me") return Response.json({ id: "alice" })
+    if (url === "/api/auth/v1/session") return Response.json({ authenticated: true, user: { id: "alice" } })
+    assert.equal(url, "/oauth/token")
+    if (init.body.get("grant_type") === "authorization_code") return response(0)
+    assert.equal(init.body.get("refresh_token"), "rotation-" + rotations)
+    rotations++
+    if (rotations === 2) { entered(); await new Promise(resolve => { resume = resolve }) }
+    return response(rotations)
+  })
+  const url = new URL(await beginDeviceAuthorization("alice"), origin)
+  const first = await completeDeviceAuthorization("alice", new URLSearchParams({ state: url.searchParams.get("state"), code: "fixture" }))
+  saveDeviceGrant("alice", first)
+  now += 2 * 3600_000
+  assert.equal(restoreDeviceGrant("alice"), null)
+  const [a, b] = await Promise.all([usableDeviceGrant("alice"), usableDeviceGrant("alice")])
+  assert.equal(rotations, 1)
+  assert.equal(a.token, "access-1"); assert.deepEqual(a, b)
+  assert.equal(a.canReadSessions, true); assert.equal(a.canControlSessions, undefined)
+  assert.ok(![...storage.values()].some(value => value.includes("rotation-")))
+  now += 2 * 3600_000
+  const requested = new Promise(resolve => { entered = resolve })
+  const inFlight = usableDeviceGrant("alice")
+  await requested
+  clearDeviceGrant(); resume()
+  assert.equal(await inFlight, null)
+  assert.equal(await usableDeviceGrant("alice"), null)
 })
 
 test("同源回调和 PKCE 授权码只兑换一次，令牌与当前账号匹配", async (t) => {

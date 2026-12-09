@@ -689,13 +689,6 @@
   background: var(--emboss-well);
   box-shadow: var(--emboss-inset-sm);
 }
-:root[data-theme] :is(.dw-model-search, .df-search, .dw-search-field) {
-  border-radius: 999px;
-  padding-inline: 14px;
-}
-:root[data-theme] .dw-search-field {
-  margin: 10px;
-}
 :root[data-theme] :is(.dw-model-search, .df-search, .dw-search-field):focus-within {
   outline: 2px solid var(--ring);
   outline-offset: var(--emboss-focus-offset, 2px);

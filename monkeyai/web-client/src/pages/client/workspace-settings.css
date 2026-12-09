@@ -82,7 +82,6 @@
 }
 /* 云电脑的二级弹窗和下拉框挂在 body，不继承设置面板。只给打开期间的浮层设置局部变量。 */
 :root[data-theme]:has([data-workspace-settings]) :is([data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="select-content"]) {
-  --action-radius: min(var(--radius-md), 10px);
   --action-shadow: none;
   --field-edge: var(--border);
   --field-surface: transparent;
@@ -117,9 +116,7 @@
   background-color: var(--secondary-hover);
 }
 :root[data-theme] [data-workspace-settings] button[data-variant] {
-  border-radius: var(--action-radius);
   box-shadow: none;
-  transition-property: color, background-color;
 }
 :root[data-theme="century-blue"] [data-workspace-settings] [data-slot="checkbox"]:not([data-checked]):not([aria-invalid="true"]) {
   border-color: #717171;

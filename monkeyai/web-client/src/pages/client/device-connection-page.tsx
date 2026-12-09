@@ -32,6 +32,7 @@ import {
 import {
   beginDeviceAuthorization,
   restoreDeviceGrant,
+  usableDeviceGrant,
   validMachineId,
 } from "@/lib/workspace-oauth"
 import { DeviceConversation } from "./device-conversation"
@@ -490,41 +491,53 @@ export function DeviceConnectionPage({
   }
   useEffect(() => {
     let active = true
-    const grant = restoreDeviceGrant(user)
-    if (!validMachineId(machine) || !grant?.canReadSessions) {
-      queueMicrotask(() => {
-        if (active)
-          setStatus(
-            !validMachineId(machine)
-              ? { phase: "failed", detail: "设备地址无效，请返回设备列表。" }
-              : {
-                  phase: "failed",
-                  detail: "请授权工作台连接设备并访问会话。",
-                  needsAuthorization: true,
-                }
-          )
-      })
-      return () => {
-        active = false
-      }
+    let stop: (() => void) | undefined
+    let canRecover = false
+    let wokeAt = 0
+    function recover() {
+      if (!active || !canRecover || document.hidden || !navigator.onLine) return
+      canRecover = false
+      wokeAt = 0
+      setStatus(starting)
+      retry(n => n + 1)
     }
-    const stop = connectWorkspaceDevice(user, machine, grant, (s, ch) => {
-      if (s.needsAuthorization) {
-        setIndex(undefined)
-        try {
-          sessionStorage.removeItem(sidebarCacheKey)
-        } catch {
-          /* 存储不可用。 */
+    function wake() {
+      if (document.hidden) return
+      wokeAt = Date.now()
+      recover()
+    }
+    window.addEventListener("focus", wake)
+    window.addEventListener("online", wake)
+    document.addEventListener("visibilitychange", wake)
+    async function open() {
+      if (!validMachineId(machine)) { setStatus({ phase: "failed", detail: "设备地址无效，请返回设备列表。" }); return }
+      const grant = await usableDeviceGrant(user)
+      if (!active) return
+      if (!grant?.canReadSessions) { setStatus({ phase: "failed", detail: "请授权工作台连接设备并访问会话。", needsAuthorization: true }); return }
+      stop = connectWorkspaceDevice(user, machine, grant, (s, ch) => {
+        canRecover = s.phase === "failed" && !s.needsAuthorization
+        if (s.needsAuthorization) {
+          setIndex(undefined)
+          try { sessionStorage.removeItem(sidebarCacheKey) } catch { /* 存储不可用。 */ }
         }
-      }
-      if (current.current !== ch) setArrivals([])
-      current.current = ch
-      setChannel(ch)
-      setStatus(s)
+        if (current.current !== ch) setArrivals([])
+        current.current = ch
+        setChannel(ch)
+        setStatus(s)
+        // 休眠后的 socket 错误有时晚于回到前台的事件；同一次唤醒最多重连一次。
+        if (canRecover && Date.now() - wokeAt < 5000) recover()
+      })
+    }
+    void open().catch(() => {
+      if (active) { canRecover = true; setStatus({ phase: "failed", detail: "暂时无法恢复设备连接，请重试。" }) }
     })
     return () => {
+      active = false
+      window.removeEventListener("focus", wake)
+      window.removeEventListener("online", wake)
+      document.removeEventListener("visibilitychange", wake)
       current.current = undefined
-      stop()
+      stop?.()
     }
   }, [user, machine, attempt])
   useEffect(() => {

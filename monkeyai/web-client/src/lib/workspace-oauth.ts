@@ -37,7 +37,13 @@ type Pending = {
   target?: DeviceTarget
 }
 
+// 轮换凭据只留在当前页面的内存；刷新/复制标签页都不会复制它。
+const issued = new WeakMap<DeviceGrant, string>()
+type Renewal = { user: string; access: string; refresh?: string; pending?: Promise<DeviceGrant | null> }
+let renewal: Renewal | undefined
+
 export function clearDeviceGrant() {
+  renewal = undefined
   clearSkillFirstPages()
   rememberBalance(null)
   rememberDeviceDirectory(null)
@@ -50,9 +56,8 @@ export function clearDeviceGrant() {
   }
 }
 
-export function saveDeviceGrant(
-  user: string,
-  {
+export function saveDeviceGrant(user: string, grant: DeviceGrant) {
+  const {
     token,
     expiresAt,
     canManageEnvironments,
@@ -61,8 +66,10 @@ export function saveDeviceGrant(
     canManageResources,
     canReadFiles,
     canUploadFiles,
-  }: DeviceGrant
-) {
+  } = grant
+  const refresh = issued.get(grant)
+  issued.delete(grant)
+  renewal = refresh ? { user, access: token, refresh } : undefined
   clearSkillFirstPages()
   try {
     sessionStorage.removeItem(CREDIT_HISTORY_CACHE_KEY)
@@ -90,6 +97,7 @@ export function restoreDeviceGrant(user: string | null): DeviceGrant | null {
     const raw = sessionStorage.getItem(GRANT_KEY)
     if (raw === null) return null
     const saved = JSON.parse(raw)
+    if (user && saved?.user === user && renewal?.user === user && renewal.access === saved.token && saved.expiresAt <= Date.now()) return null
     if (
       user &&
       saved?.user === user &&
@@ -122,6 +130,48 @@ export function restoreDeviceGrant(user: string | null): DeviceGrant | null {
   }
   clearDeviceGrant()
   return null
+}
+
+// 只换同一账号的授权，不重放任何设备操作。一次性 refresh token 不能在响应丢失时重发。
+export async function usableDeviceGrant(user: string): Promise<DeviceGrant | null> {
+  const current = restoreDeviceGrant(user)
+  const state = renewal
+  if (!state || state.user !== user || (current && current.token !== state.access)) return current
+  if (state.pending) return state.pending
+  if (!state.refresh || (current && current.expiresAt > Date.now() + 60_000)) return current
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 15_000)
+  const stillCurrent = () => {
+    if (renewal !== state) return false
+    const saved = JSON.parse(sessionStorage.getItem(GRANT_KEY) || "null")
+    return saved?.user === user && saved.token === state.access
+  }
+  state.pending = (async () => {
+    if (!stillCurrent()) return null
+    // 长时间休眠期间，管理台可能已经退出或换号。先核对当前网页登录会话。
+    const session = await fetch("/api/auth/v1/session", { credentials: "same-origin", redirect: "error", cache: "no-store", signal: controller.signal })
+    if (!stillCurrent()) return null
+    if (!session.ok && session.status !== 401) throw new Error("暂时无法确认登录状态，请重新连接。")
+    const account = session.ok ? await session.json() : null
+    if (!stillCurrent()) return null
+    if (!account?.authenticated || account.user?.id !== user) { clearDeviceGrant(); return null }
+    const refresh = state.refresh!
+    state.refresh = undefined
+    const response = await fetch("/oauth/token", {
+      method: "POST", credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer", signal: controller.signal,
+      body: new URLSearchParams({ grant_type: "refresh_token", client_id: WEB_CLIENT_ID, refresh_token: refresh }),
+    })
+    if (!stillCurrent()) return null
+    if (!response.ok) { clearDeviceGrant(); return null }
+    const token = await response.json()
+    if (!stillCurrent()) return null
+    const next = grantFromToken(token)
+    if (!next || typeof token.refresh_token !== "string" || !token.refresh_token) { clearDeviceGrant(); return null }
+    issued.set(next, token.refresh_token)
+    saveDeviceGrant(user, next)
+    return restoreDeviceGrant(user)
+  })().finally(() => { clearTimeout(timeout); state.pending = undefined })
+  return state.pending
 }
 
 function base64url(bytes: Uint8Array) {
@@ -205,13 +255,8 @@ export async function completeDeviceAuthorization(
   })
   if (!response.ok) throw new Error("授权码未能兑换，请重新授权。")
   const token = await response.json()
-  if (
-    typeof token.access_token !== "string" ||
-    !token.access_token ||
-    token.token_type?.toLowerCase() !== "bearer" ||
-    !(Number.isFinite(token.expires_in) && token.expires_in > 0)
-  )
-    throw new Error("授权响应无效，请重新授权。")
+  const grant = grantFromToken(token)
+  if (!grant) throw new Error("授权响应无效，请重新授权。")
   // The approval screen allows switching accounts. Never show that account's devices inside the original user's workspace.
   const me = await fetch("/api/v1/me", {
     headers: { Authorization: "Bearer " + token.access_token },
@@ -223,11 +268,19 @@ export async function completeDeviceAuthorization(
   if (!me.ok) throw new Error("未能验证设备授权，请重新授权。")
   if ((await me.json()).id !== user)
     throw new Error("授权账号与工作台账号不同。请点「重新授权」使用下方的工作台账号。不使用下方账号，则请到「设置」中退出登录。")
+  if (pending.target && (!grant.canReadSessions || !validMachineId(pending.target.machineId)))
+    throw new Error("未获得连接设备和读取会话的权限。")
+  const result = { ...grant, ...(pending.target ? { target: pending.target } : {}), ...(pending.cloud ? { cloud: true } : {}) }
+  if (typeof token.refresh_token === "string" && token.refresh_token) issued.set(result, token.refresh_token)
+  return result
+}
+
+function grantFromToken(token: { access_token?: string; token_type?: string; expires_in?: number; scope?: string } | null): DeviceGrant | null {
+  if (!token || typeof token.access_token !== "string" || !token.access_token || typeof token.token_type !== "string" || token.token_type.toLowerCase() !== "bearer" ||
+    typeof token.expires_in !== "number" || !Number.isFinite(token.expires_in) || token.expires_in <= 0) return null
   const scopes = typeof token.scope === "string" ? token.scope.split(" ") : []
   const canRead =
     scopes.includes("session:read") && scopes.includes("device:connect")
-  if (pending.target && (!canRead || !validMachineId(pending.target.machineId)))
-    throw new Error("未获得连接设备和读取会话的权限。")
   return {
     token: token.access_token,
     expiresAt: Date.now() + token.expires_in * 1000,
@@ -238,8 +291,6 @@ export async function completeDeviceAuthorization(
       : {}),
     ...(canRead && scopes.includes("session:control") && scopes.includes("resources:manage")
       ? { canManageResources: true as const } : {}),
-    ...(pending.target ? { target: pending.target } : {}),
-    ...(pending.cloud ? { cloud: true } : {}),
     ...(scopes.includes("files:read") ? { canReadFiles: true as const } : {}),
     ...(canRead &&
     scopes.includes("session:control") &&

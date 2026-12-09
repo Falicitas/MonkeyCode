@@ -46,6 +46,7 @@ import {
   clearDeviceGrant,
   completeDeviceAuthorization,
   restoreDeviceGrant,
+  usableDeviceGrant,
   saveDeviceGrant,
   type DeviceGrant,
   type DeviceTarget,
@@ -253,9 +254,12 @@ function Workspace({ user }: { user: string }) {
     if (grant || busy || error || exchange.current) return
     let active = true
     // React 重跑 effect 时复用同一请求，避免覆盖待回调的 PKCE 状态。
-    initialAuthorization.current ??= beginDeviceAuthorization(user)
-    initialAuthorization.current
-      .then((url) => {
+    usableDeviceGrant(user)
+      .then(async (existing) => {
+        if (!active) return
+        if (existing) { setGrant(existing); return }
+        initialAuthorization.current ??= beginDeviceAuthorization(user)
+        const url = await initialAuthorization.current
         if (active) location.replace(url)
       })
       .catch((reason: unknown) => {
@@ -279,8 +283,11 @@ function Workspace({ user }: { user: string }) {
       setBusy(true)
       let delay = 30_000
       try {
-        if (Date.now() >= current.expiresAt)
+        const next = await usableDeviceGrant(user)
+        if (controller.signal.aborted) return
+        if (!next)
           throw new DirectoryError(401, "授权已到期，请重新授权。")
+        if (next.token !== current.token) { setGrant(next); return }
         const devices = await listWorkspaceDevices(
           current.token,
           controller.signal
@@ -378,7 +385,7 @@ function Workspace({ user }: { user: string }) {
       {startTarget && <Button size="sm" variant="outline" disabled={!power.canChange} aria-label={"启动 " + name}
         onClick={event => power.ask(startTarget, "start", event.currentTarget)}>启动</Button>}
       {canConnect(d) && <Button size="sm" variant="outline" aria-label={"连接 " + name} onClick={() => {
-        if (grant?.canReadSessions && grant.expiresAt > Date.now()) {
+        if (grant?.canReadSessions) {
           navigate("/client/devices/" + d.machine_id, { state: { name, platform: d.platform } })
         } else void authorize({ machineId: d.machine_id, name })
       }}>连接</Button>}

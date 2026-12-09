@@ -1,4 +1,4 @@
-import { validMachineId, type DeviceGrant } from "./workspace-oauth"
+import { usableDeviceGrant, validMachineId, type DeviceGrant } from "./workspace-oauth"
 import { deviceQuoteLimit } from "./device-message-quotes"
 import { receiveDeviceSkills } from "./device-skill-library.ts"
 import { createDeviceInteractions } from "./device-interactions"
@@ -440,6 +440,14 @@ export function connectWorkspaceDevice(
     },
   }
   async function issue() {
+    const next = await usableDeviceGrant(user)
+    signal.throwIfAborted()
+    if (!next?.canReadSessions) throw new DeviceConnectionError("需要重新授权才能连接。", true)
+    if (grant.canControlSessions !== next.canControlSessions || grant.canManageResources !== next.canManageResources ||
+      grant.canReadFiles !== next.canReadFiles || grant.canUploadFiles !== next.canUploadFiles) {
+      throw new DeviceConnectionError("设备权限已变化，请重新连接。")
+    }
+    grant = next
     const result = await connectionTicket(user, machine, grant, signal)
     if (!signal.aborted) {
       ticket = result.ticket
