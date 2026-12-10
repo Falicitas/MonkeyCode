@@ -358,7 +358,7 @@ export default function FileManagerPage() {
   }
 
   return (
-    <div className="flex flex-col h-screen">
+    <div className="flex flex-col h-(--page-height)">
       <div className="flex items-center justify-between p-2">
         <div className="flex items-center gap-2">
           {vm?.name}

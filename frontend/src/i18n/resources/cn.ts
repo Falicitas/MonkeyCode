@@ -1364,6 +1364,7 @@ const cn = {
     },
   },
   consoleShell: {
+    freePlanNotice: "2026 年 12 月 11 日起，免费版不再支持创建新任务。已有任务将在 14 天后自动回收，请提前备份需要保留的内容。",
     breadcrumbs: {
       dashboard: "仪表盘",
       tasks: "新任务",

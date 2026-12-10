@@ -42,7 +42,7 @@ export default function LegalTerminalPage({
   const { t } = useTranslation();
 
   return (
-    <div style={themeVars} className="min-h-screen bg-[var(--a-bg)] text-[var(--a-fg)]">
+    <div style={themeVars} className="min-h-(--page-height) bg-[var(--a-bg)] text-[var(--a-fg)]">
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_top_left,rgba(124,242,156,0.12),transparent_28%),radial-gradient(circle_at_top_right,rgba(97,218,251,0.08),transparent_22%),linear-gradient(180deg,#090c09_0%,#0b0f0c_48%,#0a0d0a_100%)]" />
       <TerminalHeader homeAnchors={false} />
 

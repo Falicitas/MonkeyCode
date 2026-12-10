@@ -392,7 +392,7 @@ export default function TerminalNativePage() {
 
   return (
     <div
-      className="relative min-h-screen overflow-x-hidden bg-[var(--a-bg)] text-[var(--a-fg)]"
+      className="relative min-h-(--page-height) overflow-x-hidden bg-[var(--a-bg)] text-[var(--a-fg)]"
       style={{ ...themeVars, wordBreak: "normal" }}
     >
       <style>{`

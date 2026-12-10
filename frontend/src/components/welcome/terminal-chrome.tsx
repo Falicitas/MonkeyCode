@@ -120,7 +120,7 @@ export function TerminalHeader({ homeAnchors = true }: { homeAnchors?: boolean }
   return (
     <header
       className={cn(
-        "fixed inset-x-0 top-0 z-50 border-b border-[var(--a-line)] backdrop-blur-xl transition-colors",
+        "fixed inset-x-0 top-(--notice-height) z-50 border-b border-[var(--a-line)] backdrop-blur-xl transition-colors",
         isScrolled ? "bg-[rgba(10,13,10,0.94)]" : "bg-[rgba(10,13,10,0.85)]"
       )}
     >

@@ -176,7 +176,7 @@ export default function SelfHostingPage() {
   };
 
   return (
-    <div style={themeVars} className="min-h-screen overflow-x-hidden bg-[var(--a-bg)] text-[var(--a-fg)]">
+    <div style={themeVars} className="min-h-(--page-height) overflow-x-hidden bg-[var(--a-bg)] text-[var(--a-fg)]">
       <div className="pointer-events-none fixed inset-0">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(124,242,156,0.12),transparent_28%),radial-gradient(circle_at_top_right,rgba(97,218,251,0.08),transparent_22%),linear-gradient(180deg,#090c09_0%,#0b0f0c_48%,#0a0d0a_100%)]" />
         <div className="absolute inset-0 opacity-35 [background:repeating-linear-gradient(0deg,rgba(124,242,156,0.025)_0px,rgba(124,242,156,0.025)_1px,transparent_1px,transparent_3px)]" />

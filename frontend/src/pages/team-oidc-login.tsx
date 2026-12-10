@@ -39,7 +39,7 @@ export default function TeamOIDCLoginPage() {
   }, [teamId, t])
 
   return (
-    <div className="flex min-h-svh w-full items-center justify-center p-6 md:p-10">
+    <div className="flex min-h-(--page-height) w-full items-center justify-center p-6 md:p-10">
       <div className="w-full max-w-sm">
         <Link to="/">
           <h1 className="mb-6 text-2xl hover:font-bold">{t("login.title")}</h1>

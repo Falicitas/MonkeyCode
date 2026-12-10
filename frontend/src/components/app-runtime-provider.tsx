@@ -13,6 +13,8 @@ import {
   type DomainUser,
   type GithubComChaitinMonkeyCodeBackendDomainServerConfig,
 } from "@/api/Api";
+import { useSubscription } from "@/hooks/use-subscription";
+import { IS_ONLINE_EDITION } from "@/utils/edition";
 
 export type ServerConfig = GithubComChaitinMonkeyCodeBackendDomainServerConfig;
 export type RuntimeAuthStatus = "unknown" | "authenticated" | "anonymous";
@@ -24,7 +26,7 @@ export type RuntimeAuthState = {
   loading: boolean;
 };
 
-type AppRuntimeContextValue = {
+type AppRuntimeContextValue = ReturnType<typeof useSubscription> & {
   serverConfig: ServerConfig | null;
   serverConfigLoading: boolean;
   captchaEnabled: boolean;
@@ -91,6 +93,9 @@ export function AppRuntimeProvider({ children }: { children: ReactNode }) {
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
   const [serverConfigLoading, setServerConfigLoading] = useState(true);
   const [auth, setAuth] = useState<RuntimeAuthState>(initialAuthState);
+  const { subscription, loadingSubscription, reloadSubscription } = useSubscription(
+    IS_ONLINE_EDITION && auth.status === "authenticated" ? auth.user?.id : undefined,
+  );
 
   const reloadServerConfig = useCallback(async () => {
     setServerConfigLoading(true);
@@ -123,12 +128,15 @@ export function AppRuntimeProvider({ children }: { children: ReactNode }) {
       serverConfig,
       serverConfigLoading,
       captchaEnabled: serverConfig?.captcha_enabled !== false,
+      subscription,
+      loadingSubscription,
+      reloadSubscription,
       auth,
       reloadServerConfig,
       reloadAuth,
       reloadRuntime,
     }),
-    [auth, reloadAuth, reloadRuntime, reloadServerConfig, serverConfig, serverConfigLoading],
+    [auth, reloadAuth, reloadRuntime, reloadServerConfig, serverConfig, serverConfigLoading, subscription, loadingSubscription, reloadSubscription],
   );
 
   return (

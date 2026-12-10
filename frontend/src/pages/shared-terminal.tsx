@@ -61,7 +61,7 @@ export default function SharedTerminalPage() {
   }
 
   return (
-    <div className="flex flex-col h-screen">
+    <div className="flex flex-col h-(--page-height)">
       <Dialog open={showPasswordDialog} modal={true}>
         <DialogContent 
           showCloseButton={false} 

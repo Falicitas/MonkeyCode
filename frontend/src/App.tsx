@@ -37,6 +37,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { IS_OFFLINE_EDITION } from "@/utils/edition"
 import { SiteRegionPrompt } from "@/components/site-region-prompt"
 import { MatomoConsoleTracker } from "@/components/matomo-console-tracker"
+import { FreePlanNotice } from "@/components/free-plan-notice"
 
 function TaskDetailRoute() {
   const { taskId } = useParams()
@@ -74,6 +75,7 @@ function App() {
           <HashAnchorScroller />
           <ThemePathListener />
           <MatomoConsoleTracker />
+          <FreePlanNotice />
           <Routes>
             <Route path="/" element={IS_OFFLINE_EDITION ? <Navigate to="/login" replace /> : <WelcomePage />} />
             <Route path="/playground" element={<PlaygroundPage />} />

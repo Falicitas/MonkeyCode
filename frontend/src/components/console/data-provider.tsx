@@ -108,7 +108,7 @@ function recordWechatMpBindDialogClosed(user: DomainUser) {
 
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { t } = useTranslation();
-  const { auth, reloadAuth, serverConfig } = useAppRuntime();
+  const { auth, reloadAuth, serverConfig, subscription, loadingSubscription, reloadSubscription } = useAppRuntime();
   const userInfo = auth.user || {};
   const [wechatMpBindDialogOpen, setWechatMpBindDialogOpen] = useState(false);
   const checkedWechatMpBindRef = useRef(false);
@@ -132,8 +132,6 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [dailyTokenLimit, setDailyTokenLimit] = useState(0);
   const [checkedInToday, setCheckedInToday] = useState<boolean | null>(null);
   const [loadingCheckinStatus, setLoadingCheckinStatus] = useState(true);
-  const [subscription, setSubscription] = useState<DomainSubscriptionResp | null>(null);
-  const [loadingSubscription, setLoadingSubscription] = useState(true);
   
   const [members, setMembers] = useState<DomainUser[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(true);
@@ -358,31 +356,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     )
   }
 
-  const fetchSubscription = useCallback(async (showLoading = true) => {
-    if (showLoading) {
-      setLoadingSubscription(true)
+  useEffect(() => {
+    const userId = auth.user?.id
+    if (userId && subscription) {
+      identifyMatomoUser(userId)
+      trackPaidSubscriptionObserved(userId, subscription.plan, subscription.expires_at)
     }
-    await apiRequest('v1UsersSubscriptionList', {}, [], (resp) => {
-      if (resp.code === 0) {
-        const nextSubscription = resp.data || null
-        const userId = auth.user?.id
-        if (userId && nextSubscription) {
-          identifyMatomoUser(userId)
-          trackPaidSubscriptionObserved(userId, nextSubscription.plan, nextSubscription.expires_at)
-        }
-        setSubscription(nextSubscription)
-      } else {
-        toast.error(t("consoleDataProvider.toast.fetchSubscriptionFailed", { message: resp.message }))
-      }
-    }, () => {
-      if (showLoading) {
-        setLoadingSubscription(false)
-      }
-    })
-    if (showLoading) {
-      setLoadingSubscription(false)
-    }
-  }, [auth.user?.id, t])
+  }, [auth.user?.id, subscription])
 
   const fetchMembers = async () => {
     setLoadingMembers(true)
@@ -452,7 +432,6 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     fetchIdentities();
     fetchWallet();
     fetchCheckinStatus();
-    fetchSubscription();
     fetchMembers();
     fetchProjects();
     fetchUnlinkedTasks();
@@ -469,7 +448,6 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const timer = window.setInterval(() => {
       fetchWallet();
       fetchCheckinStatus(false);
-      fetchSubscription(false);
     }, 30 * 1000);
 
     return () => {
@@ -510,7 +488,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         reloadWallet: fetchWallet,
         subscription: subscription,
         loadingSubscription: loadingSubscription,
-        reloadSubscription: fetchSubscription,
+        reloadSubscription,
 
         members: members,
         loadingMembers: loadingMembers,

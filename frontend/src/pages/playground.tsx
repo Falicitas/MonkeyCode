@@ -123,7 +123,7 @@ const PlaygroundContent = () => {
 
 const PlaygroundPage = () => {
   return (
-    <div className="flex flex-col h-screen">
+    <div className="flex flex-col h-(--page-height)">
       <Header />
       <PlaygroundContent />
       <Footer />

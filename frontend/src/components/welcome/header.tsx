@@ -47,7 +47,7 @@ const Header = () => {
 
   if (isTerminalPage) {
     return (
-      <header className="fixed inset-x-0 top-0 z-50 px-4 pt-4 sm:px-6">
+      <header className="fixed inset-x-0 top-(--notice-height) z-50 px-4 pt-4 sm:px-6">
         <div
           className={cn(
             "mx-auto flex max-w-[1280px] items-center gap-3 rounded-[22px] border px-3 py-3 text-[#c9d6cc] transition-all duration-300 sm:px-5",
@@ -222,7 +222,7 @@ const Header = () => {
   }
 
   return (
-    <header className={`fixed top-4 left-0 right-0 z-50 px-4 transition-all duration-300 ${
+    <header className={`fixed top-[calc(var(--notice-height)+var(--spacing)*4)] left-0 right-0 z-50 px-4 transition-all duration-300 ${
       isScrolled 
         ? 'translate-y-0'
         : 'translate-y-0'

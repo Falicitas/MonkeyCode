@@ -77,7 +77,7 @@ function UserConsoleContent() {
       <SettingsDialogContext.Provider value={{ open: settingsOpen, setOpen: setSettingsOpen }}>
         <SidebarProvider>
           <UserSidebar />
-        <SidebarInset className="h-[calc(100vh-var(--spacing)*4)] min-w-0 overflow-hidden">
+        <SidebarInset className="h-[calc(var(--page-height)-var(--spacing)*4)] min-w-0 overflow-hidden">
           <header className="flex h-15 shrink-0 items-center gap-2 overflow-hidden">
             <div className="flex min-w-0 flex-1 items-center gap-2 px-4">
               <SidebarTrigger className="-ml-1 shrink-0" />
@@ -142,7 +142,7 @@ function UserConsoleContent() {
               <ModeToggle />
             </div>
           </header>
-          <div className="flex h-full w-full flex-col gap-4 pb-4 overflow-y-hidden">
+          <div className="flex min-h-0 w-full flex-1 flex-col gap-4 pb-4 overflow-y-hidden">
             <div className="h-full w-full min-w-0 px-4 overflow-x-hidden overflow-y-auto">
               <Outlet/>
             </div>
