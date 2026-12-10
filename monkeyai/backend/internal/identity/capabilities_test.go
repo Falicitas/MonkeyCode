@@ -32,7 +32,7 @@ func TestPublicCapabilitiesUseExplicitHostSource(t *testing.T) {
 			response := httptest.NewRecorder()
 			service.AuthRouter().ServeHTTP(response, httptest.NewRequest("GET", "/capabilities", nil))
 			var got map[string]any
-			if json.Unmarshal(response.Body.Bytes(), &got) != nil || len(got) != 2 || got["allow_cloud_computer"] != cloud || got["allow_custom_branding"] != branding {
+			if json.Unmarshal(response.Body.Bytes(), &got) != nil || len(got) != 3 || got["allow_cloud_computer"] != cloud || got["allow_custom_branding"] != branding {
 				t.Fatalf("能力=%s", response.Body.String())
 			}
 		}
@@ -45,6 +45,29 @@ func TestPublicCapabilitiesUseExplicitHostSource(t *testing.T) {
 		t.Fatal("授权查询失败未关闭能力")
 	}
 }
+func TestPublicCapabilitiesFollowMobileClientPolicy(t *testing.T) {
+	settings := &authenticationStub{}
+	router := NewService(nil, settings, "").AuthRouter()
+	for _, tc := range []struct {
+		auth string
+		want bool
+	}{
+		{`{}`, true},
+		{`{"client_access_policy":{"monkeyai-desktop":false}}`, true},
+		{`{"client_access_policy":{"monkeyai-mobile":false},"oauth_connections":[{"client_secret":"private"}]}`, false},
+		{`{"client_access_policy":{"monkeyai-mobile":true}}`, true},
+		{`{"client_access_policy":{"monkeyai-mobile":null}}`, false},
+	} {
+		settings.value = json.RawMessage(tc.auth)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/capabilities", nil))
+		var got map[string]any
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got) != 3 || got["allow_mobile_client"] != tc.want {
+			t.Fatalf("设置 %s：响应 %d %s", tc.auth, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestNoCommercialModuleUsesDefaults(t *testing.T) {
 	settings := authenticationStub{json.RawMessage(`{"workspace_name":"旧团队","product_name":"旧产品","logo_url":"/old.png"}`)}
 	service := NewService(nil, settings, "")
