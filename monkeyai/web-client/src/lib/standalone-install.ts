@@ -1,4 +1,4 @@
-import { InstallIssue, record, releaseSource, verifyRelease } from './standalone-release.ts';
+import { InstallIssue, record, releasePublicKey, runtimeFeed, verifyRelease } from './standalone-release.ts';
 import type { LinuxArch, RuntimeRelease } from './standalone-release.ts';
 
 interface InstallTarget {
@@ -9,18 +9,20 @@ interface InstallTarget {
 
 export interface InstallOffer extends InstallTarget, RuntimeRelease {
   readonly download: string;
-  readonly browserDownload: string;
 }
 
 const UUID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const UNSUPPORTED = '当前服务器不支持设备码授权或远程连接。';
 const CONFIG_PATH = '/client/runtime-install.json';
+const BRANDING_PATH = '/api/auth/v1/branding';
 const DISCOVERY_PATH = '/.well-known/oauth-authorization-server';
 const MAX_DOCUMENT = 96 * 1024;
 const REQUEST: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store' };
+// 发行目录可用 307 指向实际对象；不把工作台凭据带给下载站。
+const RELEASE_REQUEST: RequestInit = { ...REQUEST, redirect: 'follow' };
 
-async function readDocument(url: URL, signal: AbortSignal, missing: string, failed: string): Promise<unknown> {
-  const response = await fetch(url, { ...REQUEST, headers: { Accept: 'application/json' }, signal });
+async function readDocument(url: URL, signal: AbortSignal, missing: string, failed: string, init = REQUEST): Promise<unknown> {
+  const response = await fetch(url, { ...init, headers: { Accept: 'application/json' }, signal });
   if (!response.ok || !response.body || Number(response.headers.get('content-length')) > MAX_DOCUMENT) {
     await response.body?.cancel();
     throw new InstallIssue(response.status === 404 ? missing : failed);
@@ -64,10 +66,10 @@ function installTarget(raw: unknown, userId: string): InstallTarget {
 }
 
 async function checkFile(url: URL, size: number, signal: AbortSignal): Promise<void> {
-  let response = await fetch(url, { ...REQUEST, method: 'HEAD', signal });
+  let response = await fetch(url, { ...RELEASE_REQUEST, method: 'HEAD', signal });
   if (response.status === 405 || response.status === 501) {
     await response.body?.cancel();
-    response = await fetch(url, { ...REQUEST, headers: { Range: 'bytes=0-0' }, signal });
+    response = await fetch(url, { ...RELEASE_REQUEST, headers: { Range: 'bytes=0-0' }, signal });
   }
   await response.body?.cancel();
   if (response.status === 404) throw new InstallIssue('已找到发行清单，但安装包尚未发布。');
@@ -91,26 +93,27 @@ interface OfferRequest {
 /** 只读探测，不包含工作台 Cookie、OAuth 令牌或安装包正文。 */
 export async function loadInstallOffer(request: OfferRequest): Promise<InstallOffer> {
   const { pageOrigin, userId, arch, signal } = request;
-  const [config, discovery] = await Promise.all([
+  const [branding, config, discovery] = await Promise.all([
+    readDocument(new URL(BRANDING_PATH, pageOrigin), signal, '本站未提供客户端分发设置。', '无法读取本站的客户端分发设置。'),
     readDocument(new URL(CONFIG_PATH, pageOrigin), signal, '工作台缺少安装包配置。', '无法读取工作台的安装包配置。'),
     readDocument(new URL(DISCOVERY_PATH, pageOrigin), signal, UNSUPPORTED, '无法读取当前服务器的设备授权信息。'),
   ]);
-  const source = releaseSource(config, pageOrigin);
+  const base = runtimeFeed(branding);
+  const publicKey = releasePublicKey(config);
   const target = installTarget(discovery, userId);
-  const manifest = await readDocument(new URL('linux/' + arch + '/latest.json', source.readBase), signal,
-    '未找到 Linux ' + arch + ' 的发行清单。请检查下载源和代理路径。', '下载源没有返回有效的发行清单。');
-  const release = await verifyRelease(manifest, source.publicKey, arch);
-  const download = new URL(release.path, source.downloadBase);
+  const manifest = await readDocument(new URL('linux/' + arch + '/latest.json', base), signal,
+    '本站发行源未发布 Linux ' + arch + ' 的发行清单。', '下载源没有返回有效的发行清单。', RELEASE_REQUEST);
+  const release = await verifyRelease(manifest, publicKey, arch);
+  const download = new URL(release.path, base);
   if (loopback(download.hostname)) throw new InstallIssue('安装包下载地址指向本机，请配置新设备能访问的下载源。');
-  const browserDownload = new URL(release.path, source.readBase);
-  await checkFile(browserDownload, release.size, signal);
-  return { ...target, ...release, download: download.href, browserDownload: browserDownload.href };
+  await checkFile(download, release.size, signal);
+  return { ...target, ...release, download: download.href };
 }
 
 /** 只有用户点下载时才读取包体；达到声明长度且摘要正确后才允许保存。 */
 export async function verifiedInstaller(offer: InstallOffer, signal: AbortSignal): Promise<Blob> {
   const { sha256 } = await import('@noble/hashes/sha2.js');
-  const response = await fetch(offer.browserDownload, { ...REQUEST, signal });
+  const response = await fetch(offer.download, { ...RELEASE_REQUEST, signal });
   if (response.status !== 200 || !response.body || Number(response.headers.get('content-length')) > offer.size) {
     await response.body?.cancel();
     throw new InstallIssue('无法取得完整安装包，请重试。');
@@ -148,7 +151,7 @@ export function installationCommand(offer: InstallOffer): string {
     '  if [ -f ' + localFile + ' ]; then',
     '    cp ' + localFile + ' ' + executable,
     '  else',
-    '    curl --fail --silent --show-error --retry 2 --connect-timeout 15 --max-time 300 --max-filesize ' + offer.size +
+    '    curl --fail --silent --show-error --location --max-redirs 5 --proto-redir =https --retry 2 --connect-timeout 15 --max-time 300 --max-filesize ' + offer.size +
       ' --output ' + executable + ' ' + quote(offer.download),
     '  fi',
     '  printf \'%s  %s\\n\' ' + quote(offer.sha256) + ' ' + executable +
