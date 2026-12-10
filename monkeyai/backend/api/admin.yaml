@@ -859,8 +859,11 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [allow_cloud_computer, allow_custom_branding]
+                required: [allow_cloud_computer, allow_custom_branding, allow_mobile_client]
                 properties:
+                  allow_mobile_client:
+                    type: boolean
+                    description: 移动客户端登录和授权开关。未配置时默认开启，读取策略失败时返回 false；此值不代表已获授权。
                   allow_cloud_computer:
                     type: boolean
                     description: 是否支持新建云电脑。

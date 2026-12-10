@@ -3,7 +3,6 @@ package setting
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,37 +11,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 )
 
-const clientAccessKey = "client_access_policy"
-
-// Only the client switches are exposed here, never other authentication settings.
-func clientSwitches(raw json.RawMessage) (map[string]bool, error) {
-	var auth map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &auth); err != nil {
-		return nil, err
-	}
-	policy := make(map[string]bool, len(identity.Clients))
-	for id := range identity.Clients {
-		policy[id] = true
-	}
-	if value, ok := auth[clientAccessKey]; ok {
-		var overrides map[string]*bool
-		if err := json.Unmarshal(value, &overrides); err != nil {
-			return nil, err
-		}
-		if overrides == nil {
-			return nil, errors.New("客户端策略不是对象")
-		}
-		for id, enabled := range overrides {
-			if _, known := policy[id]; known {
-				if enabled == nil {
-					return nil, errors.New("客户端策略值不是布尔值")
-				}
-				policy[id] = *enabled
-			}
-		}
-	}
-	return policy, nil
-}
+const clientAccessKey = identity.ClientAccessPolicyKey
 
 func (s *Service) clientAccessPolicy(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -77,7 +46,7 @@ func (s *Service) clientAccessPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		var policy map[string]bool
-		policy, err = clientSwitches(raw)
+		policy, err = identity.ClientSwitches(raw)
 		if err == nil {
 			w.Header().Set("Cache-Control", "no-store")
 			settingJSON(ctx, w, 200, map[string]any{"clients": policy})
