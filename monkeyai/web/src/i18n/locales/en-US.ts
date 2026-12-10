@@ -3293,6 +3293,7 @@ export const enUS = {
     },
     otherSettings: {
       ldap: {
+        plaintextHint: "With StartTLS off, service and member passwords are sent unencrypted. Use only on a trusted, isolated network.",
         title: "Enterprise directory (LDAP)",
         description: "Let members sign in with their directory accounts.",
         account: "Directory account",

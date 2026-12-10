@@ -3132,6 +3132,7 @@ export const deDE = {
     },
     otherSettings: {
       ldap: {
+        plaintextHint: "Ohne StartTLS werden Dienst- und Benutzerkennwörter unverschlüsselt übertragen. Nur in einem vertrauenswürdigen, isolierten Netzwerk verwenden.",
         title: "Unternehmensverzeichnis (LDAP)",
         description: "Mitglieder können sich mit ihrem Verzeichniskonto anmelden.",
         account: "Verzeichniskonto",
