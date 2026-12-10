@@ -1,12 +1,6 @@
 /** 桌面 Runtime 的签名清单。公钥只取自工作台自己的配置，不信任发行站返回的密钥。 */
 export type LinuxArch = 'x64' | 'arm64';
 
-export interface ReleaseSource {
-  readonly readBase: URL;
-  readonly downloadBase: URL;
-  readonly publicKey: Uint8Array;
-}
-
 export interface RuntimeRelease {
   readonly arch: LinuxArch;
   readonly version: string;
@@ -24,7 +18,7 @@ export function record(value: unknown): value is Record<string, unknown> {
 }
 
 const INVALID = '发行清单未通过校验，没有生成安装命令。';
-const INVALID_CONFIG = '安装包配置无效，请检查下载地址和发行公钥。';
+const INVALID_CONFIG = '工作台的发行公钥无效，请联系管理员。';
 
 function base64(value: unknown, limit: number): Uint8Array {
   if (typeof value !== 'string' || !value || value.length > 4 * Math.ceil(limit / 3)) {
@@ -35,23 +29,21 @@ function base64(value: unknown, limit: number): Uint8Array {
   return Uint8Array.from(decoded, char => char.charCodeAt(0));
 }
 
-function directory(value: unknown, origin: string): URL {
-  if (typeof value !== 'string' || !value || !/^(?:https?:\/\/|\/(?!\/))/.test(value)) {
-    throw new InstallIssue(INVALID_CONFIG);
-  }
-  const url = new URL(value, origin);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw new InstallIssue(INVALID_CONFIG);
-  }
-  if (!url.pathname.endsWith('/')) url.pathname += '/';
-  return url;
+/** 在线、离线由本站决定，网页只消费同一个 runtime 目录字段。 */
+export function runtimeFeed(branding: unknown): URL {
+  const updates = record(branding) ? branding.client_updates : undefined;
+  const raw = record(updates) && record(updates.feed_urls) ? updates.feed_urls.runtime : undefined;
+  if (typeof raw !== 'string' || !raw.trim()) throw new InstallIssue('本站未公布独立运行安装包的发行地址，请检查客户端分发设置。');
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new Error();
+    if (!url.pathname.endsWith('/')) url.pathname += '/';
+    return url;
+  } catch { throw new InstallIssue('本站公布的运行时发行地址无效。'); }
 }
 
-/** readBase 供浏览器探测；downloadBase 才是另一台机器用的地址。 */
-export function releaseSource(raw: unknown, pageOrigin: string): ReleaseSource {
-  if (!record(raw) || !raw.readBase || !raw.downloadBase) {
-    throw new InstallIssue('未配置独立安装包下载源，请联系管理员。');
-  }
+export function releasePublicKey(raw: unknown): Uint8Array {
+  if (!record(raw)) throw new InstallIssue(INVALID_CONFIG);
   try {
     const pem = typeof raw.publicKey === 'string' && raw.publicKey.trim().match(
       /^-----BEGIN PUBLIC KEY-----\s+([A-Za-z0-9+/=\s]+?)\s+-----END PUBLIC KEY-----$/,
@@ -61,8 +53,7 @@ export function releaseSource(raw: unknown, pageOrigin: string): ReleaseSource {
     // RFC 8410 Ed25519 SubjectPublicKeyInfo，后 32 字节是原始公钥。
     const prefix = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
     if (der.length !== 44 || !prefix.every((byte, i) => byte === der[i])) throw new InstallIssue(INVALID_CONFIG);
-    return { readBase: directory(raw.readBase, pageOrigin),
-      downloadBase: directory(raw.downloadBase, pageOrigin), publicKey: der.slice(prefix.length) };
+    return der.slice(prefix.length);
   } catch { throw new InstallIssue(INVALID_CONFIG); }
 }
 
