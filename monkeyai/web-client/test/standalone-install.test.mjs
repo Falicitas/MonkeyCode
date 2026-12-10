@@ -6,13 +6,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { loadInstallOffer, installationCommand, verifiedInstaller } from '../src/lib/standalone-install.ts'
-import { releaseSource, verifyRelease } from '../src/lib/standalone-release.ts'
+import { releasePublicKey, verifyRelease } from '../src/lib/standalone-release.ts'
 
 const pageOrigin = 'http://localhost:5173', server = 'https://server.example', mirror = 'https://packages.example/runtime/'
 const userId = '00000000-0000-4000-8000-000000000001', serverId = '00000000-0000-4000-8000-000000000002'
 const { publicKey, privateKey } = generateKeyPairSync('ed25519')
-const config = { readBase: '/client/runtime-releases/', downloadBase: mirror, publicKey: publicKey.export({ format: 'pem', type: 'spki' }) }
-const source = releaseSource(config, pageOrigin)
+const config = { publicKey: publicKey.export({ format: 'pem', type: 'spki' }) }
+const key = releasePublicKey(config)
+const offlineFeed = server + '/client-dl/desktop/runtime/'
+const branding = (mode, runtime) => ({client_updates: { mode, feed_urls: { runtime } }})
 const discovery = { issuer: server, device_authorization_endpoint: server + '/oauth/device/authorization',
   grant_types_supported: ['urn:ietf:params:oauth:grant-type:device_code'],
   monkeyai_runtime: { server_id: serverId, features: { device_grant: true, runtime_relay: true } } }
@@ -28,13 +30,16 @@ function signed(doc) {
   return { keyId: 'runtime-v1', payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') }
 }
 function routes(t, arch, options = {}) {
-  const requests = [], payload = manifest(arch), artifact = new URL(payload.artifacts[0].path, source.readBase).href
+  const base = options.base ?? mirror
+  const requests = [], payload = manifest(arch), artifact = new URL(payload.artifacts[0].path, base).href
   t.mock.method(globalThis, 'fetch', async (url, init) => {
-    url = String(url); requests.push([init.method ?? 'GET', url]); assert.equal(init.credentials, 'omit'); assert.equal(init.redirect, 'error')
+    url = String(url); requests.push([init.method ?? 'GET', url]); assert.equal(init.credentials, 'omit')
+    assert.equal(init.redirect, url.startsWith(base) ? 'follow' : 'error')
     assert.equal(new Headers(init.headers).has('Authorization'), false)
     if (url === pageOrigin + '/client/runtime-install.json') return Response.json(options.config ?? config)
+    if (url === pageOrigin + '/api/auth/v1/branding') return Response.json(options.branding ?? branding('online', mirror))
     if (url === pageOrigin + '/.well-known/oauth-authorization-server') return Response.json(options.discovery ?? discovery)
-    if (url === new URL('linux/' + arch + '/latest.json', source.readBase).href) return Response.json(options.envelope ?? signed(payload), { status: options.manifestStatus ?? 200 })
+    if (url === new URL('linux/' + arch + '/latest.json', base).href) return Response.json(options.envelope ?? signed(payload), { status: options.manifestStatus ?? 200 })
     if (url === artifact && init.method === 'HEAD') return new Response(null, { status: options.headStatus ?? 200, headers: { 'content-length': String(options.length ?? file.length) } })
     if (url === artifact && new Headers(init.headers).get('Range') === 'bytes=0-0') return new Response(file.subarray(0, 1), { status: 206, headers: { 'Content-Range': 'bytes 0-0/' + (options.rangeLength ?? file.length), 'Content-Length': '1' } })
     if (url === artifact && !init.method) return new Response(options.file ?? file)
@@ -43,12 +48,15 @@ function routes(t, arch, options = {}) {
   return { requests, load: () => loadInstallOffer({ pageOrigin, arch, userId, signal: new AbortController().signal }) }
 }
 
-for (const arch of ['x64', 'arm64']) test(arch + '：同源检查、绑定公开服务器与当前账号，不预下载包体', async t => {
-  const { load, requests } = routes(t, arch)
+for (const [mode, base] of [['offline', offlineFeed], ['online', mirror]]) for (const arch of ['x64', 'arm64']) test(mode + '/' + arch + '：从本站公布的地址读取清单、探测和下载安装包', async t => {
+  const { load, requests } = routes(t, arch, { base, branding: branding(mode, base.slice(0, -1)) })
   const offer = await load(); assert.equal(offer.arch, arch); assert.equal(offer.version, '1.2.3')
-  assert.equal(offer.download, mirror + offer.path); assert.equal(offer.browserDownload, new URL(offer.path, source.readBase).href)
-  assert.deepEqual(requests.map(([method]) => method), ['GET', 'GET', 'GET', 'HEAD'])
+  assert.equal(offer.download, base + offer.path)
+  assert.deepEqual(requests.slice(-2), [['GET', base + 'linux/' + arch + '/latest.json'], ['HEAD', offer.download]])
+  const blob = await verifiedInstaller(offer, new AbortController().signal)
+  assert.deepEqual(Buffer.from(await blob.arrayBuffer()), file); assert.deepEqual(requests.at(-1), ['GET', offer.download])
   const cmd = installationCommand(offer)
+  assert.ok(cmd.includes(offer.download)); assert.match(cmd, /--location --max-redirs 5 --proto-redir =https/)
   assert.equal(spawnSync('sh', ['-n'], { input: cmd }).status, 0); assert.doesNotMatch(cmd, /localhost|Bearer/)
   assert.ok(cmd.includes("--server '" + server + "' --server-id '" + serverId + "' --user '" + userId + "'"))
   assert.ok(cmd.includes(sha256)); assert.ok(cmd.includes(arch === 'x64' ? 'x86_64' : 'aarch64'))
@@ -57,38 +65,39 @@ for (const arch of ['x64', 'arm64']) test(arch + '：同源检查、绑定公开
 test('不信任换掉的公钥、签名、架构或签名清单中的文件路径', async () => {
   const envelope = signed(manifest())
   const fake = Buffer.from(envelope.signature, 'base64'); fake[0] ^= 1
-  const wrongKey = releaseSource({ ...config, publicKey: generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }) }, pageOrigin)
-  await assert.rejects(verifyRelease(envelope, wrongKey.publicKey, 'x64'), /未通过/)
+  const wrongKey = releasePublicKey({ publicKey: generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }) })
+  await assert.rejects(verifyRelease(envelope, wrongKey, 'x64'), /未通过/)
   for (const invalid of [{ ...envelope, keyId: 'other' }, { ...envelope, signature: fake.toString('base64') },
-    { ...envelope, payload: signed(manifest('arm64')).payload }]) await assert.rejects(verifyRelease(invalid, source.publicKey, 'x64'), /未通过/)
-  await assert.rejects(verifyRelease(envelope, source.publicKey, 'arm64'), /未通过/)
-  const doc = manifest(); doc.artifacts[0].path = '../../other'; await assert.rejects(verifyRelease(signed(doc), source.publicKey, 'x64'), /未通过/)
+    { ...envelope, payload: signed(manifest('arm64')).payload }]) await assert.rejects(verifyRelease(invalid, key, 'x64'), /未通过/)
+  await assert.rejects(verifyRelease(envelope, key, 'arm64'), /未通过/)
+  const doc = manifest(); doc.artifacts[0].path = '../../other'; await assert.rejects(verifyRelease(signed(doc), key, 'x64'), /未通过/)
 })
 
 test('过期、未来或过长有效期的已签名清单也不可用', async () => {
   const time = offset => new Date(Date.now() + offset).toISOString()
   for (const [createdAt, expiresAt, reason] of [[time(-2000), time(-1000), /过期/], [time(600000), time(1000000), /未通过/],
     [time(-1000), time(181 * 86400000), /未通过/]]) {
-    await assert.rejects(verifyRelease(signed({ ...manifest(), createdAt, expiresAt }), source.publicKey, 'x64'), reason)
+    await assert.rejects(verifyRelease(signed({ ...manifest(), createdAt, expiresAt }), key, 'x64'), reason)
   }
 })
 
 for (const [title, options, error] of [
-  ['未配置下载源', { config: { ...config, readBase: '' } }, /未配置/],
-  ['账号凭据不能出现在下载地址', { config: { ...config, downloadBase: 'https://name:pass@packages.example/' } }, /配置无效/],
+  ['老服务端没有分发字段', { branding: {} }, /未公布/],
+  ['离线分发缺少 runtime，不回退公网', { branding: branding('offline', '') }, /未公布/],
+  ['账号凭据不能出现在下载地址', { branding: branding('online', 'https://name:pass@packages.example/') }, /地址无效/],
   ['服务端未启用中转', { discovery: { ...discovery, monkeyai_runtime: { server_id: serverId, features: { device_grant: true } } } }, /不支持/],
   ['授权端点与服务器不匹配', { discovery: { ...discovery, device_authorization_endpoint: 'https://other.example/oauth' } }, /不支持/],
   ['没有设备授权类型', { discovery: { ...discovery, grant_types_supported: [] } }, /不支持/],
   ['服务器只公布回环地址', { discovery: { ...discovery, issuer: pageOrigin, device_authorization_endpoint: pageOrigin + '/oauth/device/authorization' } }, /本机地址/],
-  ['镜像未发布指定清单', { manifestStatus: 404 }, /未找到/],
+  ['镜像未发布指定清单', { manifestStatus: 404 }, /未发布 Linux x64 的发行清单/],
   ['包体尚未发布', { headStatus: 404 }, /尚未发布/], ['包体长度不符', { length: 1 }, /不符/],
   ['单字节探测的总长度错误', { headStatus: 405, rangeLength: 300 }, /不符/],
 ]) test(title + '时不给出安装信息', async t => { await assert.rejects(routes(t, 'x64', options).load(), error) })
 
 test('不支持 HEAD 时检查一个字节；用户下载时再校验整个文件的 SHA-256', async t => {
   const { load, requests } = routes(t, 'arm64', { headStatus: 405 }); const offer = await load()
-  assert.equal(requests.length, 5); const blob = await verifiedInstaller(offer, new AbortController().signal)
-  assert.deepEqual(Buffer.from(await blob.arrayBuffer()), file); assert.equal(requests.length, 6)
+  assert.equal(requests.length, 6); const blob = await verifiedInstaller(offer, new AbortController().signal)
+  assert.deepEqual(Buffer.from(await blob.arrayBuffer()), file); assert.equal(requests.length, 7)
 })
 test('拒绝保存等长但摘要不同的文件', async t => {
   const { load } = routes(t, 'x64', { file: Buffer.alloc(file.length) }); const offer = await load()

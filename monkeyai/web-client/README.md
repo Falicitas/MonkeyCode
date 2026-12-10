@@ -41,17 +41,9 @@ pnpm install --frozen-lockfile && MONKEYAI_DEV_CLIENT_URL=http://localhost:5174 
 
 打开「设置 → 设备 → 添加设备 → 独立运行」，选择目标机器的 x64 或 ARM64。页面会从当前站点读取设备授权能力、验证发行签名、检查安装文件。检查通过后，可以复制安装命令，或下载已校验的安装包，传到目标机后在文件所在目录运行页面给出的命令。按终端提示用同一工作台账号确认设备码。设备上线后，粘贴安装终端显示的设备 ID 打开工作区；已有设备应保持不变。
 
-配置在 `public/runtime-install.json`，构建后对应 `/client/runtime-install.json`。只放公开信息，不放令牌或私钥：
+工作台每次检查时从本站 `/api/auth/v1/branding` 读取 `client_updates.feed_urls.runtime`，在该目录下取 `linux/x64/latest.json` 或 `linux/arm64/latest.json`。在线、离线都以服务端返回的目录为准；没公布地址就提示检查客户端分发设置，不猜测默认地址。下载按钮和目标机安装命令使用同一目录和签名清单指定的文件。
 
-| 字段 | 用途 |
-| --- | --- |
-| `readBase` | 浏览器读取清单、探测并下载文件的根路径。默认是同源的 `/client/runtime-releases/`。 |
-| `downloadBase` | **新设备**下载文件的根地址，默认是桌面端的正式发行目录。不要填写开发机的 localhost。两个地址应提供同一份发行文件。 |
-| `publicKey` | 与发行渠道相符的 Ed25519 SPKI PEM 公钥，对应 `runtime-v1`。不从清单里读取公钥。 |
-
-**本地联调**：使用上面的 `pnpm dev` 即可，不必改 `vite.config.ts`。代理位于 `/client/` 下，工作台从 5173 打开时也不需要改 Origin 或放开任意来源。用其他端口时，让登录站点的 `MONKEYAI_DEV_CLIENT_URL` 指向该客户端即可。更换代理上游可设 `MONKEYAI_RUNTIME_RELEASE_URL`，设为空可关闭；修改开发代理目标后需重新启动自己的开发服务。
-
-**测试或生产站点**：Vite 的代理不会进入静态包。在现有网关将 `/client/runtime-releases/` 前缀换成 `downloadBase` 后转发，允许匿名 GET、HEAD 和单字节范围读取，不转发工作台 Cookie 或 Authorization。也可以将 `readBase` 指向已允许工作台跨域读取的镜像；跨域镜像若只支持范围请求，须暴露 `Content-Range` 响应头。根地址下的布局为 `linux/{x64,arm64}/latest.json` 和同目录的版本化安装包。服务器的 OAuth 发现文档须公布新机器可达的地址，支持设备码授权和运行时中转。
+开发和生产均由浏览器直接请求发行文件，不需要运行时下载代理。若实际文件在另一来源，该来源须允许工作台匿名跨域读取（GET、HEAD；若仅支持范围读取，还需暴露 `Content-Range`）。`public/runtime-install.json` 只保存工作台信任的发行公钥，不从下载站取公钥。
 
 验收时先切两种架构，确认显示的版本和命令对应所选架构，命令里没有开发机地址或登录令牌。仅看到版本代表发行包可用；新旧设备同时在列表中、新设备在线且能打开工作区，才表示第二台机器接入成功。
 
