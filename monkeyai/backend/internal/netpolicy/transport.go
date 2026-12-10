@@ -10,10 +10,12 @@ import (
 	"net/url"
 )
 
-// Transport resolves and validates the final target for each request, including requests sent via a proxy.
+// Transport 在发送每个请求前校验本地解析出的目标地址，包括代理请求。
 type Transport struct {
 	Base  *http.Transport
 	Check func(context.Context, []netip.Addr) error
+	// ProxyDNS 让受信代理解析 HTTPS 目标域名；出口必须对实际连接的 IP 执行网段限制。
+	ProxyDNS bool
 }
 
 func Wrap(base *http.Transport, read Reader) http.RoundTripper {
@@ -79,6 +81,11 @@ func (t Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		return tr.RoundTrip(req)
+	}
+	if t.ProxyDNS && req.URL.Scheme == "https" {
+		if _, err := netip.ParseAddr(host); err != nil {
+			return tr.RoundTrip(req)
+		}
 	}
 	pinned := req.Clone(req.Context())
 	port := req.URL.Port()

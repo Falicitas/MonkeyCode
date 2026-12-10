@@ -3163,6 +3163,7 @@ export const frFR = {
       },
       about: "À propos",
       proxies: {
+        restrictsVideoEgress: "Je confirme que la sortie bloque les réseaux privés et ceux interdits aux modèles. Utiliser le DNS du proxy pour télécharger les vidéos.",
         title: "Proxys système",
         description:
           "Configurez les proxys sortants pour les modèles et connecteurs. Un proxy utilisé ne peut pas être supprimé.",

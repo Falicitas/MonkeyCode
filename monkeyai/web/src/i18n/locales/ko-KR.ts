@@ -3106,6 +3106,7 @@ export const koKR = {
       },
       about: "정보",
       proxies: {
+        restrictsVideoEgress: "출구에서 사설망과 모델 접근 금지 대역을 차단함을 확인하고 동영상 다운로드에 프록시 DNS를 사용합니다.",
         title: "시스템 프록시",
         description:
           "모델 및 커넥터용 아웃바운드 프록시를 설정합니다. 사용 중인 프록시는 삭제할 수 없습니다.",

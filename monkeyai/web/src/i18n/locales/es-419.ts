@@ -3148,6 +3148,7 @@ export const es419 = {
       },
       about: "Acerca de",
       proxies: {
+        restrictsVideoEgress: "Confirmo que la salida bloquea las redes privadas y las prohibidas para los modelos. Usar el DNS del proxy para descargar videos.",
         title: "Proxies del sistema",
         description:
           "Configura proxies de salida para modelos y conectores. Los proxies en uso no se pueden eliminar.",

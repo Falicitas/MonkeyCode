@@ -3183,6 +3183,7 @@ export const zhCN = {
       },
       about: "关于",
       proxies: {
+        restrictsVideoEgress: "确认出口会拦截内网和模型禁连网段，允许视频下载使用代理 DNS",
         title: "系统代理",
         description:
           "配置可供模型和连接器选择的出站代理。使用中的代理不可删除。",

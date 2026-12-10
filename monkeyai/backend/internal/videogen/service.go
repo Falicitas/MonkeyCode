@@ -35,7 +35,7 @@ type ModelReader interface {
 }
 
 type ProxyResolver interface {
-	ProxyURL(context.Context, string) (string, error)
+	VideoProxy(context.Context, string) (string, bool, error)
 }
 
 type Service struct {
@@ -356,7 +356,7 @@ func (s *Service) dispatch(ctx context.Context, target proxy.Target, jobID, rese
 		s.fail(ctx, jobID, reservationID, "billing_start_failed")
 		return
 	}
-	providerID, err := submitProvider(ctx, s.clientFor(target.ProxyURL), target, input)
+	providerID, err := submitProvider(ctx, s.clientFor(target.ProxyURL, false), target, input)
 	if err != nil {
 		if code := netpolicy.ModelErrorCode(err); code != "" {
 			s.fail(ctx, jobID, reservationID, code)
@@ -563,18 +563,19 @@ func (s *Service) process(ctx context.Context, id, modelID, providerID, transact
 		return err
 	}
 	proxyURL := ""
+	restrictsEgress := false
 	if item.ProxyID != "" {
 		phase = "resolve_proxy"
 		if s.proxies == nil {
 			return errProxyUnavailable
 		}
-		proxyURL, err = s.proxies.ProxyURL(ctx, item.ProxyID)
+		proxyURL, restrictsEgress, err = s.proxies.VideoProxy(ctx, item.ProxyID)
 		if err != nil {
 			return err
 		}
 		proxyUsed = proxyURL != ""
 	}
-	client := s.clientFor(proxyURL)
+	client := s.clientFor(proxyURL, false)
 	target := proxy.Target{UpstreamModel: item.ModelID, BaseURL: item.BaseURL, APIKey: item.APIKey, ProxyURL: proxyURL}
 	phase = "query_provider"
 	result, err := queryProvider(ctx, client, target, providerID)
@@ -593,7 +594,7 @@ func (s *Service) process(ctx context.Context, id, modelID, providerID, transact
 	_, err = sqlc.New(s.pool).VideoJobOutputDuration(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		phase = "save_output"
-		_, err := s.saveOutput(ctx, client, id, result.URL, result.DurationMs)
+		_, err := s.saveOutput(ctx, s.clientFor(proxyURL, restrictsEgress), id, result.URL, result.DurationMs)
 		if err != nil {
 			return err
 		}

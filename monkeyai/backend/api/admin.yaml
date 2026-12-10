@@ -9600,6 +9600,10 @@ components:
         url: {type: string, pattern: "^(http|https|socks5)://"}
         username: {type: string}
         password: {type: string, writeOnly: true}
+        restricts_video_egress:
+          type: boolean
+          default: false
+          description: 仅当管理员确认代理最终出口会拦截内网和模型禁连网段时启用，视频成品下载才交给该代理解析域名。
     MCPNetworkValue:
       type: object
       required: [blocked_cidrs]

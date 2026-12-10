@@ -57,6 +57,8 @@ python3 web/test/accesslog.py --image <admin-image>
 
 ## 后端出站代理
 
+视频成品下载复用模型选用的系统代理。若已确认该代理的最终出口会对实际连接的 IPv4、IPv6 地址拦截内网及模型禁连网段，可在系统代理的编辑框中勾选此项。使用该代理的所有视频成品下载会在本地地址预检通过后按原域名连接，并校验站点证书；无需在视频模型中额外填写代理 ID。未勾选和旧配置继续连接已校验的 IP。直连、任务提交和轮询不使用代理域名解析。
+
 在 `.env` 中设置 `HTTP_PROXY`、`HTTPS_PROXY`（例如 `http://proxy.example.com:7890`），Compose 会将其传入 backend，供 OAuth 和对象存储等非模型代理请求使用；不配置时保持直连。修改后运行 `docker compose up -d backend` 重建容器。可通过 `MONKEYAI_NO_PROXY` 指定直连地址，默认包含 `db,rustfs,localhost,127.0.0.1,::1`；覆盖时应保留这些地址及其他内网服务域名，避免内部流量误走代理。代理凭据如写入 `.env`，应限制该文件的读取权限。
 
 | 出站请求 | 代理行为 |

@@ -136,6 +136,7 @@ export function ProxySettings() {
       url: String(data.get("url") ?? "").trim(),
       username: String(data.get("username") ?? "").trim(),
       password: String(data.get("password") ?? ""),
+      restricts_video_egress: data.has("restricts_video_egress"),
     }
     const items = editing.id
       ? proxies.map((proxy) => (proxy.id === item.id ? item : proxy))
@@ -230,6 +231,15 @@ export function ProxySettings() {
                       autoComplete="new-password"
                     />
                   </Field>
+                  <FieldLabel htmlFor="system-proxy-egress">
+                    <input
+                      type="checkbox"
+                      id="system-proxy-egress"
+                      name="restricts_video_egress"
+                      defaultChecked={editing.restricts_video_egress === true}
+                    />
+                    {t("pages.otherSettings.proxies.restrictsVideoEgress")}
+                  </FieldLabel>
                   {error && (
                     <p role="alert" className="text-destructive">
                       {translateMessage(t, error)}

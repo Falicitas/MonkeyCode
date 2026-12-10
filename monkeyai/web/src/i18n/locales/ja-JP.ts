@@ -3123,6 +3123,7 @@ export const jaJP = {
       },
       about: "概要",
       proxies: {
+        restrictsVideoEgress: "出口でプライベートネットワークとモデルの禁止ネットワークが遮断されることを確認し、動画のダウンロードにプロキシの DNS を使用する",
         title: "システムプロキシ",
         description:
           "モデルとコネクタ用の送信プロキシを設定します。使用中のプロキシは削除できません。",

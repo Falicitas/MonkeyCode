@@ -3164,6 +3164,7 @@ export const deDE = {
       },
       about: "Über",
       proxies: {
+        restrictsVideoEgress: "Der Ausgang sperrt private und für Modelle gesperrte Netze. Proxy-DNS für Videodownloads verwenden.",
         title: "System-Proxys",
         description:
           "Ausgehende Proxys für Modelle und Konnektoren konfigurieren. Verwendete Proxys können nicht gelöscht werden.",
