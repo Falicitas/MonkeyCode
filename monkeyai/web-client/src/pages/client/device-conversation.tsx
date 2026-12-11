@@ -31,6 +31,10 @@ import type { MessageQuote } from "@/lib/device-message-quotes"
 import {
   readHistory,
   readJoinedHistory,
+  transcriptFeed,
+  dispatchHistoryNotice,
+  sessionFieldFeed,
+  appendTranscriptChunk,
   mergeLatest,
   pendingInteractionNotice,
   replyActivity,
@@ -180,8 +184,11 @@ export function DeviceConversation({
     const controller = new AbortController()
     let subscribed = false
     let execution: string | undefined
+    const feed = transcriptFeed()
+    const fields = sessionFieldFeed()
     const reader = refreshedRead(
       async () => {
+        feed.reading()
         if (!subscribed && channel.canWrite) {
           await channel.interactions.watchSession(session, controller.signal)
           subscribed = true
@@ -195,19 +202,21 @@ export function DeviceConversation({
       },
       (page) => {
         remember()
-        setHistory((previous) => mergeLatest(previous, page))
+        const later = feed.snapshot(page.eventSeq)
+        setHistory(previous => later.reduce(appendTranscriptChunk, mergeLatest(previous, page)))
         tailIds.current = page.tailIds
         if (!busy.current) setLoadingOlder(false)
         setSynced(channel)
-        setStatus(page.status)
-        setUpdatedAt(page.updatedAt)
-        if (page.status !== "running" || (execution && execution !== page.turn.executionId)) setProgress(undefined)
-        execution = page.turn.executionId
-        setSessionError(page.sessionError)
+        const state = fields.snapshot(page.sessionFields, page.eventSeq ?? -1)
+        setStatus(state.status)
+        setUpdatedAt(state.updatedAt)
+        if (state.status !== "running" || (execution && execution !== state.turn.executionId)) setProgress(undefined)
+        execution = state.turn.executionId
+        setSessionError(state.sessionError)
         setError("")
-        onReady(channel, session, { ...page, ...tasks.history(page) }, page.updatedAt)
+        onReady(channel, session, { ...page, ...state, ...tasks.history(page) }, state.updatedAt)
       },
-      (e) => setError(e instanceof Error ? e.message : "未能读取会话。")
+      (e) => { feed.failed(); setError(e instanceof Error ? e.message : "未能读取会话。") }
     )
     const off = channel.listen((method, id, params) => {
       if (id !== session) return
@@ -221,11 +230,18 @@ export function DeviceConversation({
         return
       }
       if (method === "_monkeyai/session/state" && params.finish === true) setProgress(undefined)
-      if (
-        id === session &&
-        (method === "session/update" || method.startsWith("_monkeyai/session/"))
-      )
-        reader.schedule()
+      const refresh = dispatchHistoryNotice(method, params, session, feed, c => setHistory(view => appendTranscriptChunk(view, c)), patch => {
+        const state = fields.update(patch)
+        if (state) {
+          setStatus(state.status)
+          setUpdatedAt(state.updatedAt)
+          setSessionError(state.sessionError)
+          if (execution && execution !== state.turn.executionId) setProgress(undefined)
+          execution = state.turn.executionId
+          onReady(channel, session, { ...state, ...updated, eventSeq: patch.eventSeq as number }, state.updatedAt)
+        }
+      }, method === "session/update" && !!updated)
+      if (refresh) reader.schedule()
     })
     refreshHistory.current = reader.schedule
     void reader.run()
@@ -347,7 +363,7 @@ export function DeviceConversation({
         className="min-h-0 flex-1 overflow-y-auto"
         style={{
           overflowAnchor: "none",
-          scrollbarColor: "var(--muted-foreground) transparent",
+          scrollbarGutter: "stable both-edges",
         }}
         onClickCapture={(e) => {
           if (

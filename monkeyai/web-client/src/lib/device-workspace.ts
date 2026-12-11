@@ -104,6 +104,7 @@ export type SessionSnapshot = ComposerTasks & {
   config: ComposerConfig
 }
 export type HistoryPage = SessionSnapshot & {
+  sessionFields: Record<string, unknown>
   updatedAt: string
   messages: Message[]
   older: string | null
@@ -285,114 +286,123 @@ export async function readHistory(
     throw new Error("设备返回的会话消息无效。")
   const tools = record(page.toolCalls) ? page.toolCalls : {}
   const byTurn = deliveredFiles(page.deliveries)
-  const messages: Message[] = page.messages.map((m) => {
-    if (
-      !record(m) ||
-      !str(m.id) ||
-      !Array.isArray(m.parts) ||
-      (m.role !== "assistant" && m.role !== "user")
-    )
-      throw new Error("消息格式无效。")
-    const parts: ChatPart[] = []
-    for (const part of m.parts.filter(record)) {
-      const type = part.type
-      if (type === "tool_call") {
-        const id = str(part.toolCallId),
-          value = tools[id],
-          tool = record(value) ? value : {}
-        parts.push({
-          type,
-          id,
-          title: str(tool.title) || str(tool.name) || "工具调用",
-          name: str(tool.name),
-          parentId: str(tool.parentToolCallId) || undefined,
-          status: tool.isError === true ? "failed" : str(tool.status),
-          input: tool.input,
-          output: typeof tool.output === "string" ? tool.output : undefined,
-          truncated: tool.outputTruncated === true,
-        })
-      } else if (type === "error")
-        parts.push({
-          type,
-          text: str(part.reason) || "执行出错",
-          raw: str(part.rawError),
-        })
-      else if (type === "file") {
-        const title = str(part.name) || "附件", target = str(part.uri)
-        parts.push({ type, text: title, file: { id: target, title, target, fileRef: part.fileRef } })
-      }
-      else if (type === "compaction")
-        parts.push({ type, text: str(part.text) || "上下文压缩记录" })
-      else if (type === "history_notice" && m.role === "assistant") continue
-      else if (
-        (type === "text" || type === "thought" || type === "history_notice") &&
-        str(part.text).trim()
-      )
-        parts.push({ type, text: str(part.text) })
-    }
-    const timestamp = (v: unknown) =>
-      typeof v === "number" && Number.isFinite(new Date(v).getTime())
-        ? v
-        : undefined
-    const source = m.parts.filter(record)
-    const hasFiles = source.some((p) => p.type === "file")
-    const references = m.role === "user" ? [
-      ...messageQuoteParts(m),
-      ...canvasParts(source.filter(p => p.type === "canvas_node"),
-        new Set(source.flatMap(p => p.type === "file" && typeof p.canvasNodeId === "string" ? [p.canvasNodeId] : []))),
-    ] : []
-    const turnId = str(m.turnId), delivered = byTurn.get(turnId)
-    return {
-      ...(turnId ? { turnId } : {}),
-      ...(m.role === "assistant" && delivered ? { delivered: [...delivered.values()] } : {}),
-      quoteSource: quoteFromMessage(id, m, source),
-      ...(references.length ? { references } : {}),
-      text: parts
-        .flatMap((p) =>
-          p.type === "tool_call"
-            ? ["工具：" + p.title]
-            : p.type === "thought"
-              ? []
-              : [p.text]
-        )
-        .join("\n\n"),
-      hasFiles,
-      // 目前不能恢复附件，不能把带附件的输入悄悄降级为纯文字。
-      recallText:
-        m.role === "user" &&
-        !hasFiles &&
-        !(record(m.origin) && m.origin.type === "notification")
-          ? sourceText(m.role, source)
-          : undefined,
-      id: str(m.id),
-      role: m.role,
-      queueMessageId: str(m.queueMessageId) || undefined,
-      parts,
-      steer: record(m.origin) && m.origin.type === "steer",
-      at: timestamp(m.at),
-      startedAt: timestamp(m.startedAt),
-      endedAt: timestamp(m.endedAt),
-    }
-  })
+  const messages = page.messages.map(m => projectMessage(id, m, tools, byTurn))
   return {
     messages,
     eventSeq: typeof page.eventSeq === "number" && Number.isSafeInteger(page.eventSeq) && page.eventSeq >= 0 ? page.eventSeq : undefined,
     pendingStyleChoice: Object.values(tools).some(tool => record(tool) && (tool.status === "pending" || tool.status === "in_progress") &&
       (str(tool.name).endsWith("design_await_style_choice") || str(tool.name).endsWith("canvas_create_html"))),
-    updatedAt: str(page.session.updatedAt),
     older: str(page.olderCursor) || null,
-    plan: planSteps(page.session.plan) ?? [],
-    runningTasks: runningTasks(page.session.tasks),
+    sessionFields: page.session,
+    ...projectSession(page.session, page.eventSeq),
+  }
+}
+
+function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, byTurn?: ReturnType<typeof deliveredFiles>): Message {
+  if (
+    !record(m) ||
+    !str(m.id) ||
+    !Array.isArray(m.parts) ||
+    (m.role !== "assistant" && m.role !== "user")
+  )
+    throw new Error("消息格式无效。")
+  const parts: ChatPart[] = []
+  for (const part of m.parts.filter(record)) {
+    const type = part.type
+    if (type === "tool_call") {
+      const id = str(part.toolCallId),
+        value = tools[id],
+        tool = record(value) ? value : {}
+      parts.push({
+        type,
+        id,
+        title: str(tool.title) || str(tool.name) || "工具调用",
+        name: str(tool.name),
+        parentId: str(tool.parentToolCallId) || undefined,
+        status: tool.isError === true ? "failed" : str(tool.status),
+        input: tool.input,
+        output: typeof tool.output === "string" ? tool.output : undefined,
+        truncated: tool.outputTruncated === true,
+      })
+    } else if (type === "error")
+      parts.push({
+        type,
+        text: str(part.reason) || "执行出错",
+        raw: str(part.rawError),
+      })
+    else if (type === "file") {
+      const title = str(part.name) || "附件", target = str(part.uri)
+      parts.push({ type, text: title, file: { id: target, title, target, fileRef: part.fileRef } })
+    }
+    else if (type === "compaction")
+      parts.push({ type, text: str(part.text) || "上下文压缩记录" })
+    else if (type === "history_notice" && m.role === "assistant") continue
+    else if (
+      (type === "text" || type === "thought" || type === "history_notice") &&
+      str(part.text).trim()
+    )
+      parts.push({ type, text: str(part.text) })
+  }
+  const timestamp = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(new Date(v).getTime())
+      ? v
+      : undefined
+  const source = m.parts.filter(record)
+  const hasFiles = source.some((p) => p.type === "file")
+  const references = m.role === "user" ? [
+    ...messageQuoteParts(m),
+    ...canvasParts(source.filter(p => p.type === "canvas_node"),
+      new Set(source.flatMap(p => p.type === "file" && typeof p.canvasNodeId === "string" ? [p.canvasNodeId] : []))),
+  ] : []
+  const turnId = str(m.turnId), delivered = byTurn?.get(turnId)
+  return {
+    ...(turnId ? { turnId } : {}),
+    ...(m.role === "assistant" && delivered ? { delivered: [...delivered.values()] } : {}),
+    quoteSource: quoteFromMessage(id, m, source),
+    ...(references.length ? { references } : {}),
+    text: parts
+      .flatMap((p) =>
+        p.type === "tool_call"
+          ? ["工具：" + p.title]
+          : p.type === "thought"
+            ? []
+            : [p.text]
+      )
+      .join("\n\n"),
+    hasFiles,
+    // 目前不能恢复附件，不能把带附件的输入悄悄降级为纯文字。
+    recallText:
+      m.role === "user" &&
+      !hasFiles &&
+      !(record(m.origin) && m.origin.type === "notification")
+        ? sourceText(m.role, source)
+        : undefined,
+    id: str(m.id),
+    role: m.role,
+    queueMessageId: str(m.queueMessageId) || undefined,
+    parts,
+    steer: record(m.origin) && m.origin.type === "steer",
+    at: timestamp(m.at),
+    startedAt: timestamp(m.startedAt),
+    endedAt: timestamp(m.endedAt),
+  }
+}
+
+export function projectSession(session: Record<string, unknown>, seq: unknown) {
+  return {
+    updatedAt: str(session.updatedAt),
+    plan: planSteps(session.plan) ?? [],
+    runningTasks: runningTasks(session.tasks),
     turn: {
-      ...readTurn(page.session, page.eventSeq),
-      modelState: modelState(page.session),
+      ...readTurn(session, seq),
+      modelState: modelState(session),
     },
-    config: observedConfig(page.session),
-    status: str(page.session.status),
+    config: observedConfig(session),
+    status: str(session.status),
     sessionError:
-      page.session.lastErrorInTranscript === true
+      session.lastErrorInTranscript === true
         ? ""
-        : str(page.session.lastError),
+        : str(session.lastError),
   }
 }
 // 普通历史页的最新一页没有向后游标。沿这次返回的旧页游标找到交集后再发布整段，失败时保留原视图。
@@ -433,6 +443,141 @@ export async function readJoinedHistory(
   }
 }
 export type HistoryWindow = Pick<HistoryPage, "messages" | "older">
+export function queueOnlyNotice(params: Record<string, unknown>) {
+  return !!(params.queue || params.queueChanged) && !params.finish && !params.stateDeferred && !Object.keys(params.state ?? {}).length
+}
+export function needsHistoryForState(params: Record<string, unknown>) {
+  return !!params.finish || !!params.stateDeferred || !record(params.state) || !Number.isSafeInteger(params.eventSeq)
+}
+
+export function inlineSessionFields(params: Record<string, unknown>) {
+  const u = params.update, meta = params._meta
+  if (!record(u) || !record(meta) || !Number.isSafeInteger(meta.eventSeq)) return
+  if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number")
+    return { eventSeq: meta.eventSeq, state: { context: { used: u.used, window: u.size } } }
+  if (u.sessionUpdate === "session_info_update" && typeof u.updatedAt === "string")
+    return { eventSeq: meta.eventSeq, state: { updatedAt: u.updatedAt, title: u.title } }
+  if (u.sessionUpdate === "current_mode_update" && typeof u.currentModeId === "string" && Number.isSafeInteger(meta.configurationRevision))
+    return { eventSeq: meta.eventSeq, state: { mode: u.currentModeId, configurationRevision: meta.configurationRevision } }
+}
+
+// 保留快照读取期间较新的字段，不能把上一次执行的停止目标写回新轮次。
+export function sessionFieldFeed() {
+  let base: Record<string, unknown> | undefined, floor = -1
+  const patches = new Map<string, { seq: number; value: unknown }>()
+  return {
+    snapshot(fields: Record<string, unknown>, seq: number) {
+      base = { ...fields }; floor = seq
+      let latest = seq
+      for (const [key, p] of patches) {
+        if (p.seq <= seq) patches.delete(key)
+        else { base[key] = p.value; latest = Math.max(latest, p.seq) }
+      }
+      return projectSession(base, latest)
+    },
+    update(params: Record<string, unknown>) {
+      if (!record(params.state) || typeof params.eventSeq !== "number" || !Number.isSafeInteger(params.eventSeq) || params.eventSeq <= floor) return
+      let changed = false
+      for (const [key, value] of Object.entries(params.state)) {
+        if ((patches.get(key)?.seq ?? -1) > params.eventSeq) continue
+        patches.set(key, { seq: params.eventSeq, value })
+        if (base) base[key] = value
+        changed = true
+      }
+      return base && changed ? projectSession(base, params.eventSeq) : undefined
+    },
+  }
+}
+
+// 历史读取和推送可能交错。快照已经包含的分片不能再追加；比快照新的分片不能被覆盖。
+export function transcriptFeed() {
+  type Chunk = TranscriptEvent
+  let covered = -1, seq = -1, index = -1
+  let pending: Chunk[] | undefined
+  return {
+    reading() { pending = [] },
+    failed() { pending = undefined },
+    snapshot(revision?: number) {
+      covered = revision ?? -1
+      const later = (pending ?? []).filter(c => c.seq > covered)
+      pending = undefined
+      return later
+    },
+    update(params: Record<string, unknown>, apply: (c: Chunk) => void) {
+      const c = transcriptChunk(params)
+      if (!c) return false
+      if (c.seq > covered && (c.seq > seq || (c.seq === seq && c.index > index))) {
+        seq = c.seq; index = c.index
+        pending?.push(c)
+        apply(c)
+      }
+      return true
+    },
+    message(params: Record<string, unknown>, session: string, apply: (c: Chunk) => void) {
+      if (params.sessionId !== session || typeof params.eventSeq !== "number" || !Number.isSafeInteger(params.eventSeq) || !record(params.message) || params.message.role !== "user") return false
+      if (params.eventSeq <= covered) return true
+      try {
+        const c = { type: "message", seq: params.eventSeq, message: projectMessage(session, params.message, {}) } as const
+        pending?.push(c); apply(c)
+        return true
+      } catch { return false }
+    },
+  }
+}
+export function transcriptChunk(params: Record<string, unknown>) {
+  const meta = params._meta, u = params.update
+  if (!record(meta) || !record(u) ||
+      typeof meta.messageId !== "string" || !meta.messageId || typeof meta.eventSeq !== "number" || !Number.isSafeInteger(meta.eventSeq) ||
+      typeof meta.updateIndex !== "number" || !Number.isSafeInteger(meta.updateIndex)) return
+  const identity = { id: meta.messageId, seq: meta.eventSeq, index: meta.updateIndex,
+    turnId: str(meta.turnId) || undefined, at: typeof meta.messageAt === "number" ? meta.messageAt : undefined,
+    startedAt: typeof meta.messageStartedAt === "number" ? meta.messageStartedAt : undefined }
+  if ((u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") && typeof u.toolCallId === "string" && u.toolCallId && typeof u.status === "string") {
+    const part: Extract<ChatPart, { type: "tool_call" }> = { type: "tool_call", id: u.toolCallId, title: str(u.title) || str(u.name) || "工具调用", name: str(u.name), status: u.status,
+      parentId: record(u._meta) ? str(u._meta.parentToolCallId) || undefined : undefined, input: u.rawInput, output: typeof u.rawOutput === "string" ? u.rawOutput : undefined,
+      truncated: meta.outputTruncated === true }
+    return { ...identity, type: "tool_call", part } as const
+  }
+  if (u._meta || !record(u.content) || u.content.type !== "text" || typeof u.content.text !== "string") return
+  const type = u.sessionUpdate === "agent_message_chunk" ? "text" : u.sessionUpdate === "agent_thought_chunk" ? "thought" : undefined
+  if (!type) return
+  return { ...identity, type, text: u.content.text } as const
+}
+type TranscriptEvent = NonNullable<ReturnType<typeof transcriptChunk>> | { type: "message"; seq: number; message: Message }
+/** 通知携带足够数据时直接更新；返回 true 才允许调度 HTTP 历史读取。 */
+export function dispatchHistoryNotice(method: string, params: Record<string, unknown>, session: string, feed: ReturnType<typeof transcriptFeed>,
+    append: (c: TranscriptEvent) => void, patchState: (p: Record<string, unknown>) => void, appliedPlan: boolean) {
+  if (method === "_monkeyai/session/message") return !feed.message(params, session, append)
+  if (method === "session/update") {
+    if (feed.update(params, append) || appliedPlan) return false
+    const patch = inlineSessionFields(params)
+    if (!patch) return true
+    patchState(patch)
+    return false
+  }
+  if (method === "_monkeyai/session/state") {
+    patchState(params)
+    return needsHistoryForState(params)
+  }
+  return method === "_monkeyai/session/delivery" || method === "_monkeyai/session/history_changed"
+}
+export function appendTranscriptChunk(view: HistoryWindow, c: TranscriptEvent): HistoryWindow {
+  if (c.type === "message") {
+    const exists = view.messages.some(m => m.id === c.message.id)
+    return { ...view, messages: exists ? view.messages.map(m => m.id === c.message.id ? c.message : m) : [...view.messages, c.message] }
+  }
+  const index = view.messages.findIndex(m => m.id === c.id)
+  const old: Message = view.messages[index] ?? { id: c.id, role: "assistant", parts: [], text: "", steer: false, hasFiles: false, turnId: c.turnId, at: c.at, startedAt: c.startedAt }
+  const parts = old.parts.slice(), tail = parts.at(-1)
+  if (c.type === "tool_call") {
+    const i = parts.findIndex(p => p.type === "tool_call" && p.id === c.part.id)
+    if (i >= 0) parts[i] = c.part
+    else parts.push(c.part)
+  } else if (tail?.type === c.type) parts[parts.length - 1] = { type: c.type, text: tail.text + c.text }
+  else parts.push({ type: c.type, text: c.text })
+  const message = { ...old, parts, text: parts.flatMap(p => p.type === "thought" ? [] : [p.type === "tool_call" ? "工具：" + p.title : p.text]).join("\n\n") }
+  return { ...view, messages: index < 0 ? [...view.messages, message] : view.messages.map((m, i) => i === index ? message : m) }
+}
 export function mergeLatest(
   previous: HistoryWindow,
   fresh: HistoryWindow

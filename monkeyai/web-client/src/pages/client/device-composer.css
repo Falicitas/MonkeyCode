@@ -100,8 +100,6 @@
   font-size: 16px;
   line-height: 1.6;
   color: var(--foreground);
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
 }
 .dw-composer .dc-editor > textarea::placeholder {
   color: var(--muted-foreground);
@@ -324,10 +322,6 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   padding-inline: 10px;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
-}
-.dc-plus-menu::-webkit-scrollbar {
-  display: none;
 }
 .dc-plus-menu [role="menuitemcheckbox"] {
   min-height: 32px;
@@ -396,12 +390,7 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   max-height: 280px;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--muted-foreground) transparent;
   scrollbar-gutter: stable;
-}
-.dc-expert-list::-webkit-scrollbar-track {
-  background: transparent;
 }
 .dc-expert-menu [role="menuitemradio"] {
   align-items: flex-start;

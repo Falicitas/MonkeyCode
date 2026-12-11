@@ -145,7 +145,7 @@ export function DeviceQueue({
       if (params.queue && Number.isSafeInteger(params.eventSeq) && !lock.current) {
         try { accept(params); return } catch { /* 不完整的队列通知按修订重新读取。 */ }
       }
-      reader.schedule()
+      if (params.queue || params.queueChanged === true) reader.schedule()
     })
     void reader.run()
     return () => {

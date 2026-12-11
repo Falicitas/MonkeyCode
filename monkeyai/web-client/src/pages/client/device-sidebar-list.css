@@ -5,7 +5,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px 14px 16px;
+  /* 右侧已有 6px 滚动条占位，与内边距合计为 14px。 */
+  padding: 10px 8px 16px 14px;
   scroll-padding-block: 10px 16px;
 }
 .dw-navigation .dw-sidebar-list > section {

@@ -79,7 +79,7 @@ function SkillDetails({ user, skill, personal, canWrite, close, saved }: { user:
     }).catch(reason => { if (!controller.signal.aborted) setError(message(reason, "未能读取技能正文。")) })
     return () => controller.abort()
   }, [attempt, user, skill.id, personal, device])
-  return <Dialog open onOpenChange={(next, details) => { if (lock.current) details.cancel(); else if (!next) close() }}><DialogContent closeLabel="关闭技能详情" showCloseButton={!saving} className="max-h-[85dvh] skill-scroll overflow-y-auto">
+  return <Dialog open onOpenChange={(next, details) => { if (lock.current) details.cancel(); else if (!next) close() }}><DialogContent closeLabel="关闭技能详情" showCloseButton={!saving} className="max-h-[85dvh] overflow-y-auto">
     <DialogHeader><DialogTitle className="break-words">{skill.name}</DialogTitle><DialogDescription>{skill.description || "技能详情"}</DialogDescription></DialogHeader>
     {error ? <div role="alert">{error} <Button variant="outline" size="sm" onClick={() => retry(n => n + 1)}>重试</Button></div>
       : !body ? <p role="status">正在读取正文…</p>
@@ -358,7 +358,7 @@ function PersonalSkills({ user }: { user: string }) {
       </Tabs>
       <div className="flex items-center gap-2"><Input type="search" aria-label="搜索技能" placeholder={source === "team" ? "搜索名称、描述或标签" : "搜索名称或描述"} value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />
         {(source === "team" || device?.skillConfig) && <Popover open={tagMenu} onOpenChange={setTagMenu}><PopoverTrigger render={<Button variant="ghost" size="icon-sm" aria-label="筛选技能" title="筛选技能" className="relative" />}><ListFilter />{(tags.length > 0 || onlyDefaults) && <span className="absolute end-1 top-1 size-1.5 rounded-full bg-primary" />}</PopoverTrigger>
-          <PopoverContent align="end" aria-label="筛选技能" className="max-h-72 w-64 gap-2 skill-scroll overflow-y-auto">
+          <PopoverContent align="end" aria-label="筛选技能" className="max-h-72 w-64 gap-2 overflow-y-auto">
             {device?.skillConfig && <label className="flex items-center justify-between gap-2 text-sm">仅看默认启用<Switch size="sm" disabled={!defaults && !onlyDefaults} checked={onlyDefaults} onCheckedChange={v => { setOnlyDefaults(v); setPage(1) }} /></label>}
             {source === "team" && <><Input type="search" aria-label="搜索标签" placeholder="搜索标签" value={tagQuery} onChange={e => setTagQuery(e.target.value)} />
             {showUntagged && <label className="flex items-center gap-2"><Checkbox checked={tags.includes(untaggedSkillFilter)} onCheckedChange={() => toggleTag(untaggedSkillFilter)} />无标签</label>}
@@ -415,7 +415,7 @@ function PersonalSkills({ user }: { user: string }) {
       if (sending.current) details.cancel()
       else if (!open) { setFile(null); setManual(null) }
     }}>
-      <DialogContent closeLabel="关闭" showCloseButton={!busy} finalFocus={opener} className="max-h-[85dvh] skill-scroll overflow-y-auto">
+      <DialogContent closeLabel="关闭" showCloseButton={!busy} finalFocus={opener} className="max-h-[85dvh] overflow-y-auto">
         <DialogHeader><DialogTitle>{manual ? "新建技能" : "导入技能"}</DialogTitle>
           <DialogDescription>{manual ? "创建当前账号的个人技能。" : "每个 ZIP 技能包须包含 SKILL.md，且不超过 500 MiB。"}</DialogDescription></DialogHeader>
         {manual ? <fieldset disabled={busy} className="grid gap-3 text-sm">
