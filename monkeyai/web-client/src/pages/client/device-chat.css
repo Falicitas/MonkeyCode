@@ -65,7 +65,6 @@
 .dc-trace-viewport[data-working="true"] {
   max-height: 208px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 .dc-trace-steps {
   list-style: none;

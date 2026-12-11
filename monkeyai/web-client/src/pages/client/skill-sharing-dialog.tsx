@@ -43,7 +43,7 @@ export function SkillSharingDialog({ user, skill, canExpand, approval, close }: 
     catch(e) { setNotice(msg(e)) }
     finally { setChosen([]); setIntent(undefined); setBusy(false); lock.current = false; refresh(n => n + 1) }
   }
-  return <Dialog open onOpenChange={(open, d) => { if (lock.current) d.cancel(); else if (!open) close() }}><DialogContent closeLabel="关闭分享" showCloseButton={!busy} className="max-h-[85dvh] skill-scroll overflow-y-auto">
+  return <Dialog open onOpenChange={(open, d) => { if (lock.current) d.cancel(); else if (!open) close() }}><DialogContent closeLabel="关闭分享" showCloseButton={!busy} className="max-h-[85dvh] overflow-y-auto">
     <DialogHeader><DialogTitle>分享技能</DialogTitle><DialogDescription>{skill.name}</DialogDescription></DialogHeader>
     {(!canExpand || approval) && <p role="status" className="text-xs text-muted-foreground">{approval ? "新增分享需审核。" : "暂不可新增分享，已有分享仍可撤销。"}</p>}
     {notice && <p role="status" className="whitespace-pre-line break-words">{notice}</p>}
@@ -53,7 +53,7 @@ export function SkillSharingDialog({ user, skill, canExpand, approval, close }: 
       <div className="flex gap-1">{(["user", "group"] as const).map(t => <Button key={t} size="sm" variant={type === t ? "secondary" : "ghost"} aria-pressed={type === t} onClick={() => { setType(t); setQuery("") }}>{t === "user" ? "成员" : "分组"}</Button>)}</div>
       <Input type="search" aria-label="搜索分享对象" placeholder={type === "user" ? "搜索姓名或邮箱" : "搜索分组"} value={query} onChange={e => setQuery(e.target.value)} />
       {searchError && <p role="alert">{searchError}</p>}
-      <div className="max-h-40 skill-scroll overflow-y-auto">{recipientRows(matches, shares ?? []).map(({recipient: r, depth, inherited}) => {
+      <div className="max-h-40 overflow-y-auto">{recipientRows(matches, shares ?? []).map(({recipient: r, depth, inherited}) => {
         const checked = chosen.some(t => same(t, r))
         const direct = shares?.find(s => same(s,r))
         return <label key={r.id} style={{marginInlineStart: Math.min(depth, 6) * 12}} className="flex items-center gap-2 p-1.5 text-sm"><input type="checkbox" checked={checked} disabled={!canExpand || !shares || !!direct || (!checked && chosen.length >= 100)} onChange={() => setChosen(prev => checked ? prev.filter(t => !same(t,r)) : [...prev,r])} />{label(r)}

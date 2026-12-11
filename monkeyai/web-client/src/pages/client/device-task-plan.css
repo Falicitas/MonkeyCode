@@ -62,7 +62,6 @@
   padding: 4px 6px 8px;
   max-height: 180px;
   overflow: auto;
-  scrollbar-width: thin;
   list-style: none;
 }
 .dc-plan-steps li {

@@ -90,12 +90,14 @@ interface OfferRequest {
   readonly signal: AbortSignal;
 }
 
-/** 只读探测，不包含工作台 Cookie、OAuth 令牌或安装包正文。 */
+/** 本站品牌和公钥配置使用同源 Cookie；发行源探测不携带工作台凭据。 */
 export async function loadInstallOffer(request: OfferRequest): Promise<InstallOffer> {
   const { pageOrigin, userId, arch, signal } = request;
   const [branding, config, discovery] = await Promise.all([
-    readDocument(new URL(BRANDING_PATH, pageOrigin), signal, '本站未提供客户端分发设置。', '无法读取本站的客户端分发设置。'),
-    readDocument(new URL(CONFIG_PATH, pageOrigin), signal, '工作台缺少安装包配置。', '无法读取工作台的安装包配置。'),
+    readDocument(new URL(BRANDING_PATH, pageOrigin), signal, '本站未提供客户端分发设置。', '无法读取本站的客户端分发设置。',
+      { ...REQUEST, credentials: 'same-origin' }),
+    readDocument(new URL(CONFIG_PATH, pageOrigin), signal, '工作台缺少安装包配置。', '无法读取工作台的安装包配置。',
+      { ...REQUEST, credentials: 'same-origin' }),
     readDocument(new URL(DISCOVERY_PATH, pageOrigin), signal, UNSUPPORTED, '无法读取当前服务器的设备授权信息。'),
   ]);
   const base = runtimeFeed(branding);

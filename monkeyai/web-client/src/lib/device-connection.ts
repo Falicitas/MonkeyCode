@@ -156,7 +156,7 @@ export interface DeviceChannel {
   ): Promise<UploadedFile>
   queue(sessionId: string): Promise<unknown>
   canBrowseFolders: boolean
-  download?(sessionId: string, path: string): Promise<Blob>
+  download?(sessionId: string, path: string, maxBytes?: number): Promise<Blob>
   canCreateFolders: boolean
   request(method: string, params?: Record<string, unknown>, readSignal?: AbortSignal): Promise<unknown>
   history(sessionId: string, cursor?: string): Promise<unknown>
@@ -525,6 +525,8 @@ export function connectWorkspaceDevice(
           clientCapabilities: {
             _meta: {
               historyHTTP: true,
+              queueHTTP: true,
+              stateHTTP: true,
               ...(channel.skillConfig && { configHTTP: true }),
               messageSnapshots: true,
               historyRefresh: true,
@@ -554,7 +556,7 @@ export function connectWorkspaceDevice(
             configHTTP = !!channel.skillConfig && isRecord(reads) && reads.version === 1
             const links = isRecord(caps) && isRecord(caps._meta) && caps._meta.fileLinks
             if (channel.canWrite && grant.canReadFiles && isRecord(links) && links.version === 1 && Array.isArray(links.purposes) && links.purposes.includes("download")) {
-              channel.download = async (sessionId, path) => {
+              channel.download = async (sessionId, path, maxBytes) => {
                 const parts = path.split("/")
                 if (parts.some(p => !p || p === "." || p === "..") || /[\\\p{Cc}]/u.test(path) || /^[a-z]:/i.test(path)) throw new Error("请输入工作区内的相对文件路径。")
                 const link = await request("_monkeyai/workspace/link", { sessionId, path, purpose: "download" })
@@ -565,7 +567,27 @@ export function connectWorkspaceDevice(
                 // 只提取签名凭据，绝不向设备回传的 URL 发送连接票据。
                 const response = await fetch("/api/v1/endpoints/" + machine + "/proxy/files/" + token + "/" + parts.map(encodeURIComponent).join("/"), { signal, credentials: "omit", redirect: "error", cache: "no-store", headers: { Authorization: "Bearer " + ticket } })
                 if (!response.ok) throw new Error(response.status === 404 ? "文件不存在或已移动。" : "下载失败（HTTP " + response.status + "）。")
-                return response.blob()
+                if (maxBytes === undefined) return response.blob()
+                const reader = response.body?.getReader()
+                if (!reader) throw new Error("文件内容不可用。")
+                const chunks: ArrayBuffer[] = []
+                let size = 0
+                try {
+                  if (Number(response.headers.get("Content-Length")) > maxBytes) throw new Error("文件过大，无法预览。")
+                  for (;;) {
+                    const { done, value } = await reader.read()
+                    if (done) break
+                    size += value.byteLength
+                    if (size > maxBytes) throw new Error("文件过大，无法预览。")
+                    chunks.push(value.slice().buffer)
+                  }
+                } catch (error) {
+                  await reader.cancel().catch(() => {})
+                  throw error
+                } finally {
+                  reader.releaseLock()
+                }
+                return new Blob(chunks)
               }
             }
             channel.uploads = uploadLimits(result)

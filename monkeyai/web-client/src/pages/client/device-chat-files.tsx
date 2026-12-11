@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 export type ChatFileActions = {
   open(file: ChatFile): Promise<void>
   download(file: ChatFile): Promise<void>
-  thumbnail(file: ChatFile): Promise<string | undefined>
+  thumbnail(file: ChatFile): Promise<Blob | undefined>
   showAll(files: ChatFile[]): void
 }
 
@@ -49,13 +49,23 @@ function ImageAttachment({ file, thumbnail, open }: { file: ChatFile; thumbnail:
   const [zoom, setZoom] = useState(false)
   useEffect(() => {
     let active = true
+    let url: string | undefined
+    setImage(undefined)
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting)) return
       observer.disconnect()
-      void thumbnail(source.current).then(url => { if (active) setImage(url) }).catch(() => {})
+      void thumbnail(source.current).then(blob => {
+        if (!active || !blob) return
+        url = URL.createObjectURL(blob)
+        setImage(url)
+      }).catch(() => {})
     })
     if (element.current) observer.observe(element.current)
-    return () => { active = false; observer.disconnect() }
+    return () => {
+      active = false
+      observer.disconnect()
+      if (url) URL.revokeObjectURL(url)
+    }
   }, [thumbnail])
   return <><button type="button" className="dc-file-main" ref={element} title={file.title} onClick={() => image ? setZoom(true) : open()}>
     {image ? <img className="dc-file-thumb" alt="" src={image} onError={() => setImage(undefined)} /> : <FileIcon path={file.title} />}<span className="dc-file-name">{file.title}</span>

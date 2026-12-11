@@ -14,6 +14,7 @@ import { deviceSkillLibrary } from "@/lib/device-skill-library"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Folder01Icon, SidebarLeftIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { CircleCheck, CircleAlert, KeyRound, LoaderCircle } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import {
   connectWorkspaceDevice,
@@ -26,6 +27,7 @@ import {
   readHistory,
   directory,
   refreshedRead,
+  queueOnlyNotice,
   sendMessage,
   type SessionSnapshot,
 } from "@/lib/device-workspace"
@@ -124,6 +126,16 @@ export function DeviceConnectionPage({
     typeof state?.name === "string" && state.name ? state.name : machine
   const [status, setStatus] = useState<ConnectionStatus>(starting)
   const [channel, setChannel] = useState<DeviceChannel>()
+  const readOnly = !!channel && !channel.canWrite
+  const connectionIssue = status.phase === "failed" || readOnly
+  // 自动重连可能发生在后台；保留已恢复的通知，直到用户确认看过。
+  const [unacknowledged, setUnacknowledged] = useState(false)
+  useEffect(() => {
+    if (connectionIssue) setUnacknowledged(true)
+  }, [connectionIssue])
+  const restored = status.phase === "connected" && !readOnly
+  const requiresGrant = status.needsAuthorization || readOnly
+  const TipIcon = restored ? CircleCheck : requiresGrant ? KeyRound : status.phase === "connecting" ? LoaderCircle : CircleAlert
   const notices = useMemo(
     () => ({ ch: channel, turns: sidebarActivity() }),
     [channel]
@@ -576,6 +588,8 @@ export function DeviceConnectionPage({
     const off = channel.listen((method, id, params) => {
       if (method === "_monkeyai/session/state") {
         if (notices.turns.observe(id, params)) setSidebarRevision(n => n + 1)
+        // 队列内容不影响侧栏目录，也不需要重新列出设备上的全部项目。
+        if (queueOnlyNotice(params)) return
       }
       if (method === "_monkeyai/session/state" || method === "_monkeyai/session/request_cancelled") {
         listing.schedule()
@@ -823,11 +837,15 @@ export function DeviceConnectionPage({
     if (!channel || current.current !== channel || activePage.current.session !== session) throw new Error("会话已切换，请重新选择文件。")
   }
   const thumbnail = useCallback(async (file: ChatFile) => {
-    if (!channel || current.current !== channel || activePage.current.session !== session) return
+    if (!channel?.download || current.current !== channel || activePage.current.session !== session) return
     const path = await resolveChatFile(channel, session, file)
     if (current.current !== channel || activePage.current.session !== session) return
-    const image = await channel.request("_monkeyai/workspace/read", { sessionId: session, path })
-    if (current.current === channel && activePage.current.session === session && image && typeof image === "object" && "kind" in image && image.kind === "image" && "imageUrl" in image && typeof image.imageUrl === "string" && /^data:image\/(?:png|jpeg|gif|webp|bmp|avif);base64,/i.test(image.imageUrl)) return image.imageUrl
+    const format = /\.(png|jpe?g|gif|webp|bmp|avif)$/i.exec(path)?.[1].toLowerCase()
+    if (!format) return
+    // ACP 只传文件引用；图片走 HTTP，并沿用设备的 12 MiB 预览上限。
+    const blob = await channel.download(session, path, 12 * 1024 * 1024)
+    if (current.current === channel && activePage.current.session === session)
+      return blob.slice(0, blob.size, "image/" + (format === "jpg" ? "jpeg" : format))
   }, [channel, session])
   const fileActions: ChatFileActions | undefined = channel?.download ? {
     thumbnail,
@@ -1088,6 +1106,51 @@ export function DeviceConnectionPage({
         )}
         {!session && mobileNav}
         <section className="dw-main" aria-label="会话工作区">
+          {session && (
+            <header className="dw-chat-header">
+              {mobileNav}
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                {headerProject && headerProject !== title && <><span className="max-w-[min(35%,12rem)] truncate text-xs text-muted-foreground" title={selectedSession?.cwd}>{headerProject}</span><span aria-hidden="true" className="text-muted-foreground/40">/</span></>}
+                <h2 className="min-w-0 font-medium" title={headerProject === title ? selectedSession?.cwd : title}>{title}</h2>
+                {headerStatus && <Badge variant="secondary" role="status" className="ml-1 h-6 gap-1.5 px-2 font-normal text-muted-foreground">
+                  <span aria-hidden="true" className={"size-2 shrink-0 rounded-full " + (headerStatus === "出错" ? "bg-red-500" : headerStatus === "执行中" ? "bg-blue-500" : headerStatus === "已中断" ? "bg-zinc-400" : "bg-amber-500")} />
+                  {headerStatus}
+                </Badge>}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+              {background && <DeviceBackgroundMenu key={session} ref={taskMenu} activity={background} />}
+              {channel?.download && (
+                <Button ref={filesTrigger} variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground aria-expanded:bg-muted" aria-expanded={filesOpen}
+                  aria-label={filesOpen ? "关闭工作区文件" : "打开工作区文件"} title={filesOpen ? "关闭工作区文件" : "打开工作区文件"} onClick={() => filesOpen ? returnToChat() : showFiles(filesView.key === key ? filesView.target : undefined)}>
+                  <HugeiconsIcon icon={Folder01Icon} size={16} aria-hidden="true" />
+                </Button>
+              )}
+              </div>
+            </header>
+          )}
+          {(connectionIssue || unacknowledged || (attempt > 0 && status.phase === "connecting")) && (
+            <div className="dw-connection-tip">
+              <TipIcon size={17} aria-hidden="true" className={restored ? "text-emerald-500" : "text-amber-500"} />
+              <div role="status" aria-atomic="true" className="min-w-0 flex-1">
+                <strong>{restored ? "设备已重新连接" : authorizing ? "正在打开授权…" : requiresGrant ? (readOnly ? "会话只读" : "需要设备授权")
+                  : status.phase === "connecting" ? "正在重新连接…" : status.detail === "与设备的连接已断开。" ? "设备已断连" : "无法连接设备"}</strong>
+                <p title={status.detail}>{status.phase === "failed" && !requiresGrant && status.detail !== "与设备的连接已断开。" ? status.detail : name}</p>
+              </div>
+              {restored ? (
+                <Button size="sm" variant="ghost" onClick={() => setUnacknowledged(false)}>知道了</Button>
+              ) : requiresGrant ? (
+                <Button size="sm" variant="ghost" disabled={authorizing || sending} onClick={() => { setUnacknowledged(false); void authorize() }}>
+                  {readOnly ? "授权发送" : "重新授权"}
+                </Button>
+              ) : status.phase === "failed" && validMachineId(machine) && (
+                <Button size="sm" variant="ghost" onClick={() => {
+                  setUnacknowledged(false)
+                  setStatus(starting)
+                  retry((n) => n + 1)
+                }}>重新连接</Button>
+              )}
+            </div>
+          )}
           <QueueRecovery
             drafts={drafts}
             user={user}
@@ -1097,61 +1160,8 @@ export function DeviceConnectionPage({
             changed={() => redraw((n) => n + 1)}
             submitting={submission?.phase !== "compacting" ? submission?.session : undefined}
           />
-          {(status.phase === "failed" || (channel && !channel.canWrite)) && (
-            <div className="dw-banner" role="status">
-              <span>
-                {channel
-                  ? "当前为只读访问。你可以阅读会话，授权后可发送任务。"
-                  : status.detail}
-              </span>
-              {status.needsAuthorization || (channel && !channel.canWrite) ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={authorizing || sending}
-                  onClick={() => void authorize()}
-                >
-                  授权访问会话
-                </Button>
-              ) : (
-                status.phase === "failed" &&
-                validMachineId(machine) && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setStatus(starting)
-                      retry((n) => n + 1)
-                    }}
-                  >
-                    重新连接
-                  </Button>
-                )
-              )}
-            </div>
-          )}
           {session ? (
             <>
-              <header className="dw-chat-header">
-                {mobileNav}
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  {headerProject && headerProject !== title && <><span className="max-w-[min(35%,12rem)] truncate text-xs text-muted-foreground" title={selectedSession?.cwd}>{headerProject}</span><span aria-hidden="true" className="text-muted-foreground/40">/</span></>}
-                  <h2 className="min-w-0 font-medium" title={headerProject === title ? selectedSession?.cwd : title}>{title}</h2>
-                  {headerStatus && <Badge variant="secondary" role="status" className="ml-1 h-6 gap-1.5 px-2 font-normal text-muted-foreground">
-                    <span aria-hidden="true" className={"size-2 shrink-0 rounded-full " + (headerStatus === "出错" ? "bg-red-500" : headerStatus === "执行中" ? "bg-blue-500" : headerStatus === "已中断" ? "bg-zinc-400" : "bg-amber-500")} />
-                    {headerStatus}
-                  </Badge>}
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                {background && <DeviceBackgroundMenu key={session} ref={taskMenu} activity={background} />}
-                {channel?.download && (
-                  <Button ref={filesTrigger} variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground aria-expanded:bg-muted" aria-expanded={filesOpen}
-                    aria-label={filesOpen ? "关闭工作区文件" : "打开工作区文件"} title={filesOpen ? "关闭工作区文件" : "打开工作区文件"} onClick={() => filesOpen ? returnToChat() : showFiles(filesView.key === key ? filesView.target : undefined)}>
-                    <HugeiconsIcon icon={Folder01Icon} size={16} aria-hidden="true" />
-                  </Button>
-                )}
-                </div>
-              </header>
               <DeviceConversation
                 arrivals={localArrivals}
                 onSettled={settleArrivals}

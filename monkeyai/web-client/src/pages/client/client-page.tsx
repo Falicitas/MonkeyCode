@@ -72,14 +72,14 @@ const platforms: Record<string, string> = {
 
 function ScrollableDeviceList({ children }: { children: ReactNode }) {
   return (
-    <ScrollArea.Root className="group/device-list isolate -mx-3 -my-1 flex min-h-0 min-w-0 max-h-[min(22rem,45dvh)] flex-col">
-      <ScrollArea.Viewport role="region" aria-label="设备列表" style={{ overflowX: "hidden" }} className="min-h-0 min-w-0 overscroll-y-contain rounded-md outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
+    <ScrollArea.Root className="isolate -mx-3 -my-1 flex min-h-0 min-w-0 max-h-[min(22rem,45dvh)] flex-col">
+      <ScrollArea.Viewport role="region" aria-label="设备列表" style={{ overflowX: "hidden" }} className="peer min-h-0 min-w-0 overscroll-y-contain rounded-md outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
         <ScrollArea.Content style={{ minWidth: 0, width: "100%" }} className="px-3 py-1">
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">{children}</div>
         </ScrollArea.Content>
       </ScrollArea.Viewport>
-      <ScrollArea.Scrollbar orientation="vertical" className="w-3 bg-transparent px-1 py-1 opacity-0 transition-opacity duration-150 data-[hovering]:opacity-100 data-[scrolling]:opacity-100 group-focus-within/device-list:opacity-100 motion-reduce:transition-none">
-        <ScrollArea.Thumb className="w-full rounded-full bg-muted-foreground/40 hover:bg-muted-foreground/60" />
+      <ScrollArea.Scrollbar orientation="vertical" className="w-3 bg-transparent px-[3px] py-1 opacity-0 peer-data-[scroll-active]:opacity-100 forced-colors:opacity-100">
+        <ScrollArea.Thumb className="w-full rounded-full bg-[color-mix(in_oklab,var(--foreground)_22%,transparent)] forced-colors:bg-[CanvasText]" />
       </ScrollArea.Scrollbar>
     </ScrollArea.Root>
   )

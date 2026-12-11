@@ -33,7 +33,9 @@ function routes(t, arch, options = {}) {
   const base = options.base ?? mirror
   const requests = [], payload = manifest(arch), artifact = new URL(payload.artifacts[0].path, base).href
   t.mock.method(globalThis, 'fetch', async (url, init) => {
-    url = String(url); requests.push([init.method ?? 'GET', url]); assert.equal(init.credentials, 'omit')
+    url = String(url); requests.push([init.method ?? 'GET', url])
+    const siteConfig = url === pageOrigin + '/api/auth/v1/branding' || url === pageOrigin + '/client/runtime-install.json'
+    assert.equal(init.credentials, siteConfig ? 'same-origin' : 'omit')
     assert.equal(init.redirect, url.startsWith(base) ? 'follow' : 'error')
     assert.equal(new Headers(init.headers).has('Authorization'), false)
     if (url === pageOrigin + '/client/runtime-install.json') return Response.json(options.config ?? config)
