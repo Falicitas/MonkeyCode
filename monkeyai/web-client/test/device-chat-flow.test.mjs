@@ -5,9 +5,87 @@ import {
   finalReplyIndex,
   readJoinedHistory,
   mergeLatest,
+  transcriptChunk,
+  transcriptFeed,
+  queueOnlyNotice,
+  needsHistoryForState,
+  dispatchHistoryNotice,
+  sessionFieldFeed,
+  appendTranscriptChunk,
   replyActivity,
 } from "../src/lib/device-workspace.ts"
 import { parseUserMarkdown } from "../src/lib/device-user-markdown.ts"
+
+test("同一轮输入、思考、工具、用量和队列通知不回读历史，结束时才核对", () => {
+  const feed = transcriptFeed(), fields = sessionFieldFeed()
+  fields.snapshot({id:"s", status:"idle", goal:null}, 10)
+  feed.snapshot(10)
+  let view = {messages:[], older:null}, state, reads = 0
+  const notify = (method, params) => {
+    if (dispatchHistoryNotice(method, {sessionId:"s", ...params}, "s", feed,
+      c => {view = appendTranscriptChunk(view,c)}, p => {state = fields.update(p) ?? state}, false)) reads++
+  }
+  notify("_monkeyai/session/message", {eventSeq:11, message:{id:"u", role:"user", queueMessageId:"q", parts:[{type:"text", text:"你好"}]}})
+  notify("_monkeyai/session/state", {eventSeq:12,state:{status:"running"}})
+  for (let i=0;i<10;i++) {
+    const _meta = {messageId:"a", eventSeq:20+i*3, updateIndex:0}
+    notify("session/update", {_meta,update:{sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"想"}}})
+    notify("session/update", {_meta:{..._meta,eventSeq:_meta.eventSeq+1},update:{sessionUpdate:"tool_call_update",toolCallId:"t"+i,status:"completed"}})
+    notify("session/update", {_meta:{eventSeq:_meta.eventSeq+2},update:{sessionUpdate:"usage_update",used:100+i,size:1000}})
+    notify("_monkeyai/session/tool_summary", {summary:"完成",toolCallIds:["t"+i]})
+  }
+  notify("_monkeyai/session/state", {eventSeq:60,queueChanged:true,state:{}})
+  assert.equal(reads,0)
+  assert.equal(view.messages[0].queueMessageId,"q")
+  assert.equal(view.messages[1].parts.length,20)
+  assert.equal(state.turn.modelState.context.used,109)
+  notify("_monkeyai/session/state", {eventSeq:62,finish:true,state:{status:"idle"}})
+  assert.equal(reads,1)
+  assert.equal(state.status,"idle")
+  notify("_monkeyai/session/history_changed",{eventSeq:65})
+  assert.equal(reads,2)
+})
+
+test("慢历史页不覆盖读取期间已推送的执行状态和消息", () => {
+  const fields = sessionFieldFeed(), feed = transcriptFeed()
+  feed.reading()
+  fields.update({state:{status:"running"},eventSeq:14})
+  const user = {id:"u", role:"user", parts:[{type:"text",text:"你好"}]}
+  feed.message({sessionId:"s",eventSeq:12,message:user},"s",()=>{})
+  assert.equal(fields.snapshot({status:"idle"},11).status,"running")
+  assert.equal(fields.update({state:{status:"idle"},eventSeq:13}),undefined)
+  assert.equal(feed.snapshot(11)[0].message.text,"你好")
+})
+
+test("历史请求期间的重复通知不重绘，晚于快照的片段不丢失", () => {
+  const feed = transcriptFeed(), rendered = []
+  feed.reading()
+  for (const [seq, index] of [[1,0], [1,0], [2,0], [2,1]]) {
+    assert.equal(feed.update({ _meta: { messageId: "a", eventSeq: seq, updateIndex: index }, update: {sessionUpdate:"agent_message_chunk", content:{type:"text", text:"字"}} }, c => rendered.push(c)), true)
+  }
+  assert.equal(rendered.length, 3)
+  assert.deepEqual(feed.snapshot(1).map(c => [c.seq,c.index]), [[2,0],[2,1]])
+  assert.equal(queueOnlyNotice({queueChanged:true, state:{}, finish:false}), true)
+  assert.equal(queueOnlyNotice({queueChanged:true, state:{status:"idle"}, finish:true}), false)
+  for (const state of [{}, {readAt:"now"}, {tasks:[]}, {plan:[]}]) assert.equal(needsHistoryForState({state, eventSeq:2}), false)
+  assert.equal(needsHistoryForState({state:{}, stateDeferred:["tasks"]}), true)
+  assert.equal(needsHistoryForState({state:{}, finish:true}), true)
+})
+
+test("普通流式文字、思考和工具通知足以更新当前消息，不需要历史页", () => {
+  const frame = (update, seq) => transcriptChunk({ update, _meta: { messageId: "a", eventSeq: seq, updateIndex: 0 } })
+  const chunk = (kind, text) => ({ sessionUpdate: kind, content: { type: "text", text } })
+  const updates = [chunk("agent_thought_chunk", "思考"), chunk("agent_message_chunk", "你"), chunk("agent_message_chunk", "好"),
+    {sessionUpdate:"tool_call", toolCallId:"t", name:"Read", status:"pending"},
+    {sessionUpdate:"tool_call_update", toolCallId:"t", name:"Read", status:"completed", rawOutput:"结果"}]
+  const view = updates.map(frame).reduce(appendTranscriptChunk, { messages: [], older: "旧页" })
+  assert.equal(view.older, "旧页")
+  assert.equal(view.messages.length, 1)
+  const [thought, reply, tool] = view.messages[0].parts
+  assert.deepEqual([thought.text, reply.text, tool.status, tool.output], ["思考", "你好", "completed", "结果"])
+  assert.equal(view.messages[0].parts.length, 3)
+  assert.equal(frame({ ...chunk("agent_message_chunk", "出错"), _meta: { reason: "错误" } }, 9), undefined)
+})
 
 test("仅结束的助手答复可折叠过程，工具结束和会话空闲不代表回复结束", async () => {
   const history = async () => ({

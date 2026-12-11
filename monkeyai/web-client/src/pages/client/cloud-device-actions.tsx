@@ -18,18 +18,6 @@ type PanelActions = {
   onUpgrade(env: Environment, version: string): Promise<void>
 }
 
-function trackScroll(element: HTMLDivElement | null) {
-  if (!element) return
-  let timer: ReturnType<typeof setTimeout>
-  const onScroll = () => {
-    element.dataset.scrolling = "true"
-    clearTimeout(timer)
-    timer = setTimeout(() => { delete element.dataset.scrolling }, 600)
-  }
-  element.addEventListener("scroll", onScroll, { passive: true })
-  return () => { element.removeEventListener("scroll", onScroll); clearTimeout(timer); delete element.dataset.scrolling }
-}
-
 function ReadPanel({ initial, view, token, open, onShowRuntime, canChange, onRequestStop, onUpgrade }: PanelActions & { initial: Environment; view: CloudReadView; token?: string; open: boolean; onShowRuntime(): void }) {
   const [page, setPage] = useState(1)
   const [read, setRead] = useState<{ token: string; value: CloudPanelSnapshot } | null>(null)
@@ -59,7 +47,7 @@ function ReadPanel({ initial, view, token, open, onShowRuntime, canChange, onReq
           {!denied && <span className="inline-flex shrink-0 items-center gap-1.5"><span aria-hidden="true" className={"size-1.5 rounded-full " + (status === "failed" ? "bg-destructive" : status === "running" ? "bg-primary" : "bg-muted-foreground/60")} />{labels[status] ?? "状态未确认"}</span>}
         </DialogDescription></div>
     </DialogHeader>
-    <div ref={trackScroll} role="region" aria-label={names[view]} tabIndex={0} className="relative mx-2 mb-2 min-h-0 overflow-y-auto overscroll-contain rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [scrollbar-width:thin] [scrollbar-color:transparent_transparent] data-[scrolling]:[scrollbar-color:color-mix(in_oklab,var(--foreground)_22%,transparent)_transparent]">
+    <div role="region" aria-label={names[view]} tabIndex={0} className="relative mx-2 mb-2 min-h-0 overflow-y-auto overscroll-contain rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
       <div className="space-y-5 px-4 pt-5 pb-4 text-sm">
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {!denied && (view === "details" ? <CloudDetailContent env={env} runtime={runtime ?? null} operations={data?.page === page ? data.operations : null} page={page} changePage={setPage} onShowRuntime={onShowRuntime} error={error} /> : <div className="space-y-2">

@@ -278,7 +278,7 @@ export function DeviceFolderPicker({
           </p>
         )}
         <div
-          className="h-64 min-w-0 overflow-y-auto rounded-md border [scrollbar-color:var(--muted-foreground)_transparent] [&::-webkit-scrollbar-track]:bg-transparent"
+          className="h-64 min-w-0 overflow-y-auto rounded-md border"
           aria-busy={busy}
         >
           {loading ? (

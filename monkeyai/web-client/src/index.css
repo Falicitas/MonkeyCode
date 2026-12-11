@@ -7,6 +7,20 @@
 @tailwind components;
 @tailwind utilities;
 
+/* 只绘制已有的原生滚动条；溢出方向与占位仍由各容器决定。 */
+@media not (forced-colors: active) {
+  ::-webkit-scrollbar { display: block; width: 6px; height: 6px; background: transparent; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
+  [data-scroll-active] { --scroll-thumb: color-mix(in oklab, var(--scroll-ink, var(--foreground)) 22%, transparent); }
+  [data-scroll-active]::-webkit-scrollbar-thumb { background: var(--scroll-thumb); }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+    [data-scroll-active] { scrollbar-color: var(--scroll-thumb) transparent; }
+  }
+}
+
 /* 保持 body 和 Portal 定位层使用视口坐标，只缩放应用及浮层内容。 */
 #root,
 body > :not(#root) :is(

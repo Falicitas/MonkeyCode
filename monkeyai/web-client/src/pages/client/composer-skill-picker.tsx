@@ -116,7 +116,7 @@ export function ComposerSkillPicker({ embedded = false, id, keys, channel, sessi
           )}
         </div>
       )}
-      <div ref={list} id={id} role={manage ? "group" : "listbox"} aria-label={manage ? "会话技能选择" : "斜杠命令"} aria-busy={loading || !!preparing} className="min-h-0 skill-scroll overflow-y-auto overscroll-contain"
+      <div ref={list} id={id} role={manage ? "group" : "listbox"} aria-label={manage ? "会话技能选择" : "斜杠命令"} aria-busy={loading || !!preparing} className="min-h-0 overflow-y-auto overscroll-contain"
         onScroll={e => { const el = e.currentTarget; if (el.scrollHeight - el.scrollTop - el.clientHeight < 32 && limit < filtered.length) setLimit(limit + 30) }}>
         {filtered.slice(0, Math.max(limit, active + 1)).map((s, i) => <Fragment key={s.id}>
           {manage && initiallyEnabled.current.get(s.id) && i === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">已选技能</p>}

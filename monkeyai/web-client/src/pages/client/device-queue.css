@@ -67,13 +67,9 @@
   --list-drop-start: 17px;
   max-height: 132px;
   overflow-y: auto;
-  scrollbar-width: none;
   padding: 3px 10px;
   margin: 0;
   list-style: none;
-}
-.dq-list::-webkit-scrollbar {
-  display: none;
 }
 .dq-item {
   position: relative;
@@ -128,7 +124,6 @@
   padding: 2px;
   overflow: auto;
   overscroll-behavior-y: contain;
-  scrollbar-width: thin;
 }
 .dq-files > * {
   flex: 0 1 180px;
