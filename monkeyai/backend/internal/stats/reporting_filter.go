@@ -19,6 +19,7 @@ import (
 )
 
 type reportingFilter struct {
+	readNew                                                                                        bool
 	from, until                                                                                    time.Time
 	limit                                                                                          int
 	cursor                                                                                         string
@@ -175,7 +176,7 @@ func optional(value string) any {
 
 func (f reportingFilter) sqlParams(c reportCursor, sessionID string) []byte {
 	values := map[string]any{
-		"from": f.from, "until": f.until, "limit": f.limit,
+		"read_new": f.readNew, "from": f.from, "until": f.until, "limit": f.limit,
 		"group_id": optional(f.groupID), "user_id": optional(f.userID), "user": optional(f.userQuery), "kind": optional(f.resourceKind),
 		"model_id": optional(f.modelID), "expert_id": optional(f.expertID),
 		"client_type": optional(f.clientType), "platform": optional(f.platform),

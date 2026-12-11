@@ -14,6 +14,7 @@ import {
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
+import { SettingsPage } from "@/components/settings-layout"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -38,7 +39,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -73,7 +78,6 @@ import {
   ItemFooter,
   ItemGroup,
   ItemMedia,
-  ItemSeparator,
   ItemTitle,
 } from "@/components/ui/item"
 import { useAuth } from "@/hooks/use-auth"
@@ -130,14 +134,16 @@ function SupervisorBadge({ groups }: { groups: string[] }) {
   return (
     <Tooltip>
       <Badge
-        variant="outline"
-        className="cursor-help border-amber-600/40 text-amber-600 dark:border-amber-400/40 dark:text-amber-400"
+        variant="warningOutline"
+        className="cursor-help"
         render={<TooltipTrigger render={<span />} tabIndex={0} />}
       >
         {t("pages.membersAndGroups.supervisorBadge")}
       </Badge>
       <TooltipContent className="break-words">
-        {t("pages.membersAndGroups.supervisorBadgeHint", { groups: groups.join(", ") })}
+        {t("pages.membersAndGroups.supervisorBadgeHint", {
+          groups: groups.join(", "),
+        })}
       </TooltipContent>
     </Tooltip>
   )
@@ -222,7 +228,9 @@ export function MembersAndGroupsPage() {
       .finally(() => {
         if (active) setLoading(false)
       })
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [loadRevision, showToast])
 
   const updateUser = async (
@@ -241,7 +249,9 @@ export function MembersAndGroupsPage() {
         }),
       })
       setUsers((current) =>
-        current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+        current.map((item) =>
+          item.id === updated.id ? { ...item, ...updated } : item
+        )
       )
       showToast({
         status: "success",
@@ -294,7 +304,9 @@ export function MembersAndGroupsPage() {
     try {
       await api<void>(`/api/admin/v1/users/${user.id}`, { method: "DELETE" })
       setUsers((current) => current.filter((item) => item.id !== user.id))
-      setSelectedMembers((current) => current.filter((item) => item.id !== user.id))
+      setSelectedMembers((current) =>
+        current.filter((item) => item.id !== user.id)
+      )
       reloadMembersAndGroups()
       setPendingMemberAction(null)
       showToast({
@@ -360,7 +372,7 @@ export function MembersAndGroupsPage() {
     keys: memberKeys,
     scrollElement: memberViewport,
     estimateSize: 112,
-    gap: 8,
+    gap: 0,
   })
   const { scrollToOffset: scrollMembersTo } = memberVirtualizer
   useEffect(() => {
@@ -399,7 +411,9 @@ export function MembersAndGroupsPage() {
           body: JSON.stringify({ name: user.name, role: user.role, status }),
         })
         setUsers((current) =>
-          current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+          current.map((item) =>
+            item.id === updated.id ? { ...item, ...updated } : item
+          )
         )
         succeeded += 1
       } catch (reason) {
@@ -596,7 +610,11 @@ export function MembersAndGroupsPage() {
         )
     : []
   return (
-    <section className="flex flex-1 flex-col p-4 pt-px md:h-[calc(100vh-5rem)] md:min-h-0 md:flex-none md:overflow-hidden">
+    <SettingsPage
+      title={t("pages.membersAndGroups.title")}
+      description={t("pages.membersAndGroups.description")}
+      workspace
+    >
       {pendingMove && (
         <div
           role="status"
@@ -717,7 +735,7 @@ export function MembersAndGroupsPage() {
             ) : (
               <ScrollArea
                 viewportRef={setGroupViewport}
-                className="-ms-1 -me-[var(--card-spacing)] h-96 min-h-0 min-w-0 flex-1 pe-[calc(var(--card-spacing)-4px)] md:h-auto"
+                className="-me-[var(--card-spacing)] -ms-1 h-96 min-h-0 min-w-0 flex-1 pe-[calc(var(--card-spacing)-4px)] md:h-auto"
               >
                 <MemberGroupTree
                   scrollElement={groupViewport}
@@ -818,8 +836,7 @@ export function MembersAndGroupsPage() {
                         }}
                         role="listitem"
                         size="sm"
-                        variant="outline"
-                        className="gap-2"
+                        className="gap-2 rounded-none border-0 border-border aria-[posinset=1]:border-t-0 aria-[posinset]:border-t"
                         aria-busy={savingID === user.id}
                       >
                         <ItemMedia
@@ -850,25 +867,19 @@ export function MembersAndGroupsPage() {
                               {user.name}
                             </button>
                             {user.role === "admin" && (
-                              <Badge
-                                variant="outline"
-                                className="border-green-500/40 text-green-700 dark:border-green-400/40 dark:text-green-400"
-                              >
-                                {t(
-                                  "pages.membersAndGroups.bulk.administrator"
-                                )}
+                              <Badge variant="successOutline">
+                                {t("pages.membersAndGroups.bulk.administrator")}
                               </Badge>
                             )}
                             {(user.supervised_groups?.length ?? 0) > 0 && (
                               <SupervisorBadge
-                                groups={user.supervised_groups.map((group) => group.name)}
+                                groups={user.supervised_groups.map(
+                                  (group) => group.name
+                                )}
                               />
                             )}
                             {isDisabled && (
-                              <Badge
-                                variant="outline"
-                                className="border-red-500/40 text-red-700 dark:border-red-400/40 dark:text-red-400"
-                              >
+                              <Badge variant="destructiveOutline">
                                 {t("pages.membersAndGroups.memberDisabled")}
                               </Badge>
                             )}
@@ -892,7 +903,6 @@ export function MembersAndGroupsPage() {
                             onDelete={queueMemberDeletion}
                           />
                         </ItemActions>
-                        <ItemSeparator className="my-0" />
                         <ItemFooter className="min-w-0 flex-wrap text-xs text-muted-foreground">
                           <span>
                             {t("pages.membersAndGroups.joinedAt", {
@@ -1297,6 +1307,6 @@ export function MembersAndGroupsPage() {
           </form>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </SettingsPage>
   )
 }

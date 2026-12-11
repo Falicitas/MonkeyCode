@@ -21,7 +21,6 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/endpoint"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/setting"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -422,7 +421,7 @@ VALUES($1,'monkeyai-desktop',$2,$3,now()+interval '1 hour',now()+interval '1 day
 		t.Fatal(err)
 	}
 	identities := identity.NewService(pool, nil, "http://localhost")
-	return NewService(pool).WithHostAuthorizer(endpoint.NewExecution(pool, identities)), identities, userID, token
+	return NewService(pool).WithMigrationDirectory(t.TempDir()).WithHostAuthorizer(endpoint.NewExecution(pool, identities)), identities, userID, token
 }
 
 func TestTurnTextDatabase(t *testing.T) {
@@ -514,6 +513,10 @@ func TestTurnTextDatabase(t *testing.T) {
 			}
 			if truncated != tt.truncated {
 				t.Fatalf("截断标记不一致: got=%v want=%v", truncated, tt.truncated)
+			}
+			var contents int
+			if err := s.pool.QueryRow(t.Context(), "SELECT count(*) FROM session_turn_content WHERE session_id=$1", sessionID).Scan(&contents); err != nil || (contents > 0) != (tt.wantTitle != nil || tt.wantText != nil) {
+				t.Fatalf("正文投影不一致：%d %v", contents, err)
 			}
 			out = send(http.MethodPost, path+"?after_turn=1", batch)
 			if out["accepted"] != float64(0) || out["duplicates"] != float64(1) {
@@ -833,60 +836,6 @@ VALUES($1,$2,'password',now()+interval '1 hour')`, hex.EncodeToString(adminHash[
 	}
 	if err := s.EnsureSession(ctx, userID, sessionID, "", ""); code(err) != "session_not_registered" {
 		t.Fatalf("清除后不得重新建立占位会话: %v", err)
-	}
-}
-
-type testReportingSettings struct{ enabled bool }
-
-func (settings testReportingSettings) GetValue(_ context.Context, _ string) (json.RawMessage, error) {
-	if settings.enabled {
-		return json.RawMessage(`{"enabled":true,"level":"stats"}`), nil
-	}
-	return json.RawMessage(`{"enabled":false,"level":"stats"}`), nil
-}
-
-func TestReportingDisabled(t *testing.T) {
-	s := NewService(nil).WithReportingSettings(testReportingSettings{})
-	if err := s.EnsureSession(t.Context(), resource.ID(), resource.ID(), "", ""); !errors.Is(err, ErrReportingDisabled) {
-		t.Fatalf("关闭上报后不得创建网关占位会话: %v", err)
-	}
-}
-
-func TestReportingDisabledDatabase(t *testing.T) {
-	s, identities, userID, token := sessionDBFixture(t)
-	settings := setting.NewService(setting.NewPostgres(s.pool))
-	s.WithReportingSettings(settings)
-	id, machineID := resource.ID(), resource.ID()
-	if err := s.EnsureSession(t.Context(), userID, id, "", ""); err != nil {
-		t.Fatalf("缺失配置时默认启用上报: %v", err)
-	}
-	if _, err := settings.Put(t.Context(), "session_reporting", json.RawMessage(`{"enabled":false,"level":"stats"}`), 1, userID); err != nil {
-		t.Fatal(err)
-	}
-	router := chi.NewRouter()
-	router.Use(identities.RequireAgent)
-	s.RegisterAgent(router)
-	for _, methodPath := range []struct{ method, path string }{
-		{http.MethodPut, "/sessions/" + id},
-		{http.MethodPost, "/sessions/" + id + "/turns?after_turn=0"},
-	} {
-		r := httptest.NewRequest(methodPath.method, methodPath.path, nil)
-		r.Header.Set("Authorization", "Bearer "+token)
-		r.Header.Set("X-MAI-Machine-ID", machineID)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, r)
-		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "reporting_disabled") {
-			t.Fatalf("关闭上报后接口应拒绝写入: %s %s -> %d %s", methodPath.method, methodPath.path, w.Code, w.Body.String())
-		}
-	}
-	if err := s.EnsureSession(t.Context(), userID, resource.ID(), "", ""); !errors.Is(err, ErrReportingDisabled) {
-		t.Fatalf("关闭上报后不得创建占位会话: %v", err)
-	}
-	if _, err := settings.Put(t.Context(), "session_reporting", json.RawMessage(`{"enabled":true,"level":"stats"}`), 1, userID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnsureSession(t.Context(), userID, resource.ID(), "", ""); err != nil {
-		t.Fatalf("重新启用上报后应立即恢复: %v", err)
 	}
 }
 

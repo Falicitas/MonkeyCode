@@ -1,9 +1,9 @@
 import { useRef } from "react"
+import { formatChartCount } from "@/lib/statistics"
 import { useNavigate } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import { format } from "date-fns"
-import { Activity01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { Activity } from "lucide-react"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -34,12 +34,11 @@ export function MemberActivityHeatmap({
   const gridRef = useRef<HTMLDivElement>(null)
   const { start, end, cells, weekCount } = memberActivityYear(until)
   const counts = new Map(days.map((day) => [day.date, day.conversations]))
-  const number = new Intl.NumberFormat(i18n.language)
   const total = cells.reduce(
     (sum, date) => sum + (date ? (counts.get(date) ?? 0) : 0),
     0
   )
-  const title = t(`${key}.activity.total`, { count: number.format(total) })
+  const title = t(`${key}.activity.total`, { count: formatChartCount(total) })
   const fullDate = new Intl.DateTimeFormat(i18n.language, {
     year: "numeric",
     month: "long",
@@ -62,26 +61,19 @@ export function MemberActivityHeatmap({
     })
     .filter((_, index) => [1, 4, 7, 10].includes(index))
   return (
-    <Card
-      className="min-w-0 gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70"
-      role="region"
-      aria-label={title}
-    >
-      <CardHeader className="flex min-h-7 flex-row items-center gap-3 px-3 py-0">
-        <HugeiconsIcon
-          icon={Activity01Icon}
+    <Card className="min-w-0" role="region" aria-label={title}>
+      <CardHeader className="flex min-h-7 flex-row items-center gap-3">
+        <Activity
           className="shrink-0 text-muted-foreground"
           size={16}
-          strokeWidth={1.75}
+          strokeWidth={2}
         />
-        <CardTitle className="min-w-0 flex-1 font-mono text-sm font-medium uppercase tracking-wide text-muted-foreground">
-          {title}
-        </CardTitle>
+        <CardTitle className="min-w-0 flex-1">{title}</CardTitle>
         <span className="ms-auto shrink-0 font-mono text-xs text-muted-foreground/70">
           {t(`${key}.activity.pastYear`)}
         </span>
       </CardHeader>
-      <CardContent className="min-w-0 rounded-xl border border-border/60 bg-card p-4">
+      <CardContent className="min-w-0">
         <div
           className="overflow-x-auto pb-2"
           tabIndex={0}
@@ -148,13 +140,13 @@ export function MemberActivityHeatmap({
                     .format(new Date(`${date}T12:00:00+08:00`))
                     .replace(/(\d)([年月日])/g, "$1 $2 ")
                     .trim(),
-                  count: number.format(count),
+                  count: formatChartCount(count),
                 })
                 return (
                   <Tooltip key={date}>
                     <TooltipTrigger
                       render={<button type="button" />}
-                      className="relative h-2.5 min-w-0 cursor-pointer overflow-hidden rounded-[2px] bg-muted outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1"
+                      className="relative h-2.5 min-w-0 cursor-pointer overflow-hidden rounded-[2px] bg-muted outline-none focus-visible:ring-2 focus-visible:ring-[var(--chart-2)] focus-visible:ring-offset-1"
                       data-date={date}
                       data-index={index}
                       data-conversations={count}
@@ -172,7 +164,7 @@ export function MemberActivityHeatmap({
                     >
                       <span
                         aria-hidden="true"
-                        className="absolute inset-0 bg-emerald-500"
+                        className="absolute inset-0 bg-[var(--chart-2)]"
                         style={{ opacity: memberActivityOpacity(count) }}
                       />
                     </TooltipTrigger>

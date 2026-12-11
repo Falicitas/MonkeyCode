@@ -3,13 +3,7 @@ import { useTranslation } from "react-i18next"
 import { api, ApiError } from "@/lib/api"
 import { distributionBase } from "@/lib/client-distribution"
 import { ObjectStorageSettings } from "@/components/object-storage-settings"
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/card"
+import { SettingsGroup, SettingsActionRow } from "@/components/settings-group"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -78,70 +72,85 @@ export function ClientDistributionSettings() {
     }
   }
   return (
-    <Card id="client-distribution" className="order-3">
-      <CardHeader>
-        <CardTitle>{l("title")}</CardTitle>
-        <CardDescription>{l("sourceHint")}</CardDescription>
-      </CardHeader>
-      <CardContent className="grid gap-3 text-sm">
-        {state && (
-          <>
-            <p>
-              {l("current")}：{state.version || l("none")}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="dist-mode">{l("mode")}</label>
-              <Select
-                value={mode}
-                disabled={busy}
-                onValueChange={(v) => {
-                  if (v === "online" || v === "offline") setMode(v)
-                }}
-              >
-                <SelectTrigger id="dist-mode">
-                  <SelectValue>{l(mode)}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {(["online", "offline"] as const).map((v) => (
-                    <SelectItem
-                      key={v}
-                      value={v}
-                      disabled={v === "offline" && !state.active}
-                    >
-                      {l(v)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {mode !== state.mode && (
-                <Button disabled={busy} onClick={() => void change("mode")}>
-                  {l("save")}
-                </Button>
-              )}
-            </div>
-            {state.previous && (
+    <SettingsGroup
+      id="client-distribution"
+      title={l("title")}
+      description={l("sourceHint")}
+    >
+      {state && (
+        <>
+          <SettingsActionRow label={l("current")}>
+            <span className="text-muted-foreground">{state.version || l("none")}</span>
+          </SettingsActionRow>
+          <SettingsActionRow
+            label={<label htmlFor="dist-mode">{l("mode")}</label>}
+          >
+            <Select
+              value={mode}
+              disabled={busy}
+              onValueChange={(v) => {
+                if (v === "online" || v === "offline") setMode(v)
+              }}
+            >
+              <SelectTrigger id="dist-mode" size="sm" variant="ghost">
+                <SelectValue>{l(mode)}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {(["online", "offline"] as const).map((v) => (
+                  <SelectItem
+                    key={v}
+                    value={v}
+                    disabled={v === "offline" && !state.active}
+                  >
+                    {l(v)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {mode !== state.mode && (
               <Button
-                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => void change("mode")}
+              >
+                {l("save")}
+              </Button>
+            )}
+          </SettingsActionRow>
+          {state.previous && (
+            <SettingsActionRow
+              label={
+                <>
+                  <span>{l("previousRelease")}</span>
+                  <span className="block break-all font-mono text-xs font-normal text-muted-foreground">
+                    {state.previous}
+                  </span>
+                </>
+              }
+            >
+              <Button
+                size="sm"
+                variant="secondary"
                 disabled={busy || mode !== state.mode}
                 onClick={() => void change("rollback")}
               >
                 {l("rollback")}
               </Button>
-            )}
-          </>
-        )}
-        {!state && !error && <p role="status">{l("loading")}</p>}
-        {message && <p role="status">{message}</p>}
-        {error && (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        )}
-        <ObjectStorageSettings
-          refreshKey={reload}
-          onChanged={() => refresh((n) => n + 1)}
-        />
-      </CardContent>
-    </Card>
+            </SettingsActionRow>
+          )}
+        </>
+      )}
+      {!state && !error && <p role="status">{l("loading")}</p>}
+      {message && <p role="status">{message}</p>}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+      <ObjectStorageSettings
+        refreshKey={reload}
+        onChanged={() => refresh((n) => n + 1)}
+      />
+    </SettingsGroup>
   )
 }

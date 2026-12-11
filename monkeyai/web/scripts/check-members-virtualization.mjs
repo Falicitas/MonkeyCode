@@ -222,8 +222,8 @@ try {
           !index ||
           Number(row.dataset.index) !==
             Number(rows[index - 1].dataset.index) + 1 ||
-          row.getBoundingClientRect().top >=
-            rows[index - 1].getBoundingClientRect().bottom + 6
+          Math.abs(row.getBoundingClientRect().top -
+            rows[index - 1].getBoundingClientRect().bottom) <= 1
       )
     })
   }
@@ -332,7 +332,7 @@ try {
     "keyboard focus must survive scrolling"
   )
   await scroll("members", false)
-  await click(`${card(0)} button`)
+  await click(`${card(0)} button[aria-haspopup="menu"]`)
   await exists('[role="menu"]')
   await scroll("members", true)
   assert.equal(
@@ -347,7 +347,7 @@ try {
   await page.keyboard.press("Escape")
   await scroll("members", false)
   await exists(card(0))
-  await click(`${card(0)} button`)
+  await click(`${card(0)} button[aria-haspopup="menu"]`)
   await click('[role="menuitem"]', "重置密码")
   await click('[role="alertdialog"] [data-slot="alert-dialog-action"]')
   await exists("#member-generated-password")

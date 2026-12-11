@@ -3062,6 +3062,23 @@ export const frFR = {
         rotated: "Clé réinitialisée",
         limit: "Choisissez de 1 à 365 jours, soit un an maximum.",
       },
+      groups: { addition: "Création et modification des ressources du client", sharing: "Partage des ressources du client", network: "Restrictions d’accès réseau" },
+      policyHints: {
+        client: {
+          allowed: "Les membres peuvent se connecter avec ce client ou l’autoriser.",
+          blocked: "Les nouvelles connexions et les renouvellements sont bloqués. Les sessions en cours ne sont pas fermées immédiatement.",
+        },
+        write: {
+          allow: "Les membres peuvent ajouter ou modifier directement ces ressources.",
+          approval: "L’ajout et la modification nécessitent une approbation.",
+          deny: "Les membres ne peuvent ni ajouter ni modifier ces ressources dans le client.",
+        },
+        share: {
+          allow: "Les membres peuvent partager directement ces ressources.",
+          approval: "Le partage nécessite une approbation.",
+          deny: "Les membres ne peuvent pas partager ces ressources dans le client.",
+        },
+      },
       clientRestrictions: {
         title: "Restrictions des clients",
         description: "Choisissez les clients auxquels les membres peuvent se connecter ou qu’ils peuvent autoriser. La console d’administration n’est pas concernée.",

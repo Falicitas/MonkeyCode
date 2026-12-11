@@ -3063,6 +3063,23 @@ export const deDE = {
         rotated: "Schlüssel zurückgesetzt",
         limit: "1–365 Tage, maximal ein Jahr.",
       },
+      groups: { addition: "Ressourcen im Client erstellen und bearbeiten", sharing: "Ressourcen im Client teilen", network: "Netzwerkzugriff" },
+      policyHints: {
+        client: {
+          allowed: "Mitglieder können sich mit diesem Client anmelden oder ihn autorisieren.",
+          blocked: "Neue Anmeldungen und Verlängerungen sind gesperrt. Bestehende Sitzungen enden nicht sofort.",
+        },
+        write: {
+          allow: "Mitglieder können diese Ressourcen direkt hinzufügen oder bearbeiten.",
+          approval: "Hinzufügen und Bearbeiten erfordern eine Genehmigung.",
+          deny: "Mitglieder können diese Ressourcen im Client weder hinzufügen noch bearbeiten.",
+        },
+        share: {
+          allow: "Mitglieder können diese Ressourcen direkt teilen.",
+          approval: "Das Teilen erfordert eine Genehmigung.",
+          deny: "Mitglieder können diese Ressourcen im Client nicht teilen.",
+        },
+      },
       clientRestrictions: {
         title: "Clientbeschränkungen",
         description: "Wählen Sie, welche Clients Mitglieder anmelden oder autorisieren dürfen. Die Verwaltungskonsole ist davon ausgenommen.",

@@ -21,7 +21,6 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/llmurl"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
-	sessionreporting "github.com/chaitin/MonkeyCode/monkeyai/backend/internal/session"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 )
@@ -250,12 +249,8 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request, bodyLimit int6
 	if sessionID != "" {
 		if p.sessions != nil {
 			if err := p.sessions.EnsureSession(r.Context(), target.UserID, sessionID, parentID, ""); err != nil {
-				if errors.Is(err, sessionreporting.ErrReportingDisabled) {
-					sessionID = ""
-				} else {
-					resource.Fail(r.Context(), w, err)
-					return
-				}
+				resource.Fail(r.Context(), w, err)
+				return
 			}
 		}
 		target.SessionID = sessionID

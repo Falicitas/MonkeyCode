@@ -15,7 +15,12 @@ import { AccountDialog } from "@/components/billing/account-dialog"
 import { UserAvatar } from "@/components/user-avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import {
+  SettingsPage,
+  SettingsList,
+  SettingsFilters,
+  SettingsTableArea,
+} from "@/components/settings-layout"
 import {
   Dialog,
   DialogContent,
@@ -152,7 +157,13 @@ function FeedbackDetails({
   }, [id, requestKey])
 
   async function saveState() {
-    if (!canEditState || !data || !isEditable(data.state) || saving || nextState === data.state)
+    if (
+      !canEditState ||
+      !data ||
+      !isEditable(data.state) ||
+      saving ||
+      nextState === data.state
+    )
       return
     setSaving(true)
     setError("")
@@ -390,207 +401,216 @@ export function FeedbackPage() {
   const pages = Math.max(1, Math.ceil(total / pageSize))
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col p-4 pt-px md:h-[calc(100vh-5rem)] md:flex-none md:overflow-hidden">
-      <Card className="min-h-0 flex-1">
-        <CardContent className="min-h-0 flex-1 gap-4 px-0">
-          <form
-            onSubmit={applySearch}
-            className="flex flex-wrap items-center gap-2 px-[var(--card-spacing)]"
+    <SettingsPage
+      title={t("pages.feedback.title")}
+      description={t("pages.feedback.description")}
+      workspace
+    >
+      <SettingsList>
+        <SettingsFilters onSubmit={applySearch}>
+          <Select
+            items={[
+              { value: "all", label: t("pages.feedback.allCategories") },
+              ...categories.map((value) => ({
+                value,
+                label: t(`pages.feedback.categories.${value}`),
+              })),
+            ]}
+            value={draft.category}
+            onValueChange={(value) => {
+              if (value)
+                setDraft((current) => ({ ...current, category: value }))
+            }}
           >
-            <Select
-              items={[
-                { value: "all", label: t("pages.feedback.allCategories") },
-                ...categories.map((value) => ({
-                  value,
-                  label: t(`pages.feedback.categories.${value}`),
-                })),
-              ]}
-              value={draft.category}
-              onValueChange={(value) => {
-                if (value)
-                  setDraft((current) => ({ ...current, category: value }))
-              }}
-            >
-              <SelectTrigger aria-label={t("pages.feedback.category")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="all">
-                    {t("pages.feedback.allCategories")}
+            <SelectTrigger aria-label={t("pages.feedback.category")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">
+                  {t("pages.feedback.allCategories")}
+                </SelectItem>
+                {categories.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {t(`pages.feedback.categories.${value}`)}
                   </SelectItem>
-                  {categories.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {t(`pages.feedback.categories.${value}`)}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <Select
-              items={[
-                { value: "all", label: t("pages.feedback.allStates") },
-                ...states.map((value) => ({
-                  value,
-                  label: t(`pages.feedback.states.${value}`),
-                })),
-              ]}
-              value={draft.state}
-              onValueChange={(value) => {
-                if (value) setDraft((current) => ({ ...current, state: value }))
-              }}
-            >
-              <SelectTrigger aria-label={t("pages.feedback.state")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="all">
-                    {t("pages.feedback.allStates")}
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Select
+            items={[
+              { value: "all", label: t("pages.feedback.allStates") },
+              ...states.map((value) => ({
+                value,
+                label: t(`pages.feedback.states.${value}`),
+              })),
+            ]}
+            value={draft.state}
+            onValueChange={(value) => {
+              if (value) setDraft((current) => ({ ...current, state: value }))
+            }}
+          >
+            <SelectTrigger aria-label={t("pages.feedback.state")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">
+                  {t("pages.feedback.allStates")}
+                </SelectItem>
+                {states.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {t(`pages.feedback.states.${value}`)}
                   </SelectItem>
-                  {states.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {t(`pages.feedback.states.${value}`)}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <Button type="submit" disabled={loading}>
-              <HugeiconsIcon
-                icon={loading ? Loading03Icon : Search02Icon}
-                data-icon="inline-start"
-                className={
-                  loading
-                    ? "animate-spin motion-reduce:animate-none"
-                    : undefined
-                }
-              />
-              {t("pages.operationLogs.filters.search")}
-            </Button>
-            <TableExportButton<Feedback>
-              path={path}
-              name={t("pages.feedback.title")}
-              columns={[
-                [t("pages.feedback.columns.time"), item => formatter.format(new Date(item.created_at))],
-                [t("pages.feedback.columns.user"), item => item.user_name || item.user_id],
-                [t("pages.feedback.columns.category"), item => t(`pages.feedback.categories.${item.category}`)],
-                [t("pages.feedback.columns.content"), item => item.content],
-                [t("pages.feedback.columns.rating"), item => item.rating],
-                [t("pages.feedback.columns.state"), item => t(`pages.feedback.states.${item.state}`)],
-              ]}
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Button type="submit" disabled={loading}>
+            <HugeiconsIcon
+              icon={loading ? Loading03Icon : Search02Icon}
+              data-icon="inline-start"
+              className={
+                loading ? "animate-spin motion-reduce:animate-none" : undefined
+              }
             />
-          </form>
-          <div className="min-h-0 flex-1 overflow-auto [&_[data-slot=table-container]]:h-full">
-            <Table
-              aria-label={t("pages.feedback.title")}
-              aria-busy={loading}
-              className={!rows.length ? "h-full" : undefined}
-            >
-              <TableHeader className="sticky top-0 z-10">
-                <TableRow>
-                  <TableHead className="ps-[var(--card-spacing)]">
-                    {t("pages.feedback.columns.time")}
-                  </TableHead>
-                  <TableHead>{t("pages.feedback.columns.user")}</TableHead>
-                  <TableHead>{t("pages.feedback.columns.category")}</TableHead>
-                  <TableHead>{t("pages.feedback.columns.content")}</TableHead>
-                  <TableHead>{t("pages.feedback.columns.rating")}</TableHead>
-                  <TableHead>{t("pages.feedback.columns.state")}</TableHead>
-                  <TableHead className="pe-[var(--card-spacing)]">
-                    {t("pages.feedback.columns.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className={!rows.length ? "h-full" : undefined}>
-                {rows.length ? (
-                  rows.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell className="ps-[var(--card-spacing)] text-muted-foreground">
-                        {formatter.format(new Date(item.created_at))}
-                      </TableCell>
-                      <TableCell>
-                        <button
-                          type="button"
-                          className="account-user-link flex max-w-52 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                          title={item.user_email || item.user_id}
-                          onClick={() => setAccountUserID(item.user_id)}
-                        >
-                          <UserAvatar src={item.user_avatar_url} />
-                          <span className="truncate">
-                            {item.user_name || item.user_id}
-                          </span>
-                        </button>
-                      </TableCell>
-                      <TableCell>
-                        {t(`pages.feedback.categories.${item.category}`)}
-                      </TableCell>
-                      <TableCell
-                        className="max-w-80 truncate"
-                        title={item.content}
+            {t("pages.operationLogs.filters.search")}
+          </Button>
+          <TableExportButton<Feedback>
+            path={path}
+            name={t("pages.feedback.title")}
+            columns={[
+              [
+                t("pages.feedback.columns.time"),
+                (item) => formatter.format(new Date(item.created_at)),
+              ],
+              [
+                t("pages.feedback.columns.user"),
+                (item) => item.user_name || item.user_id,
+              ],
+              [
+                t("pages.feedback.columns.category"),
+                (item) => t(`pages.feedback.categories.${item.category}`),
+              ],
+              [t("pages.feedback.columns.content"), (item) => item.content],
+              [t("pages.feedback.columns.rating"), (item) => item.rating],
+              [
+                t("pages.feedback.columns.state"),
+                (item) => t(`pages.feedback.states.${item.state}`),
+              ],
+            ]}
+          />
+        </SettingsFilters>
+        <SettingsTableArea>
+          <Table
+            aria-label={t("pages.feedback.title")}
+            aria-busy={loading}
+            className={!rows.length ? "h-full" : undefined}
+          >
+            <TableHeader className="sticky top-0 z-10">
+              <TableRow>
+                <TableHead className="ps-[var(--card-spacing)]">
+                  {t("pages.feedback.columns.time")}
+                </TableHead>
+                <TableHead>{t("pages.feedback.columns.user")}</TableHead>
+                <TableHead>{t("pages.feedback.columns.category")}</TableHead>
+                <TableHead>{t("pages.feedback.columns.content")}</TableHead>
+                <TableHead>{t("pages.feedback.columns.rating")}</TableHead>
+                <TableHead>{t("pages.feedback.columns.state")}</TableHead>
+                <TableHead className="pe-[var(--card-spacing)]">
+                  {t("pages.feedback.columns.actions")}
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className={!rows.length ? "h-full" : undefined}>
+              {rows.length ? (
+                rows.map((item) => (
+                  <TableRow key={item.id}>
+                    <TableCell className="ps-[var(--card-spacing)] text-muted-foreground">
+                      {formatter.format(new Date(item.created_at))}
+                    </TableCell>
+                    <TableCell>
+                      <button
+                        type="button"
+                        className="account-user-link flex max-w-52 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        title={item.user_email || item.user_id}
+                        onClick={() => setAccountUserID(item.user_id)}
                       >
-                        {item.content || t("pages.feedback.noContent")}
-                      </TableCell>
-                      <TableCell>{item.rating ?? "—"}</TableCell>
-                      <TableCell>
-                        <StateBadge state={item.state} />
-                      </TableCell>
-                      <TableCell className="pe-[var(--card-spacing)]">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => setSelectedId(item.id)}
-                        >
-                          {t("pages.feedback.view")}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : (
-                  <TableRow className="h-full">
+                        <UserAvatar src={item.user_avatar_url} />
+                        <span className="truncate">
+                          {item.user_name || item.user_id}
+                        </span>
+                      </button>
+                    </TableCell>
+                    <TableCell>
+                      {t(`pages.feedback.categories.${item.category}`)}
+                    </TableCell>
                     <TableCell
-                      colSpan={7}
-                      className="h-full py-12 text-center text-muted-foreground"
+                      className="max-w-80 truncate"
+                      title={item.content}
                     >
-                      {loading ? (
-                        <TableLoading />
-                      ) : error ? (
-                        <div role="alert" className="space-y-2">
-                          <p>
-                            {t("pages.feedback.loadError")}: {error}
-                          </p>
-                          <Button
-                            variant="outline"
-                            className="text-foreground"
-                            onClick={() => setRevision((n) => n + 1)}
-                          >
-                            {t("pages.feedback.retry")}
-                          </Button>
-                        </div>
-                      ) : (
-                        t("pages.feedback.empty")
-                      )}
+                      {item.content || t("pages.feedback.noContent")}
+                    </TableCell>
+                    <TableCell>{item.rating ?? "—"}</TableCell>
+                    <TableCell>
+                      <StateBadge state={item.state} />
+                    </TableCell>
+                    <TableCell className="pe-[var(--card-spacing)]">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setSelectedId(item.id)}
+                      >
+                        {t("pages.feedback.view")}
+                      </Button>
                     </TableCell>
                   </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-          <TablePagination
-            page={page}
-            pageSize={pageSize}
-            itemCount={rows.length}
-            total={total}
-            loading={loading}
-            error={Boolean(error)}
-            onPageSizeChange={(size) => {
-              setPageSize(size)
-            }}
-            onPrevious={() => setPage(Math.max(1, page - 1))}
-            onNext={() => setPage(Math.min(pages, page + 1))}
-          />
-        </CardContent>
-      </Card>
+                ))
+              ) : (
+                <TableRow className="h-full">
+                  <TableCell
+                    colSpan={7}
+                    className="h-full py-12 text-center text-muted-foreground"
+                  >
+                    {loading ? (
+                      <TableLoading />
+                    ) : error ? (
+                      <div role="alert" className="space-y-2">
+                        <p>
+                          {t("pages.feedback.loadError")}: {error}
+                        </p>
+                        <Button
+                          variant="outline"
+                          className="text-foreground"
+                          onClick={() => setRevision((n) => n + 1)}
+                        >
+                          {t("pages.feedback.retry")}
+                        </Button>
+                      </div>
+                    ) : (
+                      t("pages.feedback.empty")
+                    )}
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </SettingsTableArea>
+        <TablePagination
+          page={page}
+          pageSize={pageSize}
+          itemCount={rows.length}
+          total={total}
+          loading={loading}
+          error={Boolean(error)}
+          onPageSizeChange={(size) => {
+            setPageSize(size)
+          }}
+          onPrevious={() => setPage(Math.max(1, page - 1))}
+          onNext={() => setPage(Math.min(pages, page + 1))}
+        />
+      </SettingsList>
       <Dialog
         open={selectedId !== null}
         onOpenChange={(open) => {
@@ -620,6 +640,6 @@ export function FeedbackPage() {
           onClose={() => setAccountUserID(null)}
         />
       )}
-    </section>
+    </SettingsPage>
   )
 }

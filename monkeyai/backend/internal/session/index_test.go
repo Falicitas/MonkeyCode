@@ -12,15 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-type indexSettings struct {
-	enabled bool
-	level   string
-}
-
-func (p *indexSettings) GetValue(context.Context, string) (json.RawMessage, error) {
-	return json.Marshal(map[string]any{"enabled": p.enabled, "level": p.level})
-}
-
 type indexRuntime struct {
 	status, boot string
 	epoch        int64
@@ -32,9 +23,8 @@ func (r *indexRuntime) RuntimeStatus(context.Context, string, string) (string, s
 
 func TestSessionIndexOwnerPolicyAndStaleness(t *testing.T) {
 	s, ids, user, token := sessionDBFixture(t)
-	policy := &indexSettings{enabled: true, level: "full"}
 	runtime := &indexRuntime{status: "online", boot: resource.ID(), epoch: 2}
-	s.WithReportingSettings(policy).WithRuntimeStatus(runtime)
+	s.WithRuntimeStatus(runtime)
 	hash := sha256.Sum256([]byte(token))
 	if _, err := s.pool.Exec(t.Context(), "UPDATE oauth_grants SET scopes=ARRAY['session:read'] WHERE id=(SELECT grant_id FROM oauth_tokens WHERE access_token_hash=$1)", hex.EncodeToString(hash[:])); err != nil {
 		t.Fatal(err)
@@ -81,10 +71,6 @@ func TestSessionIndexOwnerPolicyAndStaleness(t *testing.T) {
 	}
 	call("/sessions/"+foreign, 404)
 	call("/sessions?owner_user_id="+other, 400)
-	policy.level = "stats"
-	if _, ok := call("/sessions/"+id, 200)["title"]; ok {
-		t.Fatal("统计级策略不得返回标题")
-	}
 	runtime.boot = resource.ID()
 	if call("/sessions/"+id, 200)["stale"] != true {
 		t.Fatal("旧进程摘要应标记 stale")
@@ -92,11 +78,6 @@ func TestSessionIndexOwnerPolicyAndStaleness(t *testing.T) {
 	runtime.status = "offline"
 	if call("/sessions/"+id, 200)["device_status"] != "offline" {
 		t.Fatal("离线状态错误")
-	}
-	policy.enabled = false
-	call("/sessions", 403)
-	if enabled, err := s.IndexEnabled(t.Context()); err != nil || enabled {
-		t.Fatal("禁止上报时不能发布目录能力")
 	}
 }
 

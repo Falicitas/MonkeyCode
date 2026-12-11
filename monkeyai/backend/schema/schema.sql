@@ -2383,3 +2383,46 @@ ALTER TABLE resource_import_uploads ADD COLUMN chunk_size bigint NOT NULL DEFAUL
 
 ALTER TABLE resource_import_chunks DROP CONSTRAINT resource_import_chunks_size_check,
     ADD CHECK (size BETWEEN 1 AND 268435456);
+
+ALTER TABLE client_distribution ALTER COLUMN mode SET DEFAULT 'online';
+
+ALTER TABLE client_distribution ADD CONSTRAINT client_distribution_offline_requires_release
+    CHECK (mode <> 'offline' OR active IS NOT NULL);
+
+ALTER TABLE sessions ADD COLUMN machine_id uuid;
+
+ALTER TABLE session_resource_snapshot_items ADD COLUMN catalog_resource_id uuid;
+
+ALTER TABLE session_turns ADD COLUMN expert_id uuid REFERENCES experts(id),
+    ADD COLUMN expert_known boolean,
+    ADD COLUMN snapshot_covered_types text[],
+    ADD COLUMN usage_covered_types text[] CHECK (usage_covered_types <@ ARRAY['rule','knowledge_base']::text[]),
+    ADD CHECK (expert_id IS NULL OR expert_known IS TRUE),
+    ADD CHECK (snapshot_covered_types <@ ARRAY['knowledge_base','skill','expert','connector','rule']::text[]);
+
+CREATE TABLE session_turn_content (
+    session_id           uuid NOT NULL,
+    turn_index           integer NOT NULL,
+    input_text           text CHECK (octet_length(input_text) <= 8192),
+    input_text_truncated boolean NOT NULL DEFAULT false,
+    title                text CHECK (octet_length(title) <= 512),
+    title_source         text,
+    PRIMARY KEY (session_id, turn_index),
+    FOREIGN KEY (session_id, turn_index) REFERENCES session_turns_keys(session_id, turn_index) ON DELETE CASCADE
+);
+
+CREATE TABLE session_turn_resource_usage (
+    session_id    uuid NOT NULL,
+    turn_index    integer NOT NULL,
+    resource_type text NOT NULL CHECK (resource_type IN ('knowledge_base', 'skill', 'rule')),
+    resource_id   uuid,
+    reported_key  text CHECK (btrim(reported_key) <> ''),
+    use_count     integer NOT NULL CHECK (use_count > 0),
+    failed_count  integer CHECK (failed_count BETWEEN 0 AND use_count),
+    UNIQUE NULLS NOT DISTINCT (session_id, turn_index, resource_type, resource_id, reported_key),
+    CHECK (resource_id IS NOT NULL OR resource_type = 'skill'),
+    CHECK (resource_id IS NULL OR reported_key IS NULL),
+    CHECK (resource_type <> 'skill' OR resource_id IS NOT NULL OR failed_count IS NOT NULL),
+    FOREIGN KEY (session_id, turn_index) REFERENCES session_turns_keys(session_id, turn_index) ON DELETE CASCADE,
+    CHECK (resource_type <> 'rule' OR (use_count = 1 AND failed_count IS NULL))
+);

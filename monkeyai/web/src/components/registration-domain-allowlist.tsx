@@ -105,7 +105,7 @@ export function RegistrationDomainAllowlist({
           </ItemDescription>
         </ItemContent>
         <ItemActions>
-          <DialogTrigger render={<Button type="button" variant="secondary" />}>
+          <DialogTrigger render={<Button type="button" size="sm" variant="secondary" />}>
             {t(labels + ".configure")}
           </DialogTrigger>
         </ItemActions>

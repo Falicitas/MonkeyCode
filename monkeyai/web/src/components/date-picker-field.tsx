@@ -87,6 +87,7 @@ export function DatePickerField({
           render={
             <Button
               id={id}
+              data-picker-trigger=""
               type="button"
               title={displayText}
               aria-invalid={errorId ? true : undefined}

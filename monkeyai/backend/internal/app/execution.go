@@ -121,9 +121,8 @@ func (s executionServices) attachRelay(cfg config.Config, logger *slog.Logger, r
 }
 
 func (s executionServices) runtimeFeatures() {
-	s.identities.WithRuntimeFeatures(func(ctx context.Context) (map[string]bool, error) {
-		enabled, err := s.sessions.IndexEnabled(ctx)
-		return map[string]bool{"session_index": enabled, "device_grant": true}, err
+	s.identities.WithRuntimeFeatures(func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"session_index": true, "device_grant": true}, nil
 	})
 }
 

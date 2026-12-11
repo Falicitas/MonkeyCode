@@ -10,7 +10,7 @@ import (
 
 // Run maintains monthly partitions and resumable historical facts/counters.
 // Schema-scoped advisory locks coordinate replicas independently of billing.
-func (s *Service) Run(ctx context.Context) {
+func (s *Service) Run(ctx context.Context, initialAdmin string) {
 	var nextCheck time.Time
 	q := sqlc.New(s.pool)
 	for ctx.Err() == nil {
@@ -50,6 +50,15 @@ func (s *Service) Run(ctx context.Context) {
 				slog.InfoContext(ctx, "轮次月分区切换完成，保留原表镜像")
 				delay = 10 * time.Millisecond
 			}
+		}
+		c, cancel = context.WithTimeout(ctx, 30*time.Second)
+		advanced, err := s.migration.Step(c, s.pool, initialAdmin, 100)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.ErrorContext(ctx, "上报历史回填失败，保留游标", "error", err)
+			delay = time.Minute
+		} else if advanced {
+			delay = 50 * time.Millisecond
 		}
 		timer := time.NewTimer(delay)
 		select {

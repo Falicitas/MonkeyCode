@@ -43,7 +43,7 @@ export function BrandLogoSettings({
     onValueChange({ file, previewURL: URL.createObjectURL(file) })
   }
   return (
-    <Field>
+    <Field className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
       <FieldLabel htmlFor="brand-logo-file">
         {t("pages.otherSettings.brandInfo.logo")}
       </FieldLabel>

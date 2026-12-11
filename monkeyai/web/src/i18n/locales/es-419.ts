@@ -3047,6 +3047,23 @@ export const es419 = {
         rotated: "Clave restablecida",
         limit: "Elige de 1 a 365 días, hasta un año.",
       },
+      groups: { addition: "Crear y editar recursos en el cliente", sharing: "Compartir recursos en el cliente", network: "Restricciones de acceso a la red" },
+      policyHints: {
+        client: {
+          allowed: "Los miembros pueden iniciar sesión con este cliente o autorizarlo.",
+          blocked: "Se bloquean los nuevos accesos y las renovaciones. Las sesiones activas no se cierran de inmediato.",
+        },
+        write: {
+          allow: "Los miembros pueden agregar o editar estos recursos directamente.",
+          approval: "Se requiere aprobación para agregar o editar estos recursos.",
+          deny: "Los miembros no pueden agregar ni editar estos recursos en el cliente.",
+        },
+        share: {
+          allow: "Los miembros pueden compartir estos recursos directamente.",
+          approval: "Se requiere aprobación para compartir estos recursos.",
+          deny: "Los miembros no pueden compartir estos recursos en el cliente.",
+        },
+      },
       clientRestrictions: {
         title: "Restricciones de clientes",
         description: "Elige qué clientes pueden usar o autorizar los miembros. No afecta el acceso a la consola de administración.",

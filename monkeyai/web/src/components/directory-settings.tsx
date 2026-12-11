@@ -15,14 +15,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { SettingsGroup, SettingsActionRow } from "@/components/settings-group"
 import {
   Dialog,
   DialogClose,
@@ -241,428 +234,420 @@ export function DirectorySettings() {
     </DialogClose>
   )
   return (
-    <Card className="order-1">
-      <CardHeader>
-        <CardTitle>{t(ns + "title")}</CardTitle>
-        <CardDescription>{t(ns + "description")}</CardDescription>
-        <CardAction>
-          {state && (
-            <Badge variant={state.enabled ? "secondary" : "outline"}>
-              {t(oauth + (state.enabled ? "enabled" : "disabled"))}
-            </Badge>
-          )}
-        </CardAction>
-      </CardHeader>
-      <CardContent>
-        {!state ? (
-          error ? (
-            <Alert variant="destructive">
-              <AlertDescription>{translateMessage(t, error)}</AlertDescription>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={refresh}
-              >
-                {t("statistics.retry")}
-              </Button>
-            </Alert>
-          ) : (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t("environmentAdmin.loading")}
-            </p>
-          )
+    <SettingsGroup
+      title={t(ns + "title")}
+      description={t(ns + "description")}
+      actions={
+        state && (
+          <Badge variant={state.enabled ? "secondary" : "outline"}>
+            {t(oauth + (state.enabled ? "enabled" : "disabled"))}
+          </Badge>
+        )
+      }
+    >
+      {!state ? (
+        error ? (
+          <Alert variant="destructive">
+            <AlertDescription>{translateMessage(t, error)}</AlertDescription>
+            <Button type="button" size="sm" variant="outline" onClick={refresh}>
+              {t("statistics.retry")}
+            </Button>
+          </Alert>
         ) : (
-          <div className="flex flex-wrap gap-2">
-            <Dialog
-              open={panel === "config"}
-              onOpenChange={(v) => open(v ? "config" : null)}
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("environmentAdmin.loading")}
+          </p>
+        )
+      ) : (
+        <SettingsActionRow label={t(ns + "title")}>
+          <Dialog
+            open={panel === "config"}
+            onOpenChange={(v) => open(v ? "config" : null)}
+          >
+            <DialogTrigger render={<Button size="sm" variant="secondary" />}>
+              {t("environmentAdmin.configure")}
+            </DialogTrigger>
+            <DialogContent
+              className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden sm:max-w-lg"
+              showCloseButton={!busy}
             >
-              <DialogTrigger render={<Button variant="outline" />}>
-                {t("environmentAdmin.configure")}
-              </DialogTrigger>
-              <DialogContent
-                className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden sm:max-w-lg"
-                showCloseButton={!busy}
+              <DialogHeader className="shrink-0 pe-8">
+                <DialogTitle>{t(ns + "title")}</DialogTitle>
+                <DialogDescription>{t(ns + "configHint")}</DialogDescription>
+              </DialogHeader>
+              <form
+                className="flex min-h-0 min-w-0 flex-col gap-6"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void submit("save")
+                }}
               >
-                <DialogHeader className="shrink-0 pe-8">
-                  <DialogTitle>{t(ns + "title")}</DialogTitle>
-                  <DialogDescription>{t(ns + "configHint")}</DialogDescription>
-                </DialogHeader>
-                <form
-                  className="flex min-h-0 min-w-0 flex-col gap-6"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    void submit("save")
-                  }}
-                >
-                  <ScrollArea className="-me-3 -ms-1 flex min-h-0 min-w-0 flex-col [&_[data-slot=scroll-area-viewport]]:min-h-0">
-                    <div className="min-w-0 space-y-4 py-1 pe-3 ps-1">
-                      <FieldSet disabled={busy} className="min-w-0">
-                        <FieldGroup className="gap-4">
-                          <Field>
-                            <FieldLabel htmlFor="ldap-template">
-                              {t(ns + "template")}
-                            </FieldLabel>
-                            <Select
-                              items={providers}
-                              value={
-                                cfg.id_attribute.toLowerCase() === "objectguid"
-                                  ? "ad"
-                                  : "openldap"
-                              }
-                              disabled={busy}
-                              onValueChange={(v) => {
-                                if (v === "ad" || v === "openldap") {
-                                  setCfg({ ...cfg, ...templates[v] })
-                                  setTested(null)
-                                }
-                              }}
-                            >
-                              <SelectTrigger id="ldap-template">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {providers.map((p) => (
-                                  <SelectItem key={p.value} value={p.value}>
-                                    {p.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </Field>
-                          {field(
-                            "url",
-                            t(ns + "url"),
-                            "ldaps://ldap.example.org:636"
-                          )}
-                          {ldap && (
-                            <Field orientation="horizontal">
-                              <FieldContent>
-                                <FieldLabel htmlFor="ldap-starttls">
-                                  StartTLS
-                                </FieldLabel>
-                                {plaintext && (
-                                  <FieldDescription id="ldap-plaintext-hint">
-                                    {t(ns + "plaintextHint")}
-                                  </FieldDescription>
-                                )}
-                              </FieldContent>
-                              <Switch
-                                id="ldap-starttls"
-                                aria-describedby={
-                                  plaintext ? "ldap-plaintext-hint" : undefined
-                                }
-                                disabled={busy}
-                                checked={startTLS}
-                                onCheckedChange={(v) => {
-                                  setCfg({ ...cfg, start_tls: v })
-                                  setTested(null)
-                                }}
-                              />
-                            </Field>
-                          )}
-                          {field(
-                            "base",
-                            "Base DN",
-                            "ou=people,dc=example,dc=org"
-                          )}
-                          {field(
-                            "bind_dn",
-                            "Bind DN",
-                            "cn=readonly,dc=example,dc=org"
-                          )}
-                          <Field>
-                            <FieldLabel htmlFor="ldap-secret">
-                              {t(ns + "password")}
-                            </FieldLabel>
-                            <Input
-                              id="ldap-secret"
-                              type="password"
-                              autoComplete="new-password"
-                              required={
-                                !state.revision ||
-                                replace ||
-                                !!state.config.start_tls !== startTLS
-                              }
-                              placeholder={
-                                state.revision
-                                  ? t(oauth + "secretUpdatePlaceholder")
-                                  : undefined
-                              }
-                              value={password}
-                              onChange={(e) => {
-                                setPassword(e.target.value)
-                                setTested(null)
-                              }}
-                            />
-                          </Field>
-                          {!plaintext && (
-                            <Field>
-                              <FieldLabel htmlFor="ldap-ca">
-                                {t(ns + "ca")}
-                              </FieldLabel>
-                              <Textarea
-                                id="ldap-ca"
-                                dir="ltr"
-                                className="h-28 min-w-0 resize-none overflow-y-auto font-mono [field-sizing:fixed]"
-                                spellCheck={false}
-                                aria-describedby="ldap-ca-hint"
-                                value={cfg.ca}
-                                onChange={(e) => {
-                                  setCfg({ ...cfg, ca: e.target.value })
-                                  setTested(null)
-                                }}
-                              />
-                              <FieldDescription id="ldap-ca-hint">
-                                {t(ns + "caHint")}
-                              </FieldDescription>
-                            </Field>
-                          )}
-                          <div className="grid gap-4 sm:grid-cols-2">
-                            {field(
-                              "login_attribute",
-                              t(oauth + "usernameField")
-                            )}
-                            {field("id_attribute", t(oauth + "idField"))}
-                            {field("name_attribute", t(ns + "nameField"))}
-                            {field("email_attribute", t(oauth + "emailField"))}
-                          </div>
-                          {field("filter", t(ns + "filter"))}
-                          <Field>
-                            <FieldLabel htmlFor="ldap-sample">
-                              {t(ns + "sample")}
-                            </FieldLabel>
-                            <Input
-                              id="ldap-sample"
-                              required
-                              value={sample}
-                              onChange={(e) => {
-                                setSample(e.target.value)
-                                setTested(null)
-                              }}
-                            />
-                          </Field>
-                          <Field orientation="horizontal">
-                            <FieldContent>
-                              <FieldLabel htmlFor="ldap-auto">
-                                {t(
-                                  "pages.otherSettings.loginMethods.autoRegisterMissingUsers"
-                                )}
-                              </FieldLabel>
-                              <FieldDescription id="ldap-auto-hint">
-                                {t(ns + "autoHint")}
-                              </FieldDescription>
-                            </FieldContent>
-                            <Switch
-                              id="ldap-auto"
-                              aria-describedby="ldap-auto-hint"
-                              disabled={busy}
-                              checked={cfg.auto_register}
-                              onCheckedChange={(v) =>
-                                setCfg({ ...cfg, auto_register: v })
-                              }
-                            />
-                          </Field>
-                          <Field orientation="horizontal">
-                            <FieldContent>
-                              <FieldLabel htmlFor="ldap-auto-bind">
-                                {t(ns + "autoBind")}
-                              </FieldLabel>
-                              <FieldDescription id="ldap-auto-bind-hint">
-                                {t(ns + "autoBindHint")}
-                              </FieldDescription>
-                            </FieldContent>
-                            <Switch
-                              id="ldap-auto-bind"
-                              aria-describedby="ldap-auto-bind-hint"
-                              disabled={busy}
-                              checked={cfg.auto_bind_by_email ?? false}
-                              onCheckedChange={(v) => {
-                                setCfg({ ...cfg, auto_bind_by_email: v })
-                                setTested(null)
-                              }}
-                            />
-                          </Field>
-                          {!state.enabled && state.revision > 0 && (
-                            <Field orientation="horizontal">
-                              <FieldLabel htmlFor="ldap-replace">
-                                {t(ns + "replace")}
-                              </FieldLabel>
-                              <Switch
-                                id="ldap-replace"
-                                disabled={busy}
-                                checked={replace}
-                                onCheckedChange={(v) => {
-                                  setReplace(v)
-                                  setTested(null)
-                                }}
-                              />
-                            </Field>
-                          )}
-                        </FieldGroup>
-                      </FieldSet>
-                      {tested && (
-                        <Alert role="status">
-                          <AlertTitle>{t(ns + "tested")}</AlertTitle>
-                          <AlertDescription className="break-all">
-                            {[tested.name, tested.email, tested.subject].join(
-                              " · "
-                            )}
-                          </AlertDescription>
-                        </Alert>
-                      )}
-                    </div>
-                  </ScrollArea>
-                  <DialogFooter className="shrink-0 sm:flex-wrap">
-                    {cancel}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={(e) => {
-                        if (e.currentTarget.form?.reportValidity())
-                          void submit("test")
-                      }}
-                    >
-                      {t(ns + "test")}
-                    </Button>
-                    <Button type="submit" disabled={busy}>
-                      {t(ns + "save")}
-                    </Button>
-                  </DialogFooter>
-                </form>
-              </DialogContent>
-            </Dialog>
-            {state.enabled && (
-              <>
-                <Dialog
-                  open={panel === "bind"}
-                  onOpenChange={(v) => open(v ? "bind" : null)}
-                >
-                  <DialogTrigger render={<Button variant="outline" />}>
-                    {t(ns + "bind")}
-                  </DialogTrigger>
-                  <DialogContent
-                    showCloseButton={!busy}
-                    className="max-h-[calc(100vh-2rem)] overflow-y-auto"
-                  >
-                    <form
-                      className="flex flex-col gap-6"
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        void submit("lookup")
-                      }}
-                    >
-                      <DialogHeader>
-                        <DialogTitle>{t(ns + "bind")}</DialogTitle>
-                        <DialogDescription>
-                          {t(ns + "bindHint")}
-                        </DialogDescription>
-                      </DialogHeader>
-                      <FieldGroup>
+                <ScrollArea className="-me-3 -ms-1 flex min-h-0 min-w-0 flex-col [&_[data-slot=scroll-area-viewport]]:min-h-0">
+                  <div className="min-w-0 space-y-4 py-1 pe-3 ps-1">
+                    <FieldSet disabled={busy} className="min-w-0">
+                      <FieldGroup className="gap-4">
                         <Field>
-                          <FieldLabel htmlFor="ldap-member">
-                            {t(ns + "memberEmail")}
+                          <FieldLabel htmlFor="ldap-template">
+                            {t(ns + "template")}
                           </FieldLabel>
-                          <Input
-                            id="ldap-member"
-                            type="email"
-                            required
+                          <Select
+                            items={providers}
+                            value={
+                              cfg.id_attribute.toLowerCase() === "objectguid"
+                                ? "ad"
+                                : "openldap"
+                            }
                             disabled={busy}
-                            value={email}
-                            onChange={(e) => {
-                              setEmail(e.target.value)
-                              setMatch(null)
+                            onValueChange={(v) => {
+                              if (v === "ad" || v === "openldap") {
+                                setCfg({ ...cfg, ...templates[v] })
+                                setTested(null)
+                              }
                             }}
-                          />
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="ldap-login">
-                            {t(ns + "login")}
-                          </FieldLabel>
-                          <Input
-                            id="ldap-login"
-                            required
-                            disabled={busy}
-                            value={login}
-                            onChange={(e) => {
-                              setLogin(e.target.value)
-                              setMatch(null)
-                            }}
-                          />
-                        </Field>
-                      </FieldGroup>
-                      {match && (
-                        <Alert role="status">
-                          <AlertTitle>{t(ns + "lookup")}</AlertTitle>
-                          <AlertDescription className="break-all">
-                            <p>
-                              {t(ns + "memberEmail")}：{match.member_name} ·{" "}
-                              {match.member_email} · {match.member_role}
-                            </p>
-                            <p>
-                              LDAP：{match.entry.name} · {match.entry.email} ·{" "}
-                              {match.entry.subject}
-                            </p>
-                          </AlertDescription>
-                        </Alert>
-                      )}
-                      <DialogFooter>
-                        {cancel}
-                        {match ? (
-                          <Button
-                            key="confirm"
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void submit("bind")}
                           >
-                            {t(ns + "confirmBind")}
-                          </Button>
-                        ) : (
-                          <Button key="lookup" type="submit" disabled={busy}>
-                            {t(ns + "lookup")}
-                          </Button>
+                            <SelectTrigger id="ldap-template">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {providers.map((p) => (
+                                <SelectItem key={p.value} value={p.value}>
+                                  {p.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                        {field(
+                          "url",
+                          t(ns + "url"),
+                          "ldaps://ldap.example.org:636"
                         )}
-                      </DialogFooter>
-                    </form>
-                  </DialogContent>
-                </Dialog>
-                <AlertDialog
-                  open={panel === "disable"}
-                  onOpenChange={(v) => open(v ? "disable" : null)}
+                        {ldap && (
+                          <Field orientation="horizontal">
+                            <FieldContent>
+                              <FieldLabel htmlFor="ldap-starttls">
+                                StartTLS
+                              </FieldLabel>
+                              {plaintext && (
+                                <FieldDescription id="ldap-plaintext-hint">
+                                  {t(ns + "plaintextHint")}
+                                </FieldDescription>
+                              )}
+                            </FieldContent>
+                            <Switch
+                              id="ldap-starttls"
+                              aria-describedby={
+                                plaintext ? "ldap-plaintext-hint" : undefined
+                              }
+                              disabled={busy}
+                              checked={startTLS}
+                              onCheckedChange={(v) => {
+                                setCfg({ ...cfg, start_tls: v })
+                                setTested(null)
+                              }}
+                            />
+                          </Field>
+                        )}
+                        {field(
+                          "base",
+                          "Base DN",
+                          "ou=people,dc=example,dc=org"
+                        )}
+                        {field(
+                          "bind_dn",
+                          "Bind DN",
+                          "cn=readonly,dc=example,dc=org"
+                        )}
+                        <Field>
+                          <FieldLabel htmlFor="ldap-secret">
+                            {t(ns + "password")}
+                          </FieldLabel>
+                          <Input
+                            id="ldap-secret"
+                            type="password"
+                            autoComplete="new-password"
+                            required={
+                              !state.revision ||
+                              replace ||
+                              !!state.config.start_tls !== startTLS
+                            }
+                            placeholder={
+                              state.revision
+                                ? t(oauth + "secretUpdatePlaceholder")
+                                : undefined
+                            }
+                            value={password}
+                            onChange={(e) => {
+                              setPassword(e.target.value)
+                              setTested(null)
+                            }}
+                          />
+                        </Field>
+                        {!plaintext && (
+                          <Field>
+                            <FieldLabel htmlFor="ldap-ca">
+                              {t(ns + "ca")}
+                            </FieldLabel>
+                            <Textarea
+                              id="ldap-ca"
+                              dir="ltr"
+                              className="h-28 min-w-0 resize-none overflow-y-auto font-mono [field-sizing:fixed]"
+                              spellCheck={false}
+                              aria-describedby="ldap-ca-hint"
+                              value={cfg.ca}
+                              onChange={(e) => {
+                                setCfg({ ...cfg, ca: e.target.value })
+                                setTested(null)
+                              }}
+                            />
+                            <FieldDescription id="ldap-ca-hint">
+                              {t(ns + "caHint")}
+                            </FieldDescription>
+                          </Field>
+                        )}
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          {field(
+                            "login_attribute",
+                            t(oauth + "usernameField")
+                          )}
+                          {field("id_attribute", t(oauth + "idField"))}
+                          {field("name_attribute", t(ns + "nameField"))}
+                          {field("email_attribute", t(oauth + "emailField"))}
+                        </div>
+                        {field("filter", t(ns + "filter"))}
+                        <Field>
+                          <FieldLabel htmlFor="ldap-sample">
+                            {t(ns + "sample")}
+                          </FieldLabel>
+                          <Input
+                            id="ldap-sample"
+                            required
+                            value={sample}
+                            onChange={(e) => {
+                              setSample(e.target.value)
+                              setTested(null)
+                            }}
+                          />
+                        </Field>
+                        <Field orientation="horizontal">
+                          <FieldContent>
+                            <FieldLabel htmlFor="ldap-auto">
+                              {t(
+                                "pages.otherSettings.loginMethods.autoRegisterMissingUsers"
+                              )}
+                            </FieldLabel>
+                            <FieldDescription id="ldap-auto-hint">
+                              {t(ns + "autoHint")}
+                            </FieldDescription>
+                          </FieldContent>
+                          <Switch
+                            id="ldap-auto"
+                            aria-describedby="ldap-auto-hint"
+                            disabled={busy}
+                            checked={cfg.auto_register}
+                            onCheckedChange={(v) =>
+                              setCfg({ ...cfg, auto_register: v })
+                            }
+                          />
+                        </Field>
+                        <Field orientation="horizontal">
+                          <FieldContent>
+                            <FieldLabel htmlFor="ldap-auto-bind">
+                              {t(ns + "autoBind")}
+                            </FieldLabel>
+                            <FieldDescription id="ldap-auto-bind-hint">
+                              {t(ns + "autoBindHint")}
+                            </FieldDescription>
+                          </FieldContent>
+                          <Switch
+                            id="ldap-auto-bind"
+                            aria-describedby="ldap-auto-bind-hint"
+                            disabled={busy}
+                            checked={cfg.auto_bind_by_email ?? false}
+                            onCheckedChange={(v) => {
+                              setCfg({ ...cfg, auto_bind_by_email: v })
+                              setTested(null)
+                            }}
+                          />
+                        </Field>
+                        {!state.enabled && state.revision > 0 && (
+                          <Field orientation="horizontal">
+                            <FieldLabel htmlFor="ldap-replace">
+                              {t(ns + "replace")}
+                            </FieldLabel>
+                            <Switch
+                              id="ldap-replace"
+                              disabled={busy}
+                              checked={replace}
+                              onCheckedChange={(v) => {
+                                setReplace(v)
+                                setTested(null)
+                              }}
+                            />
+                          </Field>
+                        )}
+                      </FieldGroup>
+                    </FieldSet>
+                    {tested && (
+                      <Alert role="status">
+                        <AlertTitle>{t(ns + "tested")}</AlertTitle>
+                        <AlertDescription className="break-all">
+                          {[tested.name, tested.email, tested.subject].join(
+                            " · "
+                          )}
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                  </div>
+                </ScrollArea>
+                <DialogFooter className="shrink-0 sm:flex-wrap">
+                  {cancel}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={(e) => {
+                      if (e.currentTarget.form?.reportValidity())
+                        void submit("test")
+                    }}
+                  >
+                    {t(ns + "test")}
+                  </Button>
+                  <Button type="submit" disabled={busy}>
+                    {t(ns + "save")}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+          {state.enabled && (
+            <>
+              <Dialog
+                open={panel === "bind"}
+                onOpenChange={(v) => open(v ? "bind" : null)}
+              >
+                <DialogTrigger render={<Button size="sm" variant="secondary" />}>
+                  {t(ns + "bind")}
+                </DialogTrigger>
+                <DialogContent
+                  showCloseButton={!busy}
+                  className="max-h-[calc(100vh-2rem)] overflow-y-auto"
                 >
-                  <AlertDialogTrigger render={<Button variant="outline" />}>
-                    {t(oauth + "disable")}
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>
-                        {t(oauth + "disableDialogTitle", { name: "LDAP" })}
-                      </AlertDialogTitle>
-                      <AlertDialogDescription>
-                        {t(ns + "disableHint")}
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel disabled={busy}>
-                        {t(oauth + "cancel")}
-                      </AlertDialogCancel>
-                      <AlertDialogAction
-                        variant="destructive"
-                        disabled={busy}
-                        onClick={() => void submit("disable")}
-                      >
-                        {t(oauth + "disable")}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              </>
-            )}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+                  <form
+                    className="flex flex-col gap-6"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void submit("lookup")
+                    }}
+                  >
+                    <DialogHeader>
+                      <DialogTitle>{t(ns + "bind")}</DialogTitle>
+                      <DialogDescription>
+                        {t(ns + "bindHint")}
+                      </DialogDescription>
+                    </DialogHeader>
+                    <FieldGroup>
+                      <Field>
+                        <FieldLabel htmlFor="ldap-member">
+                          {t(ns + "memberEmail")}
+                        </FieldLabel>
+                        <Input
+                          id="ldap-member"
+                          type="email"
+                          required
+                          disabled={busy}
+                          value={email}
+                          onChange={(e) => {
+                            setEmail(e.target.value)
+                            setMatch(null)
+                          }}
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="ldap-login">
+                          {t(ns + "login")}
+                        </FieldLabel>
+                        <Input
+                          id="ldap-login"
+                          required
+                          disabled={busy}
+                          value={login}
+                          onChange={(e) => {
+                            setLogin(e.target.value)
+                            setMatch(null)
+                          }}
+                        />
+                      </Field>
+                    </FieldGroup>
+                    {match && (
+                      <Alert role="status">
+                        <AlertTitle>{t(ns + "lookup")}</AlertTitle>
+                        <AlertDescription className="break-all">
+                          <p>
+                            {t(ns + "memberEmail")}：{match.member_name} ·{" "}
+                            {match.member_email} · {match.member_role}
+                          </p>
+                          <p>
+                            LDAP：{match.entry.name} · {match.entry.email} ·{" "}
+                            {match.entry.subject}
+                          </p>
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                    <DialogFooter>
+                      {cancel}
+                      {match ? (
+                        <Button
+                          key="confirm"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void submit("bind")}
+                        >
+                          {t(ns + "confirmBind")}
+                        </Button>
+                      ) : (
+                        <Button key="lookup" type="submit" disabled={busy}>
+                          {t(ns + "lookup")}
+                        </Button>
+                      )}
+                    </DialogFooter>
+                  </form>
+                </DialogContent>
+              </Dialog>
+              <AlertDialog
+                open={panel === "disable"}
+                onOpenChange={(v) => open(v ? "disable" : null)}
+              >
+              <AlertDialogTrigger render={<Button size="sm" variant="ghost" />}>
+                  {t(oauth + "disable")}
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      {t(oauth + "disableDialogTitle", { name: "LDAP" })}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {t(ns + "disableHint")}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={busy}>
+                      {t(oauth + "cancel")}
+                    </AlertDialogCancel>
+                    <AlertDialogAction
+                      variant="destructive"
+                      disabled={busy}
+                      onClick={() => void submit("disable")}
+                    >
+                      {t(oauth + "disable")}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </>
+          )}
+        </SettingsActionRow>
+      )}
+    </SettingsGroup>
   )
 }

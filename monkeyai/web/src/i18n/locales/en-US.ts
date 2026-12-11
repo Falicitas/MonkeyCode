@@ -50,6 +50,7 @@ export const enUS = {
     discarded: "Upload discarded",
     rollback: "Roll back",
     rolledBack: "Previous release restored",
+    previousRelease: "Previous release",
     generic: "Standard edition",
   },
   billingUi: {
@@ -1917,7 +1918,7 @@ export const enUS = {
         },
       },
       resourceAnalysis: {
-        title: "AI usage",
+        title: "Resources",
         description: "Resource availability and usage.",
       },
       clientAnalysis: {
@@ -3223,6 +3224,23 @@ export const enUS = {
         enableHint: "Enable “{{name}}” again with its current secret and expiry?",
         rotated: "Key reset",
         limit: "Choose 1–365 days, up to one year.",
+      },
+      groups: { addition: "Client resource editing permissions", sharing: "Client resource sharing", network: "Network access restrictions" },
+      policyHints: {
+        client: {
+          allowed: "Members can sign in to or authorize this client.",
+          blocked: "New sign-ins and renewals are blocked. Existing sessions are not ended immediately.",
+        },
+        write: {
+          allow: "Members can add or edit these resources directly.",
+          approval: "Adding or editing these resources requires approval.",
+          deny: "Members cannot add or edit these resources in the client.",
+        },
+        share: {
+          allow: "Members can share these resources directly.",
+          approval: "Sharing these resources requires approval.",
+          deny: "Members cannot share these resources in the client.",
+        },
       },
       clientRestrictions: {
         title: "Client restrictions",

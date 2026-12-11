@@ -1258,7 +1258,7 @@ paths:
                   server_time: {type: string, format: date-time}
         '400': {description: 非法筛选或请求指定其他用户}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {description: permission_denied 或 reporting_disabled}
+        '403': {description: permission_denied}
         '503': {description: authorization_state_unavailable}
   /preview/{machine_id}/{grant}/{path}:
     parameters:
@@ -1298,7 +1298,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/SessionSummary'}
         '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {description: permission_denied 或 reporting_disabled}
+        '403': {description: permission_denied}
         '404': {description: 会话不存在或不属于当前用户}
         '503': {description: authorization_state_unavailable}
     put:
@@ -1414,6 +1414,19 @@ paths:
                     required: [turn_index, input_seq, started_at, ended_at, stop_reason, resources_snapshot_id, input]
                     properties:
                       turn_index: {type: integer, minimum: 1}
+                      facts_version: {type: integer, description: 单轮版本优先，版本 2 对专家、覆盖类型和实际用量参与摘要校验。}
+                      expert_id: {type: [string, 'null'], description: 开轮专家上报键；显式 null 表示通用，缺省表示未知。}
+                      snapshot_covered_types: {type: array, uniqueItems: true, items: {type: string, enum: [skill, expert, rule, knowledge_base, connector]}}
+                      resource_usage:
+                        type: array
+                        maxItems: 200
+                        items:
+                          type: object
+                          required: [type, id, use_count]
+                          properties:
+                            type: {type: string, enum: [knowledge_base, rule]}
+                            id: {type: string, format: uuid}
+                            use_count: {type: integer, minimum: 1, maximum: 10000}
                       input_seq: {type: integer, format: int64}
                       started_at: {type: string, format: date-time}
                       ended_at: {type: string, format: date-time}

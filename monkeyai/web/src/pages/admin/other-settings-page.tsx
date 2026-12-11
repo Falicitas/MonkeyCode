@@ -12,6 +12,12 @@ import {
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
+import { LoginMethodIcon } from "@/components/login-method-icon"
+import {
+  SettingsPage,
+  SettingsGroups,
+  SettingsSection,
+} from "@/components/settings-layout"
 
 import {
   AlertDialog,
@@ -24,20 +30,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { useAppToast } from "@/components/animated-toast-provider"
-import { LockedFeatureOverlay } from "@/components/locked-feature-overlay"
+import { BrandingSettingsCard } from "@/components/branding-settings-card"
 import { LocalizedMessage } from "@/components/localized-message"
 import { translateMessage, type UiMessage } from "@/lib/ui-message"
 import { DirectorySettings } from "@/components/directory-settings"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { SettingsGroup } from "@/components/settings-group"
 import {
   Dialog,
   DialogClose,
@@ -71,7 +70,6 @@ import {
   ItemActions,
   ItemContent,
   ItemDescription,
-  ItemFooter,
   ItemGroup,
   ItemMedia,
   ItemTitle,
@@ -92,10 +90,7 @@ import { ClientDistributionSettings } from "@/components/client-distribution-set
 import { RegistrationDomainAllowlist } from "@/components/registration-domain-allowlist"
 import { PaidLicenseCard } from "@/components/paid-license-card"
 import { AboutCard } from "@/components/about-card"
-import {
-  BrandLogoSettings,
-  type BrandLogoDraft,
-} from "@/components/brand-logo-settings"
+import type { BrandLogoDraft } from "@/components/brand-logo-settings"
 import { useBranding } from "@/hooks/use-branding"
 import { useCapabilities } from "@/hooks/use-capabilities"
 
@@ -545,8 +540,17 @@ export function OtherSettingsPage() {
               .filter(Boolean)
           : editingOauthConnection?.scopes,
       enabled: editingOauthConnection?.enabled ?? true,
-      autoRegistrationEnabled:
-        editingOauthConnection?.autoRegistrationEnabled ?? true,
+      autoRegistrationEnabled: editingOauthConnection
+        ? formData.has("autoRegistration")
+        : true,
+    }
+    if (editingOauthConnection && nextConnection.autoRegistrationEnabled !== editingOauthConnection.autoRegistrationEnabled) {
+      setAutoRegistrationPending({
+        type: "oauth",
+        enabled: nextConnection.autoRegistrationEnabled,
+        connection: { ...nextConnection, id: editingOauthConnection.id },
+      })
+      return
     }
     const connections = editingOauthConnection
       ? oauthConnections.map((connection) =>
@@ -635,14 +639,12 @@ export function OtherSettingsPage() {
 
       const connections = oauthConnections.map((connection) =>
         connection.id === autoRegistrationPending.connection.id
-          ? {
-              ...connection,
-              autoRegistrationEnabled: autoRegistrationPending.enabled,
-            }
+          ? autoRegistrationPending.connection
           : connection
       )
       if (await saveAuthentication(connections)) {
         setAutoRegistrationPending(null)
+        handleOauthDialogOpenChange(false)
       }
     } finally {
       setAutoRegistrationSaving(false)
@@ -775,158 +777,390 @@ export function OtherSettingsPage() {
     }
   }
 
+  async function saveBranding() {
+    if (brandSaving || !canCustomizeBranding) return
+    setBrandSaving(true)
+    try {
+      if (logoDraft !== null) {
+        const body = new FormData()
+        body.set("workspace_name", teamName.trim())
+        body.set("product_name", toolName.trim())
+        body.set("logo_action", "replace")
+        body.set("logo", logoDraft.file)
+        await api("/api/admin/v1/settings/branding", {
+          method: "PUT",
+          body,
+        })
+      } else {
+        const saved = await saveSetting("branding", {
+          workspace_name: teamName.trim(),
+          product_name: toolName.trim(),
+        })
+        if (!saved) return
+      }
+      await refreshBranding()
+      setLogoDraft(null)
+      setTeamName(teamName.trim())
+      setToolName(toolName.trim())
+      setSavedTeamName(teamName.trim())
+      setSavedToolName(toolName.trim())
+      showToast({
+        status: "success",
+        title: (
+          <LocalizedMessage
+            message={{
+              key: "pages.otherSettings.brandInfo.saved",
+            }}
+          />
+        ),
+      })
+    } catch (reason) {
+      showToast({
+        status: "error",
+        title: reason instanceof Error ? reason.message : String(reason),
+      })
+    } finally {
+      setBrandSaving(false)
+    }
+  }
+
   const tagPendingDeletion = skillTags.find(
     (tag) => tag.id === tagPendingDeletionId
   )
 
   return (
-    <section className="flex flex-1 flex-col gap-4 p-4 pt-0">
-      <ProxySettings />
-      <ClientDistributionSettings />
-      <Card className="relative isolate">
-        <CardHeader>
-          <CardTitle>{t("pages.otherSettings.brandInfo.title")}</CardTitle>
-          <CardDescription>
-            {t("pages.otherSettings.brandInfo.description")}
-          </CardDescription>
-          {canCustomizeBranding && brandInfoDirty && (
-            <CardAction>
-              <Button
-                type="button"
-                disabled={brandSaving || !teamName.trim() || !toolName.trim()}
-                loading={brandSaving}
-                onClick={async () => {
-                  if (brandSaving || !canCustomizeBranding) return
-                  setBrandSaving(true)
-                  try {
-                    if (logoDraft !== null) {
-                      const body = new FormData()
-                      body.set("workspace_name", teamName.trim())
-                      body.set("product_name", toolName.trim())
-                      body.set("logo_action", "replace")
-                      body.set("logo", logoDraft.file)
-                      await api("/api/admin/v1/settings/branding", {
-                        method: "PUT",
-                        body,
-                      })
-                    } else {
-                      const saved = await saveSetting("branding", {
-                        workspace_name: teamName.trim(),
-                        product_name: toolName.trim(),
-                      })
-                      if (!saved) return
-                    }
-                    await refreshBranding()
-                    setLogoDraft(null)
-                    setTeamName(teamName.trim())
-                    setToolName(toolName.trim())
-                    setSavedTeamName(teamName.trim())
-                    setSavedToolName(toolName.trim())
-                    showToast({
-                      status: "success",
-                      title: (
-                        <LocalizedMessage
-                          message={{
-                            key: "pages.otherSettings.brandInfo.saved",
-                          }}
-                        />
-                      ),
-                    })
-                  } catch (reason) {
-                    showToast({
-                      status: "error",
-                      title:
-                        reason instanceof Error
-                          ? reason.message
-                          : String(reason),
-                    })
-                  } finally {
-                    setBrandSaving(false)
-                  }
-                }}
+    <SettingsPage
+      title={t("pages.otherSettings.title")}
+      description={t("pages.otherSettings.description")}
+    >
+      <SettingsGroups>
+        <SettingsSection
+          id="branding"
+          label={t("pages.otherSettings.brandInfo.title")}
+        >
+          <BrandingSettingsCard
+            teamName={teamName}
+            toolName={toolName}
+            logoDraft={logoDraft}
+            canCustomizeBranding={canCustomizeBranding}
+            locked={Boolean(capabilities && !canCustomizeBranding)}
+            brandInfoDirty={brandInfoDirty}
+            brandSaving={brandSaving}
+            setTeamName={setTeamName}
+            setToolName={setToolName}
+            setLogoDraft={setLogoDraft}
+            onSave={saveBranding}
+          />
+        </SettingsSection>
+        <SettingsSection
+          id="authentication"
+          label={t("pages.otherSettings.loginMethods.title")}
+        >
+          <SettingsGroup
+            title={t("pages.otherSettings.loginMethods.title")}
+            description={t("pages.otherSettings.loginMethods.description")}
+            actions={
+              <Dialog
+                open={oauthDialogOpen}
+                onOpenChange={handleOauthDialogOpenChange}
               >
-                {t("pages.otherSettings.brandInfo.save")}
-              </Button>
-            </CardAction>
-          )}
-        </CardHeader>
-        <CardContent>
-          <FieldGroup className="grid gap-4 md:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="team-name">
-                {t("pages.otherSettings.brandInfo.teamName")}
-              </FieldLabel>
-              <Input
-                id="team-name"
-                disabled={brandSaving || !canCustomizeBranding}
-                value={teamName}
-                onChange={(event) => setTeamName(event.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="tool-name">
-                {t("pages.otherSettings.brandInfo.toolName")}
-              </FieldLabel>
-              <Input
-                id="tool-name"
-                disabled={brandSaving || !canCustomizeBranding}
-                value={toolName}
-                onChange={(event) => setToolName(event.target.value)}
-              />
-            </Field>
-            <div className="min-w-0 md:col-span-2">
-              <BrandLogoSettings
-                value={logoDraft}
-                onValueChange={setLogoDraft}
-                disabled={brandSaving || !canCustomizeBranding}
-                loading={brandSaving && logoDraft !== null}
-              />
-            </div>
-          </FieldGroup>
-        </CardContent>
-        {capabilities && !canCustomizeBranding && (
-          <LockedFeatureOverlay message={t("licenseCapabilities.brandingLocked")} />
-        )}
-      </Card>
-
-      <Card className="order-3">
-        <CardHeader>
-          <CardTitle>{t("pages.otherSettings.skillTags.title")}</CardTitle>
-          <CardDescription>
-            {t("pages.otherSettings.skillTags.description")}
-          </CardDescription>
-          <CardAction>
-            <Button type="button" onClick={() => openTagDialog()}>
-              <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
-              {t("pages.otherSettings.skillTags.add")}
-            </Button>
-          </CardAction>
-        </CardHeader>
-        <CardContent>
-          {skillTags.length > 0 ? (
-            <ItemGroup className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-2">
-              {skillTags.map((tag) => (
-                <Item
-                  className="w-full"
-                  key={tag.id}
-                  size="sm"
-                  variant="outline"
+                <DialogTrigger render={<Button size="sm" variant="secondary" />}>
+                  <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+                  {t("pages.otherSettings.oauth.add")}
+                </DialogTrigger>
+                <DialogContent
+                  className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg"
+                  closeLabel={t("common.close")}
                 >
-                  <ItemMedia variant="icon">
-                    <HugeiconsIcon icon={TagsIcon} strokeWidth={2} />
-                  </ItemMedia>
-                  <ItemContent className="min-w-0">
-                    <ItemTitle title={tag.name}>{tag.name}</ItemTitle>
+                  <form
+                    key={editingOauthID ?? "new"}
+                    className="flex flex-col gap-6"
+                    onSubmit={handleOauthSubmit}
+                  >
+                    <DialogHeader>
+                      <DialogTitle>
+                        {t(
+                          editingOauthConnection
+                            ? "pages.otherSettings.oauth.editDialogTitle"
+                            : "pages.otherSettings.oauth.dialogTitle"
+                        )}
+                      </DialogTitle>
+                    </DialogHeader>
+                    <FieldGroup className="gap-4">
+                      <Field>
+                        <FieldLabel htmlFor="oauth-provider">
+                          {t("pages.otherSettings.oauth.provider")}
+                        </FieldLabel>
+                        <Select
+                          items={providerItems}
+                          value={oauthProvider}
+                          onValueChange={(value) => {
+                            if (value !== null) {
+                              setOauthProvider(value as OAuthProvider)
+                            }
+                          }}
+                        >
+                          <SelectTrigger id="oauth-provider">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent alignItemWithTrigger={false}>
+                            <SelectGroup>
+                              {providerItems.map((item) => (
+                                <SelectItem key={item.value} value={item.value}>
+                                  {item.label}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="oauth-name">
+                          {t("pages.otherSettings.oauth.name")}
+                        </FieldLabel>
+                        <Input
+                          id="oauth-name"
+                          name="name"
+                          defaultValue={editingOauthConnection?.name}
+                          placeholder={t(
+                            "pages.otherSettings.oauth.namePlaceholder"
+                          )}
+                          required
+                        />
+                      </Field>
+                      {(oauthProvider === "oidc" ||
+                        oauthProvider === "baizhiyun") && (
+                        <Field>
+                          <FieldLabel htmlFor="oauth-issuer-url">
+                            {t("pages.otherSettings.oauth.issuerUrl")}
+                          </FieldLabel>
+                          <Input
+                            id="oauth-issuer-url"
+                            name="issuerUrl"
+                            type="url"
+                            defaultValue={editingOauthConnection?.issuerUrl}
+                            placeholder="https://id.example.com"
+                            required
+                          />
+                        </Field>
+                      )}
+                      <Field>
+                        <FieldLabel htmlFor="oauth-client-id">
+                          {t("pages.otherSettings.oauth.clientId")}
+                        </FieldLabel>
+                        <Input
+                          id="oauth-client-id"
+                          name="clientId"
+                          defaultValue={editingOauthConnection?.clientId}
+                          required
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="oauth-client-secret">
+                          {t("pages.otherSettings.oauth.clientSecret")}
+                        </FieldLabel>
+                        <Input
+                          id="oauth-client-secret"
+                          name="clientSecret"
+                          type="password"
+                          placeholder={
+                            editingOauthConnection
+                              ? t(
+                                  "pages.otherSettings.oauth.secretUpdatePlaceholder"
+                                )
+                              : undefined
+                          }
+                          required={!editingOauthConnection}
+                        />
+                      </Field>
+                      {oauthProvider === "oidc" && (
+                        <Field>
+                          <FieldLabel htmlFor="oauth-scopes">
+                            {t("pages.otherSettings.oauth.scopes")}
+                          </FieldLabel>
+                          <Input
+                            id="oauth-scopes"
+                            name="scopes"
+                            defaultValue={
+                              editingOauthConnection?.provider === "oidc" &&
+                              editingOauthConnection.scopes?.length
+                                ? editingOauthConnection.scopes.join(" ")
+                                : DEFAULT_OIDC_SCOPES
+                            }
+                          />
+                          <FieldDescription>
+                            {t("pages.otherSettings.oauth.scopesDescription")}
+                          </FieldDescription>
+                        </Field>
+                      )}
+                      {oauthProvider === "oidc" && (
+                        <FieldSet>
+                          <FieldLegend>
+                            {t("pages.otherSettings.oauth.userinfoFields")}
+                          </FieldLegend>
+                          <FieldDescription>
+                            {t("pages.otherSettings.oauth.userinfoDescription")}
+                          </FieldDescription>
+                          <FieldGroup className="gap-4">
+                            <Field>
+                              <FieldLabel htmlFor="oauth-id-field">
+                                {t("pages.otherSettings.oauth.idField")}
+                              </FieldLabel>
+                              <Input
+                                id="oauth-id-field"
+                                name="idField"
+                                defaultValue={
+                                  editingOauthConnection?.idField ??
+                                  OIDC_FIELD_DEFAULTS.idField
+                                }
+                                required
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel htmlFor="oauth-username-field">
+                                {t("pages.otherSettings.oauth.usernameField")}
+                              </FieldLabel>
+                              <Input
+                                id="oauth-username-field"
+                                name="usernameField"
+                                defaultValue={
+                                  editingOauthConnection?.usernameField ??
+                                  OIDC_FIELD_DEFAULTS.usernameField
+                                }
+                                required
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel htmlFor="oauth-avatar-field">
+                                {t("pages.otherSettings.oauth.avatarField")}
+                              </FieldLabel>
+                              <Input
+                                id="oauth-avatar-field"
+                                name="avatarField"
+                                defaultValue={
+                                  editingOauthConnection?.avatarField ??
+                                  OIDC_FIELD_DEFAULTS.avatarField
+                                }
+                                required
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel htmlFor="oauth-email-field">
+                                {t("pages.otherSettings.oauth.emailField")}
+                              </FieldLabel>
+                              <Input
+                                id="oauth-email-field"
+                                name="emailField"
+                                defaultValue={
+                                  editingOauthConnection?.emailField ??
+                                  OIDC_FIELD_DEFAULTS.emailField
+                                }
+                                required
+                              />
+                            </Field>
+                          </FieldGroup>
+                        </FieldSet>
+                      )}
+                      {oauthProvider === "baizhiyun" && (
+                        <FieldDescription>
+                          {t("pages.otherSettings.oauth.baizhiyunScopes")}
+                        </FieldDescription>
+                      )}
+                      {editingOauthConnection && (
+                        <Field orientation="horizontal" className="justify-between">
+                          <FieldLabel htmlFor="oauth-auto-registration">
+                            {t("pages.otherSettings.loginMethods.autoRegisterMissingUsers")}
+                          </FieldLabel>
+                          <Switch
+                            id="oauth-auto-registration"
+                            name="autoRegistration"
+                            defaultChecked={editingOauthConnection.autoRegistrationEnabled}
+                          />
+                        </Field>
+                      )}
+                    </FieldGroup>
+                    <DialogFooter>
+                      <DialogClose
+                        render={
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={oauthSaving}
+                          />
+                        }
+                      >
+                        {t("pages.otherSettings.oauth.cancel")}
+                      </DialogClose>
+                      <Button
+                        type="submit"
+                        loading={oauthSaving}
+                        disabled={oauthSaving}
+                        aria-busy={oauthSaving}
+                      >
+                        {t(
+                          editingOauthConnection
+                            ? "pages.otherSettings.oauth.updateConnection"
+                            : "pages.otherSettings.oauth.addConnection"
+                        )}
+                      </Button>
+                    </DialogFooter>
+                  </form>
+                </DialogContent>
+              </Dialog>
+            }
+          >
+            <ItemGroup>
+              <Item variant="outline">
+                <LoginMethodIcon provider="password" />
+                <ItemContent>
+                  <ItemTitle>
+                    {t("pages.otherSettings.loginMethods.password")}
+                  </ItemTitle>
+                </ItemContent>
+                <ItemActions>
+                  <Switch
+                    checked={loginMethodSettings.passwordEnabled}
+                    disabled={loginMethodSaving !== null}
+                    onCheckedChange={setPasswordPendingValue}
+                    aria-label={t("pages.otherSettings.loginMethods.password")}
+                    aria-busy={loginMethodSaving === "passwordEnabled"}
+                  />
+                </ItemActions>
+              </Item>
+              {oauthConnections.map((connection) => (
+                <Item key={connection.id} variant="outline">
+                  <LoginMethodIcon provider={connection.provider} />
+                  <ItemContent>
+                    <ItemTitle>
+                      {connection.name}
+                      <Badge
+                        variant={
+                          connection.enabled
+                            ? "successOutline"
+                            : "destructiveOutline"
+                        }
+                      >
+                        {t(
+                          connection.enabled
+                            ? "pages.otherSettings.oauth.enabled"
+                            : "pages.otherSettings.oauth.disabled"
+                        )}
+                      </Badge>
+                    </ItemTitle>
+                    <ItemDescription>
+                      {providerItems.find((item) => item.value === connection.provider)?.label ?? connection.provider}
+                    </ItemDescription>
                   </ItemContent>
                   <ItemActions>
                     <DropdownMenu>
                       <DropdownMenuTrigger
                         render={
                           <Button
-                            aria-label={t("common.more")}
-                            size="icon-sm"
                             type="button"
                             variant="ghost"
+                            size="icon-sm"
+                            className="cursor-pointer"
+                            aria-label={`${connection.name} · ${t("common.more")}`}
                           />
                         }
                       >
@@ -938,23 +1172,56 @@ export function OtherSettingsPage() {
                       <DropdownMenuContent align="end">
                         <DropdownMenuGroup>
                           <DropdownMenuItem
-                            onClick={() => openTagDialog(tag.id)}
+                            onClick={() =>
+                              setOauthPendingAction({
+                                connection,
+                                action: connection.enabled
+                                  ? "disable"
+                                  : "enable",
+                              })
+                            }
+                          >
+                            <HugeiconsIcon
+                              icon={
+                                connection.enabled ? PowerOffIcon : PowerIcon
+                              }
+                              strokeWidth={2}
+                            />
+                            {t(
+                              connection.enabled
+                                ? "pages.otherSettings.oauth.disable"
+                                : "pages.otherSettings.oauth.enable"
+                            )}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => openOauthEditDialog(connection)}
                           >
                             <HugeiconsIcon icon={Edit02Icon} strokeWidth={2} />
-                            {t("pages.otherSettings.skillTags.edit")}
+                            {t("pages.otherSettings.oauth.edit")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => setOauthCallbackDialogOpen(true)}
+                          >
+                            <HugeiconsIcon icon={Route02Icon} strokeWidth={2} />
+                            {t("pages.otherSettings.oauth.viewCallback")}
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
                         <DropdownMenuSeparator />
                         <DropdownMenuGroup>
                           <DropdownMenuItem
                             variant="destructive"
-                            onClick={() => setTagPendingDeletionId(tag.id)}
+                            onClick={() =>
+                              setOauthPendingAction({
+                                connection,
+                                action: "delete",
+                              })
+                            }
                           >
                             <HugeiconsIcon
                               icon={Delete02Icon}
                               strokeWidth={2}
                             />
-                            {t("pages.otherSettings.skillTags.delete")}
+                            {t("pages.otherSettings.oauth.delete")}
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
                       </DropdownMenuContent>
@@ -963,484 +1230,319 @@ export function OtherSettingsPage() {
                 </Item>
               ))}
             </ItemGroup>
-          ) : (
-            <p className="py-6 text-center text-muted-foreground">
-              {t("pages.otherSettings.skillTags.empty")}
-            </p>
-          )}
-        </CardContent>
-      </Card>
+          </SettingsGroup>
 
-      <Dialog
-        open={tagDialogOpen}
-        onOpenChange={(open) => {
-          if (!tagSaving) handleTagDialogOpenChange(open)
-        }}
-      >
-        <DialogContent className="sm:max-w-sm" closeLabel={t("common.close")}>
-          <form className="flex flex-col gap-6" onSubmit={handleTagSubmit}>
-            <DialogHeader>
-              <DialogTitle>
-                {editingTagId
-                  ? t("pages.otherSettings.skillTags.editDialogTitle")
-                  : t("pages.otherSettings.skillTags.addDialogTitle")}
-              </DialogTitle>
-            </DialogHeader>
-            <FieldGroup className="gap-4">
-              <Field data-invalid={Boolean(tagError)}>
-                <FieldLabel htmlFor="skill-tag-name">
-                  {t("pages.otherSettings.skillTags.name")}
+          <AlertDialog
+            open={oauthPendingAction !== null}
+            onOpenChange={(open) => {
+              if (!open && !oauthActionSaving) {
+                setOauthPendingAction(null)
+              }
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {oauthPendingAction &&
+                    t(
+                      `pages.otherSettings.oauth.${oauthPendingAction.action}DialogTitle`,
+                      { name: oauthPendingAction.connection.name }
+                    )}
+                </AlertDialogTitle>
+              </AlertDialogHeader>
+              <AlertDialogDescription>
+                {oauthPendingAction &&
+                  t(
+                    `pages.otherSettings.oauth.${oauthPendingAction.action}DialogDescription`,
+                    { name: oauthPendingAction.connection.name }
+                  )}
+              </AlertDialogDescription>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={oauthActionSaving}>
+                  {t("pages.otherSettings.oauth.cancel")}
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  variant={
+                    oauthPendingAction?.action === "delete"
+                      ? "destructive"
+                      : "default"
+                  }
+                  disabled={oauthActionSaving}
+                  loading={oauthActionSaving}
+                  aria-busy={oauthActionSaving}
+                  onClick={confirmOauthAction}
+                >
+                  {oauthPendingAction &&
+                    t(
+                      `pages.otherSettings.oauth.confirm${oauthPendingAction.action[0].toUpperCase()}${oauthPendingAction.action.slice(1)}`
+                    )}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
+          <Dialog
+            open={oauthCallbackDialogOpen}
+            onOpenChange={setOauthCallbackDialogOpen}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>
+                  {t("pages.otherSettings.oauth.callbackDialogTitle")}
+                </DialogTitle>
+              </DialogHeader>
+              <Field>
+                <FieldLabel htmlFor="oauth-callback-url">
+                  {t("pages.otherSettings.oauth.callbackURL")}
                 </FieldLabel>
                 <Input
-                  aria-invalid={Boolean(tagError)}
-                  autoFocus
-                  id="skill-tag-name"
-                  maxLength={32}
-                  placeholder={t(
-                    "pages.otherSettings.skillTags.namePlaceholder"
-                  )}
-                  required
-                  value={tagName}
-                  onChange={(event) => {
-                    setTagName(event.target.value)
-                    setTagError("")
-                  }}
+                  id="oauth-callback-url"
+                  className="font-mono"
+                  value={oauthCallbackURL}
+                  readOnly
+                  spellCheck={false}
+                  onFocus={(event) => event.currentTarget.select()}
                 />
-                <FieldError>{translateMessage(t, tagError)}</FieldError>
               </Field>
-            </FieldGroup>
-            <DialogFooter>
-              <DialogClose
-                disabled={tagSaving}
-                render={<Button type="button" variant="outline" />}
-              >
-                {t("pages.otherSettings.skillTags.cancel")}
-              </DialogClose>
-              <Button
-                loading={tagSaving}
-                disabled={!tagName.trim()}
-                type="submit"
-              >
-                {editingTagId
-                  ? t("pages.otherSettings.skillTags.save")
-                  : t("pages.otherSettings.skillTags.create")}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <AlertDialog
-        open={tagPendingDeletionId !== null}
-        onOpenChange={(open) => {
-          if (!open && !tagDeleting) {
-            setTagPendingDeletionId(null)
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("pages.otherSettings.skillTags.deleteDialogTitle")}
-            </AlertDialogTitle>
-          </AlertDialogHeader>
-          <AlertDialogDescription>
-            {t("pages.otherSettings.skillTags.deleteDialogDescription", {
-              tag: tagPendingDeletion?.name ?? "",
-            })}
-          </AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={tagDeleting}>
-              {t("pages.otherSettings.skillTags.cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              loading={tagDeleting}
-              onClick={async (event) => {
-                event.preventDefault()
-                if (tagDeleting) return
-                setTagDeleting(true)
-                try {
-                  if (tagPendingDeletionId) {
-                    if (!(await deleteTag(tagPendingDeletionId))) return
-                  }
-                  setTagPendingDeletionId(null)
-                  showToast({
-                    status: "success",
-                    title: (
-                      <LocalizedMessage
-                        message={{
-                          key: "pages.otherSettings.skillTags.deleted",
-                        }}
-                      />
-                    ),
-                  })
-                } finally {
-                  setTagDeleting(false)
-                }
-              }}
-            >
-              {t("pages.otherSettings.skillTags.delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <DirectorySettings />
-      <Card className="order-1">
-        <CardHeader>
-          <CardTitle>{t("pages.otherSettings.loginMethods.title")}</CardTitle>
-          <CardDescription>
-            {t("pages.otherSettings.loginMethods.description")}
-          </CardDescription>
-          <CardAction>
-            <Dialog
-              open={oauthDialogOpen}
-              onOpenChange={handleOauthDialogOpenChange}
-            >
-              <DialogTrigger render={<Button />}>
-                <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
-                {t("pages.otherSettings.oauth.add")}
-              </DialogTrigger>
-              <DialogContent
-                className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg"
-                closeLabel={t("common.close")}
-              >
-                <form
-                  key={editingOauthID ?? "new"}
-                  className="flex flex-col gap-6"
-                  onSubmit={handleOauthSubmit}
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void copyOauthCallbackURL()}
                 >
-                  <DialogHeader>
-                    <DialogTitle>
-                      {t(
-                        editingOauthConnection
-                          ? "pages.otherSettings.oauth.editDialogTitle"
-                          : "pages.otherSettings.oauth.dialogTitle"
-                      )}
-                    </DialogTitle>
-                  </DialogHeader>
-                  <FieldGroup className="gap-4">
-                    <Field>
-                      <FieldLabel htmlFor="oauth-provider">
-                        {t("pages.otherSettings.oauth.provider")}
-                      </FieldLabel>
-                      <Select
-                        items={providerItems}
-                        value={oauthProvider}
-                        onValueChange={(value) => {
-                          if (value !== null) {
-                            setOauthProvider(value as OAuthProvider)
-                          }
-                        }}
-                      >
-                        <SelectTrigger id="oauth-provider">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false}>
-                          <SelectGroup>
-                            {providerItems.map((item) => (
-                              <SelectItem key={item.value} value={item.value}>
-                                {item.label}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="oauth-name">
-                        {t("pages.otherSettings.oauth.name")}
-                      </FieldLabel>
-                      <Input
-                        id="oauth-name"
-                        name="name"
-                        defaultValue={editingOauthConnection?.name}
-                        placeholder={t(
-                          "pages.otherSettings.oauth.namePlaceholder"
-                        )}
-                        required
-                      />
-                    </Field>
-                    {(oauthProvider === "oidc" ||
-                      oauthProvider === "baizhiyun") && (
+                  {t("pages.otherSettings.oauth.copyCallback")}
+                </Button>
+                <DialogClose render={<Button type="button" />}>
+                  {t("common.close")}
+                </DialogClose>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </SettingsSection>
+        <SettingsSection
+          id="directory"
+          label={t("pages.otherSettings.ldap.title")}
+        >
+          <DirectorySettings />
+        </SettingsSection>
+        <SettingsSection
+          id="email"
+          label={t("pages.otherSettings.email.title")}
+        >
+          <SettingsGroup
+            title={t("pages.otherSettings.email.title")}
+            description={t("pages.otherSettings.email.description")}
+            actions={
+              <Dialog
+                open={emailDialogOpen}
+                onOpenChange={handleEmailDialogOpenChange}
+              >
+                <DialogContent
+                  className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl"
+                  closeLabel={t("common.close")}
+                >
+                  <form
+                    className="flex flex-col gap-6"
+                    onSubmit={handleEmailSettingsSubmit}
+                  >
+                    <DialogHeader>
+                      <DialogTitle>
+                        {t("pages.otherSettings.email.dialogTitle")}
+                      </DialogTitle>
+                    </DialogHeader>
+                    <FieldGroup className="grid gap-4 md:grid-cols-2">
                       <Field>
-                        <FieldLabel htmlFor="oauth-issuer-url">
-                          {t("pages.otherSettings.oauth.issuerUrl")}
+                        <FieldLabel htmlFor="smtp-host">
+                          {t("pages.otherSettings.email.smtpHost")}
                         </FieldLabel>
                         <Input
-                          id="oauth-issuer-url"
-                          name="issuerUrl"
-                          type="url"
-                          defaultValue={editingOauthConnection?.issuerUrl}
-                          placeholder="https://id.example.com"
+                          id="smtp-host"
+                          value={emailSettings.smtpHost}
+                          onChange={(event) =>
+                            updateEmailSetting("smtpHost", event.target.value)
+                          }
                           required
                         />
                       </Field>
-                    )}
-                    <Field>
-                      <FieldLabel htmlFor="oauth-client-id">
-                        {t("pages.otherSettings.oauth.clientId")}
-                      </FieldLabel>
-                      <Input
-                        id="oauth-client-id"
-                        name="clientId"
-                        defaultValue={editingOauthConnection?.clientId}
-                        required
-                      />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="oauth-client-secret">
-                        {t("pages.otherSettings.oauth.clientSecret")}
-                      </FieldLabel>
-                      <Input
-                        id="oauth-client-secret"
-                        name="clientSecret"
-                        type="password"
-                        placeholder={
-                          editingOauthConnection
-                            ? t(
-                                "pages.otherSettings.oauth.secretUpdatePlaceholder"
-                              )
-                            : undefined
-                        }
-                        required={!editingOauthConnection}
-                      />
-                    </Field>
-                    {oauthProvider === "oidc" && (
                       <Field>
-                        <FieldLabel htmlFor="oauth-scopes">
-                          {t("pages.otherSettings.oauth.scopes")}
+                        <FieldLabel htmlFor="smtp-port">
+                          {t("pages.otherSettings.email.smtpPort")}
                         </FieldLabel>
                         <Input
-                          id="oauth-scopes"
-                          name="scopes"
-                          defaultValue={
-                            editingOauthConnection?.provider === "oidc" &&
-                            editingOauthConnection.scopes?.length
-                              ? editingOauthConnection.scopes.join(" ")
-                              : DEFAULT_OIDC_SCOPES
+                          id="smtp-port"
+                          type="number"
+                          min="1"
+                          max="65535"
+                          value={emailSettings.smtpPort}
+                          onChange={(event) =>
+                            updateEmailSetting("smtpPort", event.target.value)
+                          }
+                          required
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="smtp-username">
+                          {t("pages.otherSettings.email.smtpUsername")}
+                        </FieldLabel>
+                        <Input
+                          id="smtp-username"
+                          autoComplete="off"
+                          value={emailSettings.smtpUsername}
+                          onChange={(event) =>
+                            updateEmailSetting(
+                              "smtpUsername",
+                              event.target.value
+                            )
+                          }
+                          required
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="smtp-password">
+                          {t("pages.otherSettings.email.smtpPassword")}
+                        </FieldLabel>
+                        <Input
+                          id="smtp-password"
+                          type="password"
+                          autoComplete="new-password"
+                          placeholder="••••••••••••"
+                          value={emailSettings.smtpPassword}
+                          onChange={(event) =>
+                            updateEmailSetting(
+                              "smtpPassword",
+                              event.target.value
+                            )
                           }
                         />
-                        <FieldDescription>
-                          {t("pages.otherSettings.oauth.scopesDescription")}
-                        </FieldDescription>
                       </Field>
-                    )}
-                    {oauthProvider === "oidc" && (
-                      <FieldSet>
-                        <FieldLegend>
-                          {t("pages.otherSettings.oauth.userinfoFields")}
+                      <FieldSet className="md:col-span-2">
+                        <FieldLegend variant="label">
+                          {t("pages.otherSettings.email.encryption")}
                         </FieldLegend>
-                        <FieldDescription>
-                          {t("pages.otherSettings.oauth.userinfoDescription")}
-                        </FieldDescription>
-                        <FieldGroup className="gap-4">
-                          <Field>
-                            <FieldLabel htmlFor="oauth-id-field">
-                              {t("pages.otherSettings.oauth.idField")}
+                        <RadioGroup
+                          className="grid grid-cols-3 gap-3"
+                          value={emailSettings.encryption}
+                          onValueChange={(value) =>
+                            updateEmailSetting(
+                              "encryption",
+                              value as Encryption
+                            )
+                          }
+                          aria-label={t("pages.otherSettings.email.encryption")}
+                        >
+                          {encryptionItems.map((item) => (
+                            <FieldLabel
+                              key={item.value}
+                              htmlFor={`smtp-encryption-${item.value}`}
+                              className="h-9 w-full cursor-pointer rounded-md border border-input px-2.5 font-normal shadow-xs transition-[color,box-shadow] hover:bg-muted/50 has-[:focus-visible]:border-ring has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 dark:bg-input/30"
+                            >
+                              <RadioGroupItem
+                                id={`smtp-encryption-${item.value}`}
+                                value={item.value}
+                              />
+                              <span className="truncate">{item.label}</span>
                             </FieldLabel>
-                            <Input
-                              id="oauth-id-field"
-                              name="idField"
-                              defaultValue={
-                                editingOauthConnection?.idField ??
-                                OIDC_FIELD_DEFAULTS.idField
-                              }
-                              required
-                            />
-                          </Field>
-                          <Field>
-                            <FieldLabel htmlFor="oauth-username-field">
-                              {t("pages.otherSettings.oauth.usernameField")}
-                            </FieldLabel>
-                            <Input
-                              id="oauth-username-field"
-                              name="usernameField"
-                              defaultValue={
-                                editingOauthConnection?.usernameField ??
-                                OIDC_FIELD_DEFAULTS.usernameField
-                              }
-                              required
-                            />
-                          </Field>
-                          <Field>
-                            <FieldLabel htmlFor="oauth-avatar-field">
-                              {t("pages.otherSettings.oauth.avatarField")}
-                            </FieldLabel>
-                            <Input
-                              id="oauth-avatar-field"
-                              name="avatarField"
-                              defaultValue={
-                                editingOauthConnection?.avatarField ??
-                                OIDC_FIELD_DEFAULTS.avatarField
-                              }
-                              required
-                            />
-                          </Field>
-                          <Field>
-                            <FieldLabel htmlFor="oauth-email-field">
-                              {t("pages.otherSettings.oauth.emailField")}
-                            </FieldLabel>
-                            <Input
-                              id="oauth-email-field"
-                              name="emailField"
-                              defaultValue={
-                                editingOauthConnection?.emailField ??
-                                OIDC_FIELD_DEFAULTS.emailField
-                              }
-                              required
-                            />
-                          </Field>
-                        </FieldGroup>
+                          ))}
+                        </RadioGroup>
                       </FieldSet>
-                    )}
-                    {oauthProvider === "baizhiyun" && (
-                      <FieldDescription>
-                        {t("pages.otherSettings.oauth.baizhiyunScopes")}
-                      </FieldDescription>
-                    )}
-                  </FieldGroup>
-                  <DialogFooter>
-                    <DialogClose
-                      render={
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={oauthSaving}
+                      <Field>
+                        <FieldLabel htmlFor="sender-name">
+                          {t("pages.otherSettings.email.senderName")}
+                        </FieldLabel>
+                        <Input
+                          id="sender-name"
+                          value={emailSettings.senderName}
+                          onChange={(event) =>
+                            updateEmailSetting("senderName", event.target.value)
+                          }
+                          required
                         />
-                      }
-                    >
-                      {t("pages.otherSettings.oauth.cancel")}
-                    </DialogClose>
-                    <Button
-                      type="submit"
-                      loading={oauthSaving}
-                      disabled={oauthSaving}
-                      aria-busy={oauthSaving}
-                    >
-                      {t(
-                        editingOauthConnection
-                          ? "pages.otherSettings.oauth.updateConnection"
-                          : "pages.otherSettings.oauth.addConnection"
-                      )}
-                    </Button>
-                  </DialogFooter>
-                </form>
-              </DialogContent>
-            </Dialog>
-          </CardAction>
-        </CardHeader>
-        <CardContent>
-          <ItemGroup>
-            <Item variant="outline">
-              <ItemContent>
-                <ItemTitle>
-                  {t("pages.otherSettings.loginMethods.password")}
-                </ItemTitle>
-              </ItemContent>
-              <ItemActions>
-                <Switch
-                  checked={loginMethodSettings.passwordEnabled}
-                  disabled={loginMethodSaving !== null}
-                  onCheckedChange={setPasswordPendingValue}
-                  aria-label={t("pages.otherSettings.loginMethods.password")}
-                  aria-busy={loginMethodSaving === "passwordEnabled"}
-                />
-              </ItemActions>
-            </Item>
-            {oauthConnections.map((connection) => (
-              <Item key={connection.id} variant="outline">
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="sender-email">
+                          {t("pages.otherSettings.email.senderEmail")}
+                        </FieldLabel>
+                        <Input
+                          id="sender-email"
+                          type="email"
+                          value={emailSettings.senderEmail}
+                          onChange={(event) =>
+                            updateEmailSetting(
+                              "senderEmail",
+                              event.target.value
+                            )
+                          }
+                          required
+                        />
+                      </Field>
+                    </FieldGroup>
+
+                    <DialogFooter>
+                      <DialogClose
+                        disabled={emailSaving}
+                        render={<Button type="button" variant="outline" />}
+                      >
+                        {t("pages.otherSettings.email.cancel")}
+                      </DialogClose>
+                      <Button
+                        loading={emailSaving}
+                        disabled={!emailSettingsDirty}
+                        type="submit"
+                      >
+                        {t("pages.otherSettings.email.save")}
+                      </Button>
+                    </DialogFooter>
+                  </form>
+                </DialogContent>
+              </Dialog>
+            }
+          >
+            <ItemGroup>
+              <Item variant="outline">
                 <ItemContent>
                   <ItemTitle>
-                    {connection.name}
-                    <Badge
-                      variant="outline"
-                      className={
-                        connection.enabled
-                          ? "border-green-500/40 text-green-700 dark:border-green-400/40 dark:text-green-400"
-                          : "border-red-500/40 text-red-700 dark:border-red-400/40 dark:text-red-400"
-                      }
-                    >
-                      {t(
-                        connection.enabled
-                          ? "pages.otherSettings.oauth.enabled"
-                          : "pages.otherSettings.oauth.disabled"
-                      )}
-                    </Badge>
+                    {t("pages.otherSettings.email.sendingConfiguration")}
                   </ItemTitle>
+                  <ItemDescription>
+                    {emailConfigurationVisible ? (
+                      <bdi>{savedEmailSettings.senderEmail}</bdi>
+                    ) : (
+                      t("pages.otherSettings.email.notConfigured")
+                    )}
+                  </ItemDescription>
                 </ItemContent>
                 <ItemActions>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          className="cursor-pointer"
-                          aria-label={t("common.more")}
-                        />
-                      }
-                    >
-                      <HugeiconsIcon
-                        icon={MoreHorizontalIcon}
-                        strokeWidth={2}
-                      />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuGroup>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            setOauthPendingAction({
-                              connection,
-                              action: connection.enabled ? "disable" : "enable",
-                            })
-                          }
-                        >
-                          <HugeiconsIcon
-                            icon={connection.enabled ? PowerOffIcon : PowerIcon}
-                            strokeWidth={2}
-                          />
-                          {t(
-                            connection.enabled
-                              ? "pages.otherSettings.oauth.disable"
-                              : "pages.otherSettings.oauth.enable"
-                          )}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => openOauthEditDialog(connection)}
-                        >
-                          <HugeiconsIcon icon={Edit02Icon} strokeWidth={2} />
-                          {t("pages.otherSettings.oauth.edit")}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => setOauthCallbackDialogOpen(true)}
-                        >
-                          <HugeiconsIcon icon={Route02Icon} strokeWidth={2} />
-                          {t("pages.otherSettings.oauth.viewCallback")}
-                        </DropdownMenuItem>
-                      </DropdownMenuGroup>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuGroup>
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={() =>
-                            setOauthPendingAction({
-                              connection,
-                              action: "delete",
-                            })
-                          }
-                        >
-                          <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
-                          {t("pages.otherSettings.oauth.delete")}
-                        </DropdownMenuItem>
-                      </DropdownMenuGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => handleEmailDialogOpenChange(true)}
+                  >
+                    {t("pages.otherSettings.email.configure")}
+                  </Button>
                 </ItemActions>
-                <ItemFooter>
-                  <Item size="sm" variant="outline">
+              </Item>
+              {emailConfigurationVisible && (
+                <>
+                  <Item variant="outline">
+                    <ItemContent>
+                      <ItemTitle>
+                        {t("pages.otherSettings.loginMethods.emailCode")}
+                      </ItemTitle>
+                    </ItemContent>
+                    <ItemActions>
+                      <Switch
+                        checked={loginMethodSettings.emailCodeEnabled}
+                        disabled={loginMethodSaving !== null}
+                        onCheckedChange={setEmailCodePendingValue}
+                        aria-label={t(
+                          "pages.otherSettings.loginMethods.emailCode"
+                        )}
+                        aria-busy={loginMethodSaving === "emailCodeEnabled"}
+                      />
+                    </ItemActions>
+                  </Item>
+                  <Item variant="outline">
                     <ItemContent>
                       <ItemTitle>
                         {t(
@@ -1450,12 +1552,13 @@ export function OtherSettingsPage() {
                     </ItemContent>
                     <ItemActions>
                       <Switch
-                        checked={connection.autoRegistrationEnabled}
+                        checked={
+                          loginMethodSettings.emailCodeAutoRegistrationEnabled
+                        }
                         disabled={autoRegistrationSaving}
                         onCheckedChange={(enabled) =>
                           setAutoRegistrationPending({
-                            type: "oauth",
-                            connection,
+                            type: "email",
                             enabled,
                           })
                         }
@@ -1464,577 +1567,465 @@ export function OtherSettingsPage() {
                         )}
                         aria-busy={
                           autoRegistrationSaving &&
-                          autoRegistrationPending?.type === "oauth" &&
-                          autoRegistrationPending.connection.id ===
-                            connection.id
+                          autoRegistrationPending?.type === "email"
                         }
                       />
                     </ItemActions>
                   </Item>
-                </ItemFooter>
-              </Item>
-            ))}
-          </ItemGroup>
-        </CardContent>
-      </Card>
-
-      <AlertDialog
-        open={oauthPendingAction !== null}
-        onOpenChange={(open) => {
-          if (!open && !oauthActionSaving) {
-            setOauthPendingAction(null)
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {oauthPendingAction &&
-                t(
-                  `pages.otherSettings.oauth.${oauthPendingAction.action}DialogTitle`,
-                  { name: oauthPendingAction.connection.name }
-                )}
-            </AlertDialogTitle>
-          </AlertDialogHeader>
-          <AlertDialogDescription>
-            {oauthPendingAction &&
-              t(
-                `pages.otherSettings.oauth.${oauthPendingAction.action}DialogDescription`,
-                { name: oauthPendingAction.connection.name }
-              )}
-          </AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={oauthActionSaving}>
-              {t("pages.otherSettings.oauth.cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant={
-                oauthPendingAction?.action === "delete"
-                  ? "destructive"
-                  : "default"
-              }
-              disabled={oauthActionSaving}
-              loading={oauthActionSaving}
-              aria-busy={oauthActionSaving}
-              onClick={confirmOauthAction}
-            >
-              {oauthPendingAction &&
-                t(
-                  `pages.otherSettings.oauth.confirm${oauthPendingAction.action[0].toUpperCase()}${oauthPendingAction.action.slice(1)}`
-                )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <Dialog
-        open={oauthCallbackDialogOpen}
-        onOpenChange={setOauthCallbackDialogOpen}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {t("pages.otherSettings.oauth.callbackDialogTitle")}
-            </DialogTitle>
-          </DialogHeader>
-          <Field>
-            <FieldLabel htmlFor="oauth-callback-url">
-              {t("pages.otherSettings.oauth.callbackURL")}
-            </FieldLabel>
-            <Input
-              id="oauth-callback-url"
-              className="font-mono"
-              value={oauthCallbackURL}
-              readOnly
-              spellCheck={false}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-          </Field>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void copyOauthCallbackURL()}
-            >
-              {t("pages.otherSettings.oauth.copyCallback")}
-            </Button>
-            <DialogClose render={<Button type="button" />}>
-              {t("common.close")}
-            </DialogClose>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Card className="order-2">
-        <CardHeader>
-          <CardTitle>{t("pages.otherSettings.email.title")}</CardTitle>
-          <CardDescription>
-            {t("pages.otherSettings.email.description")}
-          </CardDescription>
-          <Dialog
-            open={emailDialogOpen}
-            onOpenChange={handleEmailDialogOpenChange}
-          >
-            <DialogContent
-              className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl"
-              closeLabel={t("common.close")}
-            >
-              <form
-                className="flex flex-col gap-6"
-                onSubmit={handleEmailSettingsSubmit}
-              >
-                <DialogHeader>
-                  <DialogTitle>
-                    {t("pages.otherSettings.email.dialogTitle")}
-                  </DialogTitle>
-                </DialogHeader>
-                <FieldGroup className="grid gap-4 md:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="smtp-host">
-                      {t("pages.otherSettings.email.smtpHost")}
-                    </FieldLabel>
-                    <Input
-                      id="smtp-host"
-                      value={emailSettings.smtpHost}
-                      onChange={(event) =>
-                        updateEmailSetting("smtpHost", event.target.value)
-                      }
-                      required
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="smtp-port">
-                      {t("pages.otherSettings.email.smtpPort")}
-                    </FieldLabel>
-                    <Input
-                      id="smtp-port"
-                      type="number"
-                      min="1"
-                      max="65535"
-                      value={emailSettings.smtpPort}
-                      onChange={(event) =>
-                        updateEmailSetting("smtpPort", event.target.value)
-                      }
-                      required
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="smtp-username">
-                      {t("pages.otherSettings.email.smtpUsername")}
-                    </FieldLabel>
-                    <Input
-                      id="smtp-username"
-                      autoComplete="off"
-                      value={emailSettings.smtpUsername}
-                      onChange={(event) =>
-                        updateEmailSetting("smtpUsername", event.target.value)
-                      }
-                      required
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="smtp-password">
-                      {t("pages.otherSettings.email.smtpPassword")}
-                    </FieldLabel>
-                    <Input
-                      id="smtp-password"
-                      type="password"
-                      autoComplete="new-password"
-                      placeholder="••••••••••••"
-                      value={emailSettings.smtpPassword}
-                      onChange={(event) =>
-                        updateEmailSetting("smtpPassword", event.target.value)
-                      }
-                    />
-                  </Field>
-                  <FieldSet className="md:col-span-2">
-                    <FieldLegend variant="label">
-                      {t("pages.otherSettings.email.encryption")}
-                    </FieldLegend>
-                    <RadioGroup
-                      className="grid grid-cols-3 gap-3"
-                      value={emailSettings.encryption}
-                      onValueChange={(value) =>
-                        updateEmailSetting("encryption", value as Encryption)
-                      }
-                      aria-label={t("pages.otherSettings.email.encryption")}
-                    >
-                      {encryptionItems.map((item) => (
-                        <FieldLabel
-                          key={item.value}
-                          htmlFor={`smtp-encryption-${item.value}`}
-                          className="h-9 w-full cursor-pointer rounded-md border border-input px-2.5 font-normal shadow-xs transition-[color,box-shadow] hover:bg-muted/50 has-[:focus-visible]:border-ring has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 dark:bg-input/30"
-                        >
-                          <RadioGroupItem
-                            id={`smtp-encryption-${item.value}`}
-                            value={item.value}
-                          />
-                          <span className="truncate">{item.label}</span>
-                        </FieldLabel>
-                      ))}
-                    </RadioGroup>
-                  </FieldSet>
-                  <Field>
-                    <FieldLabel htmlFor="sender-name">
-                      {t("pages.otherSettings.email.senderName")}
-                    </FieldLabel>
-                    <Input
-                      id="sender-name"
-                      value={emailSettings.senderName}
-                      onChange={(event) =>
-                        updateEmailSetting("senderName", event.target.value)
-                      }
-                      required
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="sender-email">
-                      {t("pages.otherSettings.email.senderEmail")}
-                    </FieldLabel>
-                    <Input
-                      id="sender-email"
-                      type="email"
-                      value={emailSettings.senderEmail}
-                      onChange={(event) =>
-                        updateEmailSetting("senderEmail", event.target.value)
-                      }
-                      required
-                    />
-                  </Field>
-                </FieldGroup>
-
-                <DialogFooter>
-                  <DialogClose
-                    disabled={emailSaving}
-                    render={<Button type="button" variant="outline" />}
-                  >
-                    {t("pages.otherSettings.email.cancel")}
-                  </DialogClose>
-                  <Button
-                    loading={emailSaving}
-                    disabled={!emailSettingsDirty}
-                    type="submit"
-                  >
-                    {t("pages.otherSettings.email.save")}
-                  </Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
-        </CardHeader>
-        <CardContent>
-          <ItemGroup>
-            <Item variant="outline">
-              <ItemContent>
-                <ItemTitle>
-                  {t("pages.otherSettings.email.sendingConfiguration")}
-                </ItemTitle>
-                <ItemDescription>
-                  {emailConfigurationVisible ? (
-                    <bdi>{savedEmailSettings.senderEmail}</bdi>
-                  ) : (
-                    t("pages.otherSettings.email.notConfigured")
-                  )}
-                </ItemDescription>
-              </ItemContent>
-              <ItemActions>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => handleEmailDialogOpenChange(true)}
-                >
-                  {t("pages.otherSettings.email.configure")}
-                </Button>
-              </ItemActions>
-            </Item>
-            {emailConfigurationVisible && (
-              <>
-                <Item variant="outline">
-                  <ItemContent>
-                    <ItemTitle>
-                      {t("pages.otherSettings.loginMethods.emailCode")}
-                    </ItemTitle>
-                  </ItemContent>
-                  <ItemActions>
-                    <Switch
-                      checked={loginMethodSettings.emailCodeEnabled}
-                      disabled={loginMethodSaving !== null}
-                      onCheckedChange={setEmailCodePendingValue}
-                      aria-label={t(
-                        "pages.otherSettings.loginMethods.emailCode"
-                      )}
-                      aria-busy={loginMethodSaving === "emailCodeEnabled"}
-                    />
-                  </ItemActions>
-                </Item>
-                <Item variant="outline">
-                  <ItemContent>
-                    <ItemTitle>
-                      {t(
-                        "pages.otherSettings.loginMethods.autoRegisterMissingUsers"
-                      )}
-                    </ItemTitle>
-                  </ItemContent>
-                  <ItemActions>
-                    <Switch
-                      checked={
-                        loginMethodSettings.emailCodeAutoRegistrationEnabled
-                      }
-                      disabled={autoRegistrationSaving}
-                      onCheckedChange={(enabled) =>
-                        setAutoRegistrationPending({
-                          type: "email",
-                          enabled,
+                  {loginMethodSettings.emailCodeAutoRegistrationEnabled && (
+                    <RegistrationDomainAllowlist
+                      domains={registrationDomains}
+                      onSave={async (domains) => {
+                        const saved = await api<{
+                          email_code_auto_registration_domains: string[]
+                        }>("/api/admin/v1/settings/authentication", {
+                          method: "PATCH",
+                          body: JSON.stringify({
+                            email_code_auto_registration_domains: domains,
+                          }),
                         })
-                      }
-                      aria-label={t(
-                        "pages.otherSettings.loginMethods.autoRegisterMissingUsers"
-                      )}
-                      aria-busy={
-                        autoRegistrationSaving &&
-                        autoRegistrationPending?.type === "email"
-                      }
+                        setRegistrationDomains(
+                          saved.email_code_auto_registration_domains
+                        )
+                      }}
                     />
-                  </ItemActions>
-                </Item>
-                {loginMethodSettings.emailCodeAutoRegistrationEnabled && (
-                  <RegistrationDomainAllowlist
-                    domains={registrationDomains}
-                    onSave={async (domains) => {
-                      const saved = await api<{
-                        email_code_auto_registration_domains: string[]
-                      }>("/api/admin/v1/settings/authentication", {
-                        method: "PATCH",
-                        body: JSON.stringify({
-                          email_code_auto_registration_domains: domains,
-                        }),
-                      })
-                      setRegistrationDomains(
-                        saved.email_code_auto_registration_domains
-                      )
-                    }}
-                  />
-                )}
-                <Item
-                  render={<form onSubmit={handleTestEmail} />}
-                  variant="outline"
-                >
-                  <ItemContent>
-                    <Field>
-                      <FieldLabel className="sr-only" htmlFor="test-recipient">
+                  )}
+                  <Item
+                    render={<form onSubmit={handleTestEmail} />}
+                    variant="outline"
+                  >
+                    <ItemContent>
+                      <FieldLabel htmlFor="test-recipient">
                         {t("pages.otherSettings.email.testRecipient")}
                       </FieldLabel>
+                    </ItemContent>
+                    <ItemActions className="ms-auto max-w-full flex-wrap justify-end">
                       <Input
+                        className="w-40 max-w-full"
                         id="test-recipient"
                         name="recipient"
                         type="email"
                         placeholder="admin@example.com"
                         required
                       />
-                    </Field>
-                  </ItemContent>
-                  <ItemActions>
-                    <Button
-                      type="submit"
-                      variant="secondary"
-                      disabled={testSending}
-                      loading={testSending}
-                      aria-busy={testSending}
-                    >
-                      {!testSending && (
-                        <HugeiconsIcon
-                          icon={MailSend02Icon}
-                          data-icon="inline-start"
-                        />
-                      )}
-                      {t("pages.otherSettings.email.sendTest")}
-                    </Button>
-                  </ItemActions>
-                </Item>
-              </>
-            )}
-          </ItemGroup>
-        </CardContent>
-      </Card>
-
-      <AlertDialog
-        open={passwordPendingValue !== null}
-        onOpenChange={(open) => {
-          if (!open && loginMethodSaving === null) {
-            setPasswordPendingValue(null)
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t(
-                passwordPendingValue
-                  ? "pages.otherSettings.loginMethods.enablePasswordDialogTitle"
-                  : "pages.otherSettings.loginMethods.disablePasswordDialogTitle"
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="ghost"
+                        disabled={testSending}
+                        loading={testSending}
+                        aria-busy={testSending}
+                      >
+                        {!testSending && (
+                          <HugeiconsIcon
+                            icon={MailSend02Icon}
+                            data-icon="inline-start"
+                          />
+                        )}
+                        {t("pages.otherSettings.email.sendTest")}
+                      </Button>
+                    </ItemActions>
+                  </Item>
+                </>
               )}
-            </AlertDialogTitle>
-          </AlertDialogHeader>
-          <AlertDialogDescription>
-            {t(
-              passwordPendingValue
-                ? "pages.otherSettings.loginMethods.enablePasswordDialogDescription"
-                : "pages.otherSettings.loginMethods.disablePasswordDialogDescription"
-            )}
-          </AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={loginMethodSaving !== null}>
-              {t("pages.otherSettings.email.cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={loginMethodSaving !== null}
-              loading={loginMethodSaving === "passwordEnabled"}
-              aria-busy={loginMethodSaving === "passwordEnabled"}
-              onClick={async () => {
-                if (passwordPendingValue === null) {
-                  return
-                }
+            </ItemGroup>
+          </SettingsGroup>
 
-                if (
-                  await setLoginMethodEnabled(
-                    "passwordEnabled",
+          <AlertDialog
+            open={passwordPendingValue !== null}
+            onOpenChange={(open) => {
+              if (!open && loginMethodSaving === null) {
+                setPasswordPendingValue(null)
+              }
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {t(
                     passwordPendingValue
-                  )
-                ) {
-                  setPasswordPendingValue(null)
-                }
-              }}
-            >
-              {t(
-                passwordPendingValue
-                  ? "pages.otherSettings.loginMethods.confirmEnablePassword"
-                  : "pages.otherSettings.loginMethods.confirmDisablePassword"
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={emailCodePendingValue !== null}
-        onOpenChange={(open) => {
-          if (!open && loginMethodSaving === null) {
-            setEmailCodePendingValue(null)
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t(
-                emailCodePendingValue
-                  ? "pages.otherSettings.loginMethods.enableEmailCodeDialogTitle"
-                  : "pages.otherSettings.loginMethods.disableEmailCodeDialogTitle"
-              )}
-            </AlertDialogTitle>
-          </AlertDialogHeader>
-          <AlertDialogDescription>
-            {t(
-              emailCodePendingValue
-                ? "pages.otherSettings.loginMethods.enableEmailCodeDialogDescription"
-                : "pages.otherSettings.loginMethods.disableEmailCodeDialogDescription"
-            )}
-          </AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={loginMethodSaving !== null}>
-              {t("pages.otherSettings.email.cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={loginMethodSaving !== null}
-              loading={loginMethodSaving === "emailCodeEnabled"}
-              aria-busy={loginMethodSaving === "emailCodeEnabled"}
-              onClick={async () => {
-                if (emailCodePendingValue === null) {
-                  return
-                }
-
-                if (
-                  await setLoginMethodEnabled(
-                    "emailCodeEnabled",
-                    emailCodePendingValue
-                  )
-                ) {
-                  setEmailCodePendingValue(null)
-                }
-              }}
-            >
-              {t(
-                emailCodePendingValue
-                  ? "pages.otherSettings.loginMethods.confirmEnableEmailCode"
-                  : "pages.otherSettings.loginMethods.confirmDisableEmailCode"
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={autoRegistrationPending !== null}
-        onOpenChange={(open) => {
-          if (!open && !autoRegistrationSaving) {
-            setAutoRegistrationPending(null)
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {autoRegistrationPending &&
-                t(
-                  autoRegistrationPending.type === "email"
-                    ? autoRegistrationPending.enabled
-                      ? "pages.otherSettings.loginMethods.enableEmailAutoRegistrationDialogTitle"
-                      : "pages.otherSettings.loginMethods.disableEmailAutoRegistrationDialogTitle"
-                    : autoRegistrationPending.enabled
-                      ? "pages.otherSettings.loginMethods.enableOauthAutoRegistrationDialogTitle"
-                      : "pages.otherSettings.loginMethods.disableOauthAutoRegistrationDialogTitle",
-                  autoRegistrationPending.type === "oauth"
-                    ? { name: autoRegistrationPending.connection.name }
-                    : undefined
+                      ? "pages.otherSettings.loginMethods.enablePasswordDialogTitle"
+                      : "pages.otherSettings.loginMethods.disablePasswordDialogTitle"
+                  )}
+                </AlertDialogTitle>
+              </AlertDialogHeader>
+              <AlertDialogDescription>
+                {t(
+                  passwordPendingValue
+                    ? "pages.otherSettings.loginMethods.enablePasswordDialogDescription"
+                    : "pages.otherSettings.loginMethods.disablePasswordDialogDescription"
                 )}
-            </AlertDialogTitle>
-          </AlertDialogHeader>
-          <AlertDialogDescription>
-            {autoRegistrationPending &&
-              t(
-                autoRegistrationPending.type === "email"
-                  ? autoRegistrationPending.enabled
-                    ? "pages.otherSettings.loginMethods.enableEmailAutoRegistrationDialogDescription"
-                    : "pages.otherSettings.loginMethods.disableEmailAutoRegistrationDialogDescription"
-                  : autoRegistrationPending.enabled
-                    ? "pages.otherSettings.loginMethods.enableOauthAutoRegistrationDialogDescription"
-                    : "pages.otherSettings.loginMethods.disableOauthAutoRegistrationDialogDescription",
-                autoRegistrationPending.type === "oauth"
-                  ? { name: autoRegistrationPending.connection.name }
-                  : undefined
-              )}
-          </AlertDialogDescription>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={autoRegistrationSaving}>
-              {t("pages.otherSettings.email.cancel")}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={autoRegistrationSaving}
-              loading={autoRegistrationSaving}
-              aria-busy={autoRegistrationSaving}
-              onClick={confirmAutoRegistration}
+              </AlertDialogDescription>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={loginMethodSaving !== null}>
+                  {t("pages.otherSettings.email.cancel")}
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={loginMethodSaving !== null}
+                  loading={loginMethodSaving === "passwordEnabled"}
+                  aria-busy={loginMethodSaving === "passwordEnabled"}
+                  onClick={async () => {
+                    if (passwordPendingValue === null) {
+                      return
+                    }
+
+                    if (
+                      await setLoginMethodEnabled(
+                        "passwordEnabled",
+                        passwordPendingValue
+                      )
+                    ) {
+                      setPasswordPendingValue(null)
+                    }
+                  }}
+                >
+                  {t(
+                    passwordPendingValue
+                      ? "pages.otherSettings.loginMethods.confirmEnablePassword"
+                      : "pages.otherSettings.loginMethods.confirmDisablePassword"
+                  )}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
+          <AlertDialog
+            open={emailCodePendingValue !== null}
+            onOpenChange={(open) => {
+              if (!open && loginMethodSaving === null) {
+                setEmailCodePendingValue(null)
+              }
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {t(
+                    emailCodePendingValue
+                      ? "pages.otherSettings.loginMethods.enableEmailCodeDialogTitle"
+                      : "pages.otherSettings.loginMethods.disableEmailCodeDialogTitle"
+                  )}
+                </AlertDialogTitle>
+              </AlertDialogHeader>
+              <AlertDialogDescription>
+                {t(
+                  emailCodePendingValue
+                    ? "pages.otherSettings.loginMethods.enableEmailCodeDialogDescription"
+                    : "pages.otherSettings.loginMethods.disableEmailCodeDialogDescription"
+                )}
+              </AlertDialogDescription>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={loginMethodSaving !== null}>
+                  {t("pages.otherSettings.email.cancel")}
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={loginMethodSaving !== null}
+                  loading={loginMethodSaving === "emailCodeEnabled"}
+                  aria-busy={loginMethodSaving === "emailCodeEnabled"}
+                  onClick={async () => {
+                    if (emailCodePendingValue === null) {
+                      return
+                    }
+
+                    if (
+                      await setLoginMethodEnabled(
+                        "emailCodeEnabled",
+                        emailCodePendingValue
+                      )
+                    ) {
+                      setEmailCodePendingValue(null)
+                    }
+                  }}
+                >
+                  {t(
+                    emailCodePendingValue
+                      ? "pages.otherSettings.loginMethods.confirmEnableEmailCode"
+                      : "pages.otherSettings.loginMethods.confirmDisableEmailCode"
+                  )}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
+          <AlertDialog
+            open={autoRegistrationPending !== null}
+            onOpenChange={(open) => {
+              if (!open && !autoRegistrationSaving) {
+                setAutoRegistrationPending(null)
+              }
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {autoRegistrationPending &&
+                    t(
+                      autoRegistrationPending.type === "email"
+                        ? autoRegistrationPending.enabled
+                          ? "pages.otherSettings.loginMethods.enableEmailAutoRegistrationDialogTitle"
+                          : "pages.otherSettings.loginMethods.disableEmailAutoRegistrationDialogTitle"
+                        : autoRegistrationPending.enabled
+                          ? "pages.otherSettings.loginMethods.enableOauthAutoRegistrationDialogTitle"
+                          : "pages.otherSettings.loginMethods.disableOauthAutoRegistrationDialogTitle",
+                      autoRegistrationPending.type === "oauth"
+                        ? { name: autoRegistrationPending.connection.name }
+                        : undefined
+                    )}
+                </AlertDialogTitle>
+              </AlertDialogHeader>
+              <AlertDialogDescription>
+                {autoRegistrationPending &&
+                  t(
+                    autoRegistrationPending.type === "email"
+                      ? autoRegistrationPending.enabled
+                        ? "pages.otherSettings.loginMethods.enableEmailAutoRegistrationDialogDescription"
+                        : "pages.otherSettings.loginMethods.disableEmailAutoRegistrationDialogDescription"
+                      : autoRegistrationPending.enabled
+                        ? "pages.otherSettings.loginMethods.enableOauthAutoRegistrationDialogDescription"
+                        : "pages.otherSettings.loginMethods.disableOauthAutoRegistrationDialogDescription",
+                    autoRegistrationPending.type === "oauth"
+                      ? { name: autoRegistrationPending.connection.name }
+                      : undefined
+                  )}
+              </AlertDialogDescription>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={autoRegistrationSaving}>
+                  {t("pages.otherSettings.email.cancel")}
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={autoRegistrationSaving}
+                  loading={autoRegistrationSaving}
+                  aria-busy={autoRegistrationSaving}
+                  onClick={confirmAutoRegistration}
+                >
+                  {t(
+                    autoRegistrationPending?.enabled
+                      ? "pages.otherSettings.loginMethods.confirmEnableAutoRegistration"
+                      : "pages.otherSettings.loginMethods.confirmDisableAutoRegistration"
+                  )}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </SettingsSection>
+        <SettingsSection id="distribution" label={t("distributionUi.title")}>
+          <ClientDistributionSettings />
+        </SettingsSection>
+        <SettingsSection
+          id="proxies"
+          label={t("pages.otherSettings.proxies.title")}
+        >
+          <ProxySettings />
+        </SettingsSection>
+        <SettingsSection
+          id="skill-tags"
+          label={t("pages.otherSettings.skillTags.title")}
+        >
+          <SettingsGroup
+            title={t("pages.otherSettings.skillTags.title")}
+            description={t("pages.otherSettings.skillTags.description")}
+            actions={
+              <Button type="button" size="sm" variant="secondary" onClick={() => openTagDialog()}>
+                <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+                {t("pages.otherSettings.skillTags.add")}
+              </Button>
+            }
+          >
+            {skillTags.length > 0 ? (
+              <ItemGroup className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-2">
+                {skillTags.map((tag) => (
+                  <Item
+                    className="w-full"
+                    key={tag.id}
+                    size="sm"
+                    variant="outline"
+                  >
+                    <ItemMedia variant="icon">
+                      <HugeiconsIcon icon={TagsIcon} strokeWidth={2} />
+                    </ItemMedia>
+                    <ItemContent className="min-w-0">
+                      <ItemTitle title={tag.name}>{tag.name}</ItemTitle>
+                    </ItemContent>
+                    <ItemActions>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              aria-label={t("common.more")}
+                              size="icon-sm"
+                              type="button"
+                              variant="ghost"
+                            />
+                          }
+                        >
+                          <HugeiconsIcon
+                            icon={MoreHorizontalIcon}
+                            strokeWidth={2}
+                          />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuGroup>
+                            <DropdownMenuItem
+                              onClick={() => openTagDialog(tag.id)}
+                            >
+                              <HugeiconsIcon
+                                icon={Edit02Icon}
+                                strokeWidth={2}
+                              />
+                              {t("pages.otherSettings.skillTags.edit")}
+                            </DropdownMenuItem>
+                          </DropdownMenuGroup>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuGroup>
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={() => setTagPendingDeletionId(tag.id)}
+                            >
+                              <HugeiconsIcon
+                                icon={Delete02Icon}
+                                strokeWidth={2}
+                              />
+                              {t("pages.otherSettings.skillTags.delete")}
+                            </DropdownMenuItem>
+                          </DropdownMenuGroup>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </ItemActions>
+                  </Item>
+                ))}
+              </ItemGroup>
+            ) : (
+              <p className="py-6 text-center text-muted-foreground">
+                {t("pages.otherSettings.skillTags.empty")}
+              </p>
+            )}
+          </SettingsGroup>
+
+          <Dialog
+            open={tagDialogOpen}
+            onOpenChange={(open) => {
+              if (!tagSaving) handleTagDialogOpenChange(open)
+            }}
+          >
+            <DialogContent
+              className="sm:max-w-sm"
+              closeLabel={t("common.close")}
             >
-              {t(
-                autoRegistrationPending?.enabled
-                  ? "pages.otherSettings.loginMethods.confirmEnableAutoRegistration"
-                  : "pages.otherSettings.loginMethods.confirmDisableAutoRegistration"
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <PaidLicenseCard className="order-6" />
-      <AboutCard className="order-7" />
-    </section>
+              <form className="flex flex-col gap-6" onSubmit={handleTagSubmit}>
+                <DialogHeader>
+                  <DialogTitle>
+                    {editingTagId
+                      ? t("pages.otherSettings.skillTags.editDialogTitle")
+                      : t("pages.otherSettings.skillTags.addDialogTitle")}
+                  </DialogTitle>
+                </DialogHeader>
+                <FieldGroup className="gap-4">
+                  <Field data-invalid={Boolean(tagError)}>
+                    <FieldLabel htmlFor="skill-tag-name">
+                      {t("pages.otherSettings.skillTags.name")}
+                    </FieldLabel>
+                    <Input
+                      aria-invalid={Boolean(tagError)}
+                      autoFocus
+                      id="skill-tag-name"
+                      maxLength={32}
+                      placeholder={t(
+                        "pages.otherSettings.skillTags.namePlaceholder"
+                      )}
+                      required
+                      value={tagName}
+                      onChange={(event) => {
+                        setTagName(event.target.value)
+                        setTagError("")
+                      }}
+                    />
+                    <FieldError>{translateMessage(t, tagError)}</FieldError>
+                  </Field>
+                </FieldGroup>
+                <DialogFooter>
+                  <DialogClose
+                    disabled={tagSaving}
+                    render={<Button type="button" variant="outline" />}
+                  >
+                    {t("pages.otherSettings.skillTags.cancel")}
+                  </DialogClose>
+                  <Button
+                    loading={tagSaving}
+                    disabled={!tagName.trim()}
+                    type="submit"
+                  >
+                    {editingTagId
+                      ? t("pages.otherSettings.skillTags.save")
+                      : t("pages.otherSettings.skillTags.create")}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+
+          <AlertDialog
+            open={tagPendingDeletionId !== null}
+            onOpenChange={(open) => {
+              if (!open && !tagDeleting) {
+                setTagPendingDeletionId(null)
+              }
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {t("pages.otherSettings.skillTags.deleteDialogTitle")}
+                </AlertDialogTitle>
+              </AlertDialogHeader>
+              <AlertDialogDescription>
+                {t("pages.otherSettings.skillTags.deleteDialogDescription", {
+                  tag: tagPendingDeletion?.name ?? "",
+                })}
+              </AlertDialogDescription>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={tagDeleting}>
+                  {t("pages.otherSettings.skillTags.cancel")}
+                </AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  loading={tagDeleting}
+                  onClick={async (event) => {
+                    event.preventDefault()
+                    if (tagDeleting) return
+                    setTagDeleting(true)
+                    try {
+                      if (tagPendingDeletionId) {
+                        if (!(await deleteTag(tagPendingDeletionId))) return
+                      }
+                      setTagPendingDeletionId(null)
+                      showToast({
+                        status: "success",
+                        title: (
+                          <LocalizedMessage
+                            message={{
+                              key: "pages.otherSettings.skillTags.deleted",
+                            }}
+                          />
+                        ),
+                      })
+                    } finally {
+                      setTagDeleting(false)
+                    }
+                  }}
+                >
+                  {t("pages.otherSettings.skillTags.delete")}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </SettingsSection>
+        <SettingsSection id="license" label={t("pages.license.title")}>
+          <PaidLicenseCard />
+        </SettingsSection>
+        <SettingsSection id="about" label={t("pages.otherSettings.about")}>
+          <AboutCard />
+        </SettingsSection>
+      </SettingsGroups>
+    </SettingsPage>
   )
 }

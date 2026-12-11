@@ -2960,6 +2960,23 @@ export const zhTW = {
         rotated: "已重設金鑰",
         limit: "可選 1–365 天，最長一年。",
       },
+      groups: { addition: "用戶端資源編輯權限", sharing: "用戶端資源分享", network: "網路存取限制" },
+      policyHints: {
+        client: {
+          allowed: "成員可使用此用戶端登入或授權。",
+          blocked: "不再接受新登入或續期，已登入的裝置不會立即登出。",
+        },
+        write: {
+          allow: "成員可直接新增或修改此類資源。",
+          approval: "新增或修改前，須先通過審核。",
+          deny: "成員無法在用戶端新增或修改此類資源。",
+        },
+        share: {
+          allow: "成員可直接分享此類資源。",
+          approval: "分享前須先通過審核。",
+          deny: "成員無法在用戶端分享此類資源。",
+        },
+      },
       clientRestrictions: {
         title: "用戶端限制",
         description: "選擇允許成員登入或授權使用的用戶端。不影響管理後台登入。",

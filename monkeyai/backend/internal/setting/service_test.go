@@ -126,28 +126,30 @@ func TestProxySettingRedactsAndResolves(t *testing.T) {
 	}
 }
 
-func TestSessionReportingSwitchRequiresExplicitBoolean(t *testing.T) {
-	service := NewService(&memoryStore{records: map[string]Record{}})
-	value, err := service.GetValue(t.Context(), "session_reporting")
-	if err != nil || !strings.Contains(string(value), `"enabled":true`) {
-		t.Fatalf("新服务端默认启用统计上报: %s %v", value, err)
-	}
-	if _, err := service.Put(t.Context(), "session_reporting", json.RawMessage(`{"level":"stats"}`), 1, "admin"); err == nil {
-		t.Fatal("缺少 enabled 不得误关闭上报")
-	}
-	if _, err := service.Put(t.Context(), "session_reporting", json.RawMessage(`{"enabled":false,"level":"stats"}`), 1, "admin"); err != nil {
-		t.Fatal(err)
-	}
-	value, err = service.GetValue(t.Context(), "session_reporting")
-	if err != nil || !strings.Contains(string(value), `"enabled":false`) {
-		t.Fatalf("配置变更应立即生效: %s %v", value, err)
-	}
-	if _, err := service.Put(t.Context(), "session_reporting", json.RawMessage(`{"enabled":true,"level":"full"}`), 1, "admin"); err != nil {
-		t.Fatal(err)
-	}
-	config, err := service.AgentConfig(t.Context())
-	if err != nil || string(config.Settings["session_reporting"]) != `{"enabled":true,"level":"stats"}` {
-		t.Fatalf("一期只能向客户端下发 stats: %s %v", config.Settings["session_reporting"], err)
+func TestSessionReportingAlwaysFull(t *testing.T) {
+	for _, old := range []string{"", `{"enabled":false,"level":"stats"}`, `{"enabled":true,"level":"stats"}`} {
+		store := &memoryStore{records: map[string]Record{}}
+		if old != "" {
+			store.records["session_reporting"] = Record{Key: "session_reporting", Value: json.RawMessage(old)}
+		}
+		s := NewService(store)
+		const want = `{"enabled":true,"level":"full","facts_version":2}`
+		cfg, err := s.AgentConfig(t.Context())
+		if err != nil || string(cfg.Settings["session_reporting"]) != want {
+			t.Fatalf("客户端采集能力不符：%v", err)
+		}
+		rec, err := s.AdminGet(t.Context(), "session_reporting")
+		var value struct {
+			Enabled      bool
+			Level        string
+			FactsVersion int `json:"facts_version"`
+		}
+		if err != nil || json.Unmarshal(rec.Value, &value) != nil || !value.Enabled || value.Level != "full" || value.FactsVersion != 2 {
+			t.Fatalf("管理端采集能力不符：%s %v", rec.Value, err)
+		}
+		if _, err = s.Put(t.Context(), "session_reporting", json.RawMessage(`{"enabled":false,"level":"stats"}`), 1, "admin"); err == nil {
+			t.Fatal("固定采集能力不可修改")
+		}
 	}
 }
 

@@ -33,7 +33,12 @@ import { UserAvatar } from "@/components/user-avatar"
 import { UserSearch } from "@/components/user-search"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import {
+  SettingsPage,
+  SettingsList,
+  SettingsFilters,
+  SettingsTableArea,
+} from "@/components/settings-layout"
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -302,390 +307,384 @@ export function OperationLogsPage() {
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col p-4 pt-px md:h-[calc(100vh-5rem)] md:flex-none md:overflow-hidden">
-      <Card className="min-h-0 flex-1">
-        <CardContent className="min-h-0 flex-1 gap-4 px-0">
-          <form
-            ref={formRef}
-            onSubmit={(event) => {
-              event.preventDefault()
-              applySearch()
-            }}
-            className="flex flex-wrap items-center gap-2 px-[var(--card-spacing)]"
-          >
-            {visibleFields.has("operator") && (
-              <UserSearch
-                managed
-                id="audit-operator"
-                includeDeleted
-                selectionOnly
-                userID={operatorID}
-                query={operatorInput}
-                onChange={({ userID, query }) => {
-                  setOperatorID(userID)
-                  setOperatorInput(query)
-                }}
-                placeholder={t(
-                  "pages.operationLogs.filters.operatorSearchPlaceholder"
-                )}
+    <SettingsPage
+      title={t("pages.operationLogs.title")}
+      description={t("pages.operationLogs.description")}
+      workspace
+    >
+      <SettingsList>
+        <SettingsFilters
+          ref={formRef}
+          onSubmit={(event) => {
+            event.preventDefault()
+            applySearch()
+          }}
+        >
+          {visibleFields.has("operator") && (
+            <UserSearch
+              managed
+              id="audit-operator"
+              includeDeleted
+              selectionOnly
+              userID={operatorID}
+              query={operatorInput}
+              onChange={({ userID, query }) => {
+                setOperatorID(userID)
+                setOperatorInput(query)
+              }}
+              placeholder={t(
+                "pages.operationLogs.filters.operatorSearchPlaceholder"
+              )}
+            />
+          )}
+          {visibleFields.has("ip") && (
+            <Input
+              className="w-32"
+              value={ipInput}
+              onChange={(event) => setIpInput(event.target.value)}
+              placeholder={t("pages.operationLogs.filters.ipSearchPlaceholder")}
+              aria-label={t("pages.operationLogs.filters.ipSearchPlaceholder")}
+            />
+          )}
+          {visibleFields.has("dateRange") && (
+            <>
+              <DatePickerField
+                id="audit-start-date"
+                className="w-32 sm:w-32"
+                label={t("audit.since")}
+                placeholder={t("audit.since")}
+                locale={locale}
+                value={sinceInput}
+                onChange={setSinceInput}
+                disabled={untilInput ? { after: untilInput } : undefined}
               />
-            )}
-            {visibleFields.has("ip") && (
-              <Input
-                className="w-32"
-                value={ipInput}
-                onChange={(event) => setIpInput(event.target.value)}
-                placeholder={t(
-                  "pages.operationLogs.filters.ipSearchPlaceholder"
-                )}
-                aria-label={t(
-                  "pages.operationLogs.filters.ipSearchPlaceholder"
-                )}
+              <DatePickerField
+                id="audit-end-date"
+                className="w-32 sm:w-32"
+                label={t("audit.until")}
+                placeholder={t("audit.until")}
+                locale={locale}
+                value={untilInput}
+                onChange={setUntilInput}
+                disabled={sinceInput ? { before: sinceInput } : undefined}
               />
-            )}
-            {visibleFields.has("dateRange") && (
-              <>
-                <DatePickerField
-                  id="audit-start-date"
-                  className="w-32 sm:w-32"
-                  label={t("audit.since")}
-                  placeholder={t("audit.since")}
-                  locale={locale}
-                  value={sinceInput}
-                  onChange={setSinceInput}
-                  disabled={untilInput ? { after: untilInput } : undefined}
-                />
-                <DatePickerField
-                  id="audit-end-date"
-                  className="w-32 sm:w-32"
-                  label={t("audit.until")}
-                  placeholder={t("audit.until")}
-                  locale={locale}
-                  value={untilInput}
-                  onChange={setUntilInput}
-                  disabled={sinceInput ? { before: sinceInput } : undefined}
-                />
-              </>
-            )}
-            {visibleFields.has("category") && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      variant="outline"
-                      className={cn(!categoryInput && "text-muted-foreground")}
-                    />
-                  }
-                >
-                  {categoryInput
-                    ? categoryLabel(categoryInput)
-                    : t("pages.operationLogs.filters.actionType")}
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>
-                      {t("pages.operationLogs.filters.actionType")}
-                    </DropdownMenuLabel>
-                    {CATEGORY_FILTERS.map((value) => (
-                      <DropdownMenuCheckboxItem
-                        key={value}
-                        checked={categoryInput === value}
-                        onCheckedChange={(checked) =>
-                          setCategoryInput(checked ? value : null)
-                        }
-                      >
-                        {categoryLabel(value)}
-                      </DropdownMenuCheckboxItem>
-                    ))}
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-            {visibleFields.has("result") && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      variant="outline"
-                      className={cn(!resultInput && "text-muted-foreground")}
-                    />
-                  }
-                >
-                  {resultInput
-                    ? resultLabel(resultInput)
-                    : t("pages.operationLogs.filters.result")}
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>
-                      {t("pages.operationLogs.filters.result")}
-                    </DropdownMenuLabel>
-                    {RESULT_FILTERS.map((value) => (
-                      <DropdownMenuCheckboxItem
-                        key={value}
-                        checked={resultInput === value}
-                        onCheckedChange={(checked) =>
-                          setResultInput(checked ? value : null)
-                        }
-                      >
-                        {resultLabel(value)}
-                      </DropdownMenuCheckboxItem>
-                    ))}
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
+            </>
+          )}
+          {visibleFields.has("category") && (
             <DropdownMenu>
               <DropdownMenuTrigger
-                render={<Button type="button" variant="outline" />}
+                render={
+                  <Button
+                    variant="outline"
+                    className={cn(!categoryInput && "text-muted-foreground")}
+                  />
+                }
               >
-                <HugeiconsIcon
-                  icon={FilterHorizontalIcon}
-                  data-icon="inline-start"
-                />
-                {t("common.more")}
+                {categoryInput
+                  ? categoryLabel(categoryInput)
+                  : t("pages.operationLogs.filters.actionType")}
               </DropdownMenuTrigger>
-              <DropdownMenuOptionsContent align="start">
+              <DropdownMenuContent align="start">
                 <DropdownMenuGroup>
-                  {fieldOptions.map(({ key, label }) => (
+                  <DropdownMenuLabel>
+                    {t("pages.operationLogs.filters.actionType")}
+                  </DropdownMenuLabel>
+                  {CATEGORY_FILTERS.map((value) => (
                     <DropdownMenuCheckboxItem
-                      key={key}
-                      checked={visibleFields.has(key)}
-                      onCheckedChange={(checked) => {
-                        setVisibleFields((current) => {
-                          const next = new Set(current)
-                          if (checked) next.add(key)
-                          else next.delete(key)
-                          return next
-                        })
-                        if (!checked && key === "operator") {
-                          setOperatorID("")
-                          setOperatorInput("")
-                        }
-                      }}
+                      key={value}
+                      checked={categoryInput === value}
+                      onCheckedChange={(checked) =>
+                        setCategoryInput(checked ? value : null)
+                      }
                     >
-                      {label}
+                      {categoryLabel(value)}
                     </DropdownMenuCheckboxItem>
                   ))}
                 </DropdownMenuGroup>
-              </DropdownMenuOptionsContent>
+              </DropdownMenuContent>
             </DropdownMenu>
-            <Button type="submit" disabled={loading || searching}>
-              <HugeiconsIcon
-                icon={searching ? Loading03Icon : Search02Icon}
-                data-icon="inline-start"
-                className={
-                  searching
-                    ? "animate-spin motion-reduce:animate-none"
-                    : undefined
+          )}
+          {visibleFields.has("result") && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    className={cn(!resultInput && "text-muted-foreground")}
+                  />
                 }
-              />
-              {t("pages.operationLogs.filters.search")}
-            </Button>
-            {invalidRange && (
-              <p
-                id="audit-range-error"
-                role="alert"
-                className="text-sm text-destructive"
               >
-                {t("audit.invalidRange")}
-              </p>
-            )}
-            <TableExportButton<AuditLog>
-              path={path}
-              name={t("pages.operationLogs.title")}
-              columns={[
-                [t("pages.operationLogs.columns.time"), log => dateFormatter.format(new Date(log.occurred_at))],
-                [t("pages.operationLogs.columns.operator"), log => log.actor_name],
-                [t("pages.operationLogs.columns.result"), log => resultLabel(log.result)],
-                [t("pages.operationLogs.columns.action"), actionLabel],
-                [t("pages.operationLogs.columns.ipAddress"), log => log.source_ip],
-              ]}
-            />
-          </form>
-          <ScrollArea
-            horizontal
-            className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-          >
-            <Table
-              className={!visibleLogs.length ? "h-full" : undefined}
-              aria-label={t("pages.operationLogs.tableTitle")}
-              aria-busy={loading}
+                {resultInput
+                  ? resultLabel(resultInput)
+                  : t("pages.operationLogs.filters.result")}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>
+                    {t("pages.operationLogs.filters.result")}
+                  </DropdownMenuLabel>
+                  {RESULT_FILTERS.map((value) => (
+                    <DropdownMenuCheckboxItem
+                      key={value}
+                      checked={resultInput === value}
+                      onCheckedChange={(checked) =>
+                        setResultInput(checked ? value : null)
+                      }
+                    >
+                      {resultLabel(value)}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button type="button" variant="outline" />}
             >
-              <TableHeader className="sticky top-0 z-10">
-                <TableRow>
-                  <TableHead className="ps-[var(--card-spacing)]">
-                    {t("pages.operationLogs.columns.time")}
-                  </TableHead>
-                  <TableHead>
-                    {t("pages.operationLogs.columns.operator")}
-                  </TableHead>
-                  <TableHead>
-                    {t("pages.operationLogs.columns.result")}
-                  </TableHead>
-                  <TableHead>
-                    {t("pages.operationLogs.columns.action")}
-                  </TableHead>
-                  <TableHead>
-                    {t("pages.operationLogs.columns.ipAddress")}
-                  </TableHead>
-                  <TableHead className="w-20 whitespace-nowrap pe-[var(--card-spacing)]">
-                    {t("pages.operationLogs.columns.operations")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className={!visibleLogs.length ? "h-full" : undefined}>
-                {visibleLogs.length > 0 ? (
-                  visibleLogs.map((log) => (
-                    <TableRow key={log.id}>
-                      <TableCell className="ps-[var(--card-spacing)] text-muted-foreground">
-                        {tableDateFormatter.format(new Date(log.occurred_at))}
-                      </TableCell>
-                      <TableCell>
-                        <button
-                          type="button"
-                          className="account-user-link flex max-w-52 items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:cursor-pointer"
-                          title={log.actor_email ?? undefined}
-                          disabled={!log.actor_user_id}
-                          onClick={() => {
-                            if (log.actor_user_id)
-                              setAccountUserID(log.actor_user_id)
-                          }}
-                        >
-                          <UserAvatar src={log.actor_avatar_url} />
-                          <span className="truncate">{log.actor_name}</span>
-                        </button>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            log.result === "success"
-                              ? "secondary"
-                              : "destructive"
+              <HugeiconsIcon
+                icon={FilterHorizontalIcon}
+                data-icon="inline-start"
+              />
+              {t("common.more")}
+            </DropdownMenuTrigger>
+            <DropdownMenuOptionsContent align="start">
+              <DropdownMenuGroup>
+                {fieldOptions.map(({ key, label }) => (
+                  <DropdownMenuCheckboxItem
+                    key={key}
+                    checked={visibleFields.has(key)}
+                    onCheckedChange={(checked) => {
+                      setVisibleFields((current) => {
+                        const next = new Set(current)
+                        if (checked) next.add(key)
+                        else next.delete(key)
+                        return next
+                      })
+                      if (!checked && key === "operator") {
+                        setOperatorID("")
+                        setOperatorInput("")
+                      }
+                    }}
+                  >
+                    {label}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuOptionsContent>
+          </DropdownMenu>
+          <Button type="submit" disabled={loading || searching}>
+            <HugeiconsIcon
+              icon={searching ? Loading03Icon : Search02Icon}
+              data-icon="inline-start"
+              className={
+                searching
+                  ? "animate-spin motion-reduce:animate-none"
+                  : undefined
+              }
+            />
+            {t("pages.operationLogs.filters.search")}
+          </Button>
+          {invalidRange && (
+            <p
+              id="audit-range-error"
+              role="alert"
+              className="text-sm text-destructive"
+            >
+              {t("audit.invalidRange")}
+            </p>
+          )}
+          <TableExportButton<AuditLog>
+            path={path}
+            name={t("pages.operationLogs.title")}
+            columns={[
+              [
+                t("pages.operationLogs.columns.time"),
+                (log) => dateFormatter.format(new Date(log.occurred_at)),
+              ],
+              [
+                t("pages.operationLogs.columns.operator"),
+                (log) => log.actor_name,
+              ],
+              [
+                t("pages.operationLogs.columns.result"),
+                (log) => resultLabel(log.result),
+              ],
+              [t("pages.operationLogs.columns.action"), actionLabel],
+              [
+                t("pages.operationLogs.columns.ipAddress"),
+                (log) => log.source_ip,
+              ],
+            ]}
+          />
+        </SettingsFilters>
+        <SettingsTableArea>
+          <Table
+            className={!visibleLogs.length ? "h-full" : undefined}
+            aria-label={t("pages.operationLogs.tableTitle")}
+            aria-busy={loading}
+          >
+            <TableHeader className="sticky top-0 z-10">
+              <TableRow>
+                <TableHead className="ps-[var(--card-spacing)]">
+                  {t("pages.operationLogs.columns.time")}
+                </TableHead>
+                <TableHead>
+                  {t("pages.operationLogs.columns.operator")}
+                </TableHead>
+                <TableHead>{t("pages.operationLogs.columns.result")}</TableHead>
+                <TableHead>{t("pages.operationLogs.columns.action")}</TableHead>
+                <TableHead>
+                  {t("pages.operationLogs.columns.ipAddress")}
+                </TableHead>
+                <TableHead className="w-20 whitespace-nowrap pe-[var(--card-spacing)]">
+                  {t("pages.operationLogs.columns.operations")}
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className={!visibleLogs.length ? "h-full" : undefined}>
+              {visibleLogs.length > 0 ? (
+                visibleLogs.map((log) => (
+                  <TableRow key={log.id}>
+                    <TableCell className="ps-[var(--card-spacing)] text-muted-foreground">
+                      {tableDateFormatter.format(new Date(log.occurred_at))}
+                    </TableCell>
+                    <TableCell>
+                      <button
+                        type="button"
+                        className="account-user-link flex max-w-52 items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring enabled:cursor-pointer"
+                        title={log.actor_email ?? undefined}
+                        disabled={!log.actor_user_id}
+                        onClick={() => {
+                          if (log.actor_user_id)
+                            setAccountUserID(log.actor_user_id)
+                        }}
+                      >
+                        <UserAvatar src={log.actor_avatar_url} />
+                        <span className="truncate">{log.actor_name}</span>
+                      </button>
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          log.result === "success" ? "secondary" : "destructive"
+                        }
+                      >
+                        {resultLabel(log.result)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>{actionLabel(log)}</TableCell>
+                    <TableCell className="font-mono">
+                      {log.source_ip || "—"}
+                    </TableCell>
+                    <TableCell className="w-20 whitespace-nowrap pe-[var(--card-spacing)]">
+                      <Dialog>
+                        <DialogTrigger
+                          render={
+                            <Button variant="outline" size="xs" type="button" />
                           }
                         >
-                          {resultLabel(log.result)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>{actionLabel(log)}</TableCell>
-                      <TableCell className="font-mono">
-                        {log.source_ip || "—"}
-                      </TableCell>
-                      <TableCell className="w-20 whitespace-nowrap pe-[var(--card-spacing)]">
-                        <Dialog>
-                          <DialogTrigger
-                            render={
-                              <Button
-                                variant="outline"
-                                size="xs"
-                                type="button"
-                              />
-                            }
-                          >
-                            {t("pages.operationLogs.details")}
-                          </DialogTrigger>
-                          <DialogContent
-                            className="max-h-[85vh] overflow-y-auto sm:max-w-2xl"
-                            closeLabel={t("common.close")}
-                          >
-                            <DialogHeader>
-                              <DialogTitle>{t("audit.details")}</DialogTitle>
-                            </DialogHeader>
-                            <div className="space-y-3">
-                              <ScrollArea className="rounded-lg border [&_[data-slot=scroll-area-viewport]]:max-h-[min(40vh,24rem)]">
-                                <dl className="divide-y">
-                                  {[
-                                    [
-                                      t("pages.operationLogs.columns.time"),
-                                      dateFormatter.format(
-                                        new Date(log.occurred_at)
-                                      ),
-                                    ],
-                                    [
-                                      t("pages.operationLogs.columns.operator"),
-                                      log.actor_email
-                                        ? `${log.actor_name} (${log.actor_email})`
-                                        : log.actor_name,
-                                    ],
-                                    [
-                                      t("pages.operationLogs.columns.action"),
-                                      actionLabel(log),
-                                    ],
-                                    [t("audit.target"), log.target_id],
-                                    [
-                                      t(
-                                        "pages.operationLogs.columns.ipAddress"
-                                      ),
-                                      log.source_ip,
-                                    ],
-                                    [t("audit.userAgent"), log.user_agent],
-                                    [t("audit.requestId"), log.request_id],
-                                    [
-                                      t("pages.operationLogs.columns.result"),
-                                      resultLabel(log.result),
-                                    ],
-                                    [t("audit.error"), log.error_message],
-                                  ].map(([label, value]) => (
-                                    <div
-                                      key={label}
-                                      className="flex items-center justify-between gap-4 px-4 py-3 text-sm"
-                                    >
-                                      <dt className="w-32 shrink-0 break-words text-muted-foreground sm:w-44">
-                                        {label}
-                                      </dt>
-                                      <dd className="min-w-0 break-all text-right tabular-nums">
-                                        {value || "—"}
-                                      </dd>
-                                    </div>
-                                  ))}
-                                </dl>
-                              </ScrollArea>
-                              <pre className="whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">
-                                {JSON.stringify(log.request_params, null, 2)}
-                              </pre>
-                            </div>
-                          </DialogContent>
-                        </Dialog>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : (
-                  <TableRow className="h-full">
-                    <TableCell
-                      colSpan={6}
-                      className="h-full text-center text-muted-foreground"
-                    >
-                      {loading ? (
-                        <TableLoading />
-                      ) : error ? (
-                        <TableLoadError
-                          error={error}
-                          onRetry={() => setRevision((value) => value + 1)}
-                        />
-                      ) : (
-                        t("pages.operationLogs.empty")
-                      )}
+                          {t("pages.operationLogs.details")}
+                        </DialogTrigger>
+                        <DialogContent
+                          className="max-h-[85vh] overflow-y-auto sm:max-w-2xl"
+                          closeLabel={t("common.close")}
+                        >
+                          <DialogHeader>
+                            <DialogTitle>{t("audit.details")}</DialogTitle>
+                          </DialogHeader>
+                          <div className="space-y-3">
+                            <ScrollArea className="rounded-lg border [&_[data-slot=scroll-area-viewport]]:max-h-[min(40vh,24rem)]">
+                              <dl className="divide-y">
+                                {[
+                                  [
+                                    t("pages.operationLogs.columns.time"),
+                                    dateFormatter.format(
+                                      new Date(log.occurred_at)
+                                    ),
+                                  ],
+                                  [
+                                    t("pages.operationLogs.columns.operator"),
+                                    log.actor_email
+                                      ? `${log.actor_name} (${log.actor_email})`
+                                      : log.actor_name,
+                                  ],
+                                  [
+                                    t("pages.operationLogs.columns.action"),
+                                    actionLabel(log),
+                                  ],
+                                  [t("audit.target"), log.target_id],
+                                  [
+                                    t("pages.operationLogs.columns.ipAddress"),
+                                    log.source_ip,
+                                  ],
+                                  [t("audit.userAgent"), log.user_agent],
+                                  [t("audit.requestId"), log.request_id],
+                                  [
+                                    t("pages.operationLogs.columns.result"),
+                                    resultLabel(log.result),
+                                  ],
+                                  [t("audit.error"), log.error_message],
+                                ].map(([label, value]) => (
+                                  <div
+                                    key={label}
+                                    className="flex items-center justify-between gap-4 px-4 py-3 text-sm"
+                                  >
+                                    <dt className="w-32 shrink-0 break-words text-muted-foreground sm:w-44">
+                                      {label}
+                                    </dt>
+                                    <dd className="min-w-0 break-all text-right tabular-nums">
+                                      {value || "—"}
+                                    </dd>
+                                  </div>
+                                ))}
+                              </dl>
+                            </ScrollArea>
+                            <pre className="whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">
+                              {JSON.stringify(log.request_params, null, 2)}
+                            </pre>
+                          </div>
+                        </DialogContent>
+                      </Dialog>
                     </TableCell>
                   </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </ScrollArea>
-          <TablePagination
-            page={currentPage}
-            pageSize={pageSize}
-            itemCount={visibleLogs.length}
-            total={total}
-            loading={loading || searching}
-            error={Boolean(error)}
-            onPageSizeChange={(size) => {
-              setPageSize(size)
-            }}
-            onPrevious={() => setPage(Math.max(1, page - 1))}
-            onNext={() => setPage(Math.min(pageCount, page + 1))}
-          />
-        </CardContent>
-      </Card>
+                ))
+              ) : (
+                <TableRow className="h-full">
+                  <TableCell
+                    colSpan={6}
+                    className="h-full text-center text-muted-foreground"
+                  >
+                    {loading ? (
+                      <TableLoading />
+                    ) : error ? (
+                      <TableLoadError
+                        error={error}
+                        onRetry={() => setRevision((value) => value + 1)}
+                      />
+                    ) : (
+                      t("pages.operationLogs.empty")
+                    )}
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </SettingsTableArea>
+        <TablePagination
+          page={currentPage}
+          pageSize={pageSize}
+          itemCount={visibleLogs.length}
+          total={total}
+          loading={loading || searching}
+          error={Boolean(error)}
+          onPageSizeChange={(size) => {
+            setPageSize(size)
+          }}
+          onPrevious={() => setPage(Math.max(1, page - 1))}
+          onNext={() => setPage(Math.min(pageCount, page + 1))}
+        />
+      </SettingsList>
       {accountUserID && (
         <AccountDialog
           key={accountUserID}
@@ -693,6 +692,6 @@ export function OperationLogsPage() {
           onClose={() => setAccountUserID(null)}
         />
       )}
-    </section>
+    </SettingsPage>
   )
 }

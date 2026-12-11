@@ -407,6 +407,7 @@ export function GroupSelect({
         render={
           <Button
             id={selectID}
+            data-picker-trigger=""
             type="button"
             variant="outline"
             aria-label={label}

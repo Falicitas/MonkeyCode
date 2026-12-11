@@ -38,6 +38,10 @@ func (s *Service) reportingDetail(w http.ResponseWriter, r *http.Request) {
 			}
 			return status, nil
 		}
+		f.readNew, err = s.migration.Ready(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
 		return resource.DecodeObject(q.ReportingDetail(ctx, f.sqlParams(reportCursor{}, id)))
 	})(w, r)
 }

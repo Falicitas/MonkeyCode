@@ -16,7 +16,7 @@ import (
 
 var Keys = []string{"branding", "authentication", "email", "billing", "session_reporting", "proxies", "mcp", "model_network", memberpolicy.Key}
 
-var defaultSessionReporting = json.RawMessage(`{"enabled":true,"level":"stats"}`)
+const sessionReporting = `{"enabled":true,"level":"full","facts_version":2}`
 
 const emptyNetworkPolicy = `{"blocked_cidrs":[]}`
 
@@ -50,6 +50,9 @@ func NewService(store Store) *Service {
 }
 
 func (s *Service) Get(ctx context.Context, key string) (Record, error) {
+	if key == "session_reporting" {
+		return Record{Key: key, Value: json.RawMessage(sessionReporting), SchemaVersion: 1}, nil
+	}
 	if !slices.Contains(Keys, key) {
 		return Record{}, ErrUnknownKey
 	}
@@ -77,8 +80,6 @@ func (s *Service) GetValue(ctx context.Context, key string) (json.RawMessage, er
 			return json.RawMessage(`{}`), nil
 		case "mcp":
 			return json.RawMessage(emptyNetworkPolicy), nil
-		case "session_reporting":
-			return append(json.RawMessage(nil), defaultSessionReporting...), nil
 		}
 	}
 	return record.Value, err
@@ -94,6 +95,9 @@ func (s *Service) Put(ctx context.Context, key string, value json.RawMessage, sc
 	}
 	if !slices.Contains(Keys, key) {
 		return Record{}, ErrUnknownKey
+	}
+	if key == "session_reporting" {
+		return Record{}, errors.New("会话上报固定为 full，不支持修改")
 	}
 	if key == "billing" {
 		return Record{}, errors.New("请通过计费管理专用接口修改配置")
@@ -233,6 +237,9 @@ func (s *Service) AdminList(ctx context.Context) ([]Record, error) {
 		return nil, err
 	}
 	for index := range records {
+		if records[index].Key == "session_reporting" {
+			records[index].Value = json.RawMessage(sessionReporting)
+		}
 		records[index], err = s.adminRecord(ctx, records[index])
 		if err != nil {
 			return nil, err
@@ -248,9 +255,9 @@ func (s *Service) AgentConfig(ctx context.Context) (Config, error) {
 	}
 
 	config := Config{Settings: make(map[string]json.RawMessage)}
-	seenSessionReporting := false
+	config.Settings["session_reporting"] = json.RawMessage(sessionReporting)
 	for _, record := range records {
-		if record.Key == "branding" || record.Key == "proxies" || record.Key == "mcp" || record.Key == "model_network" {
+		if record.Key == "session_reporting" || record.Key == "branding" || record.Key == "proxies" || record.Key == "mcp" || record.Key == "model_network" {
 			continue
 		}
 		value, err := redact(record.Key, record.Value, true)
@@ -273,29 +280,10 @@ func (s *Service) AgentConfig(ctx context.Context) (Config, error) {
 				return Config{}, fmt.Errorf("编码计费设置: %w", err)
 			}
 		}
-		if record.Key == "session_reporting" {
-			var setting struct {
-				Enabled bool `json:"enabled"`
-			}
-			if err := json.Unmarshal(value, &setting); err != nil {
-				return Config{}, fmt.Errorf("读取会话上报设置: %w", err)
-			}
-			value, err = json.Marshal(struct {
-				Enabled bool   `json:"enabled"`
-				Level   string `json:"level"`
-			}{setting.Enabled, "stats"})
-			if err != nil {
-				return Config{}, err
-			}
-			seenSessionReporting = true
-		}
 		config.Settings[record.Key] = value
 		if record.UpdatedAt.After(config.UpdatedAt) {
 			config.UpdatedAt = record.UpdatedAt
 		}
-	}
-	if !seenSessionReporting {
-		config.Settings["session_reporting"] = append(json.RawMessage(nil), defaultSessionReporting...)
 	}
 	branding, err := s.brandingValue(ctx)
 	if err != nil {
@@ -398,15 +386,6 @@ func validate(key string, value map[string]json.RawMessage) error {
 		return err
 	case "proxies":
 		return validateProxies(value["proxies"])
-	case "session_reporting":
-		enabled, ok := value["enabled"]
-		if !ok || (string(enabled) != "true" && string(enabled) != "false") {
-			return errors.New("session_reporting.enabled 必须为布尔值")
-		}
-		level := rawString(value["level"])
-		if level != "stats" && level != "full" {
-			return errors.New("session_reporting.level 必须为 stats 或 full")
-		}
 	case "authentication":
 		for _, key := range []string{"password_enabled", "email_code_enabled", "email_code_auto_registration_enabled"} {
 			if raw, ok := value[key]; ok && string(raw) != "true" && string(raw) != "false" {

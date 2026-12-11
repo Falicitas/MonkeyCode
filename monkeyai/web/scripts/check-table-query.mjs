@@ -126,10 +126,7 @@ async function click(page, selector, text) {
   await page.mouse.click(point.x, point.y)
 }
 async function type(page, selector, value) {
-  await click(page, selector)
-  await page.keyboard.press("Control+a")
-  if (value) await page.keyboard.insertText(value)
-  else await page.keyboard.press("Backspace")
+  await page.locator(selector).fill(value)
 }
 
 try {
@@ -444,12 +441,11 @@ try {
             false
           )
           for (const selector of config.dates) {
-            await click(page, `#${selector}`)
-            await click(
-              page,
-              '[data-slot="calendar"] button[data-selected-single="true"]'
-            )
+            await page.locator(`#${selector}`).click()
+            const calendar = page.locator('[data-slot="calendar"]:visible')
+            await calendar.locator('button[data-selected-single="true"]').click()
             await page.keyboard.press("Escape")
+            await calendar.waitFor({ state: "hidden" })
           }
           pending = response((q) => config.dateKeys.every((key) => !q.has(key)))
           await click(page, "button", "搜索")

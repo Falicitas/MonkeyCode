@@ -170,7 +170,7 @@ export function ObjectStorageSettings({
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
-            variant="outline"
+            variant="secondary"
             disabled={!saved || !!busy}
             onClick={() => {
               if (saved) {
@@ -184,7 +184,7 @@ export function ObjectStorageSettings({
             {label("configure")}
           </Button>
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             loading={busy === "test"}
             disabled={!saved || !!busy}

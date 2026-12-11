@@ -92,6 +92,11 @@ func (s *Service) conversations(w http.ResponseWriter, r *http.Request, scope me
 	defer cancel()
 	q := sqlc.New(s.pool)
 	params := f.params
+	params.ReadNew, err = s.migration.Ready(ctx, s.pool)
+	if err != nil {
+		resource.Fail(ctx, w, err)
+		return
+	}
 	params.VisibleUsers = scope.IDs()
 	params.Limit, params.Offset = int32(f.size+1), int32((f.page-1)*f.size)
 	var rows [][]byte
@@ -157,7 +162,7 @@ func taskConversationParams(ctx context.Context, q *sqlc.Queries, params sqlc.Li
 		return nil, nil
 	}
 	return &sqlc.ListTaskConversationsParams{
-		VisibleUsers: params.VisibleUsers, TaskID: params.TaskID, TitleQuery: params.TitleQuery, UserQuery: params.UserQuery, UserID: params.UserID, ContentQuery: params.ContentQuery,
+		ReadNew: params.ReadNew, VisibleUsers: params.VisibleUsers, TaskID: params.TaskID, TitleQuery: params.TitleQuery, UserQuery: params.UserQuery, UserID: params.UserID, ContentQuery: params.ContentQuery,
 		FromTime: params.FromTime, UntilTime: params.UntilTime, FirstTurnTime: bounds.First, LastTurnTime: bounds.Last,
 		Limit: params.Limit, Offset: params.Offset,
 	}, nil

@@ -21,13 +21,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { useAppToast } from "@/components/animated-toast-provider"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { SettingsGroup } from "@/components/settings-group"
 import {
   Dialog,
   DialogClose,
@@ -289,12 +283,13 @@ export function AdminTokenCard() {
   }
 
   return (
-    <Card id="admin-api-tokens" className="min-w-0">
-      <CardHeader className="items-center max-sm:flex max-sm:flex-col max-sm:items-stretch">
-        <CardTitle>API Token</CardTitle>
-        <CardAction className="row-span-1 flex flex-wrap gap-2 self-center max-sm:self-start">
+    <SettingsGroup
+      id="admin-api-tokens"
+      title="API Token"
+      actions={
+        <>
           <Dialog>
-            <DialogTrigger render={<Button variant="outline" />}>
+            <DialogTrigger render={<Button size="sm" variant="ghost" />}>
               {label("guideTitle")}
             </DialogTrigger>
             <DialogContent
@@ -328,6 +323,8 @@ export function AdminTokenCard() {
           </Dialog>
           <Button
             ref={opener}
+            size="sm"
+            variant="secondary"
             disabled={!rows || busy}
             onClick={() => {
               rowOpener.current = null
@@ -339,137 +336,136 @@ export function AdminTokenCard() {
             <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
             {label("create")}
           </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
-        <ItemGroup aria-label="API Token">
-          {rows?.map((row) => (
-            <Item key={row.id} role="listitem" variant="outline">
-              <ItemContent className="min-w-0 basis-48">
-                <ItemTitle className="max-w-full">
-                  <bdi className="break-all">{row.name}</bdi>
-                  {row.disabled && (
-                    <Badge variant="secondary">{label("disabled")}</Badge>
-                  )}
-                </ItemTitle>
-                <ItemDescription className="line-clamp-none break-words text-xs">
-                  <bdi>
-                    {t("pages.security.adminTokens.createdBy", {
-                      name: row.creator_name,
-                    })}
-                  </bdi>
-                  {" · "}
-                  {expiryText(Date.parse(row.expires_at))}
-                </ItemDescription>
-              </ItemContent>
-              <ItemActions className="ms-auto">
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={t("common.more") + " · " + row.name}
-                        onFocus={(e) => {
-                          rowOpener.current = e.currentTarget
-                        }}
-                      />
-                    }
-                  >
-                    <HugeiconsIcon
-                      icon={MoreHorizontalIcon}
-                      strokeWidth={2}
-                      aria-hidden="true"
+        </>
+      }
+    >
+      <ItemGroup aria-label="API Token">
+        {rows?.map((row) => (
+          <Item key={row.id} role="listitem" variant="outline">
+            <ItemContent className="min-w-0 basis-48">
+              <ItemTitle className="max-w-full">
+                <bdi className="break-all">{row.name}</bdi>
+                {row.disabled && (
+                  <Badge variant="secondary">{label("disabled")}</Badge>
+                )}
+              </ItemTitle>
+              <ItemDescription className="line-clamp-none break-words text-xs">
+                <bdi>
+                  {t("pages.security.adminTokens.createdBy", {
+                    name: row.creator_name,
+                  })}
+                </bdi>
+                {" · "}
+                {expiryText(Date.parse(row.expires_at))}
+              </ItemDescription>
+            </ItemContent>
+            <ItemActions className="ms-auto">
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={t("common.more") + " · " + row.name}
+                      onFocus={(e) => {
+                        rowOpener.current = e.currentTarget
+                      }}
                     />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-max">
-                    <DropdownMenuGroup>
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setDeadline(undefined)
-                          setPanel({
-                            kind: "renew",
-                            row,
-                            from: calendarDay(
-                              Math.max(Date.parse(row.expires_at), Date.now())
-                            ),
-                          })
-                        }}
-                      >
-                        <HugeiconsIcon
-                          icon={CalendarAdd01Icon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
-                        {label("renew")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() => setPanel({ kind: "reset", row })}
-                      >
-                        <HugeiconsIcon
-                          icon={RefreshIcon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
-                        {label("reset")}
-                      </DropdownMenuItem>
-                    </DropdownMenuGroup>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuGroup>
-                      <DropdownMenuItem
-                        onClick={() =>
-                          setPanel({
-                            kind: row.disabled ? "enable" : "disable",
-                            row,
-                          })
-                        }
-                      >
-                        <HugeiconsIcon
-                          icon={row.disabled ? PlayIcon : BanIcon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
-                        {label(row.disabled ? "enable" : "disable")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => setPanel({ kind: "delete", row })}
-                      >
-                        <HugeiconsIcon
-                          icon={Delete02Icon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
-                        {label("delete")}
-                      </DropdownMenuItem>
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </ItemActions>
-            </Item>
-          ))}
-        </ItemGroup>
-        {loadFailed ? (
-          <Button
-            variant="outline"
-            onClick={() => {
-              setLoadFailed(false)
-              setRefresh((x) => x + 1)
-            }}
-          >
-            {t("accountSettings.retry")}
-          </Button>
-        ) : rows === null ? (
-          <TableLoading />
-        ) : (
-          !rows.length && (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              {label("empty")}
-            </p>
-          )
-        )}
-      </CardContent>
+                  }
+                >
+                  <HugeiconsIcon
+                    icon={MoreHorizontalIcon}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-max">
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setDeadline(undefined)
+                        setPanel({
+                          kind: "renew",
+                          row,
+                          from: calendarDay(
+                            Math.max(Date.parse(row.expires_at), Date.now())
+                          ),
+                        })
+                      }}
+                    >
+                      <HugeiconsIcon
+                        icon={CalendarAdd01Icon}
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                      {label("renew")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setPanel({ kind: "reset", row })}
+                    >
+                      <HugeiconsIcon
+                        icon={RefreshIcon}
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                      {label("reset")}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      onClick={() =>
+                        setPanel({
+                          kind: row.disabled ? "enable" : "disable",
+                          row,
+                        })
+                      }
+                    >
+                      <HugeiconsIcon
+                        icon={row.disabled ? PlayIcon : BanIcon}
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                      {label(row.disabled ? "enable" : "disable")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onClick={() => setPanel({ kind: "delete", row })}
+                    >
+                      <HugeiconsIcon
+                        icon={Delete02Icon}
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                      {label("delete")}
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </ItemActions>
+          </Item>
+        ))}
+      </ItemGroup>
+      {loadFailed ? (
+        <Button
+          variant="outline"
+          onClick={() => {
+            setLoadFailed(false)
+            setRefresh((x) => x + 1)
+          }}
+        >
+          {t("accountSettings.retry")}
+        </Button>
+      ) : rows === null ? (
+        <TableLoading />
+      ) : (
+        !rows.length && (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            {label("empty")}
+          </p>
+        )
+      )}
       <Dialog
         open={panel !== null}
         onOpenChange={(open) => {
@@ -633,6 +629,6 @@ export function AdminTokenCard() {
           </DialogContent>
         )}
       </Dialog>
-    </Card>
+    </SettingsGroup>
   )
 }

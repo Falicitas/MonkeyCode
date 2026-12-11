@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
@@ -25,29 +24,6 @@ type liveSummary struct {
 
 func (s *Service) WithRuntimeStatus(runtime RuntimeStatus) *Service { s.runtime = runtime; return s }
 
-func (s *Service) indexPolicy(ctx context.Context) (bool, bool, error) {
-	if s.settings == nil {
-		return false, false, nil
-	}
-	data, err := s.settings.GetValue(ctx, "session_reporting")
-	if err != nil {
-		return false, false, err
-	}
-	var policy struct {
-		Enabled bool   `json:"enabled"`
-		Level   string `json:"level"`
-	}
-	if err = json.Unmarshal(data, &policy); err != nil {
-		return false, false, err
-	}
-	return policy.Enabled, policy.Level == "full", nil
-}
-
-func (s *Service) IndexEnabled(ctx context.Context) (bool, error) {
-	enabled, _, err := s.indexPolicy(ctx)
-	return enabled, err
-}
-
 func (s *Service) liveSummary(ctx context.Context, user, machine string, live *liveSummary, verified bool) error {
 	if live == nil {
 		return nil
@@ -69,16 +45,6 @@ func (s *Service) sessionIndex(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	p, _ := identity.PrincipalFromContext(ctx)
-	enabled, full, err := s.indexPolicy(ctx)
-	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "session", "operation", "sessionIndex", "error", err)
-		resource.Fail(r.Context(), w, sessionFailure(503, "authorization_state_unavailable", "摘要策略暂不可用"))
-		return
-	}
-	if !enabled {
-		resource.Fail(r.Context(), w, ErrReportingDisabled)
-		return
-	}
 	machine, id := r.URL.Query().Get("machine_id"), chi.URLParam(r, "id")
 	if machine != "" && !validUUID(machine) || id != "" && !validUUID(id) {
 		resource.Fail(r.Context(), w, resource.Invalid("设备或会话标识无效"))
@@ -146,9 +112,7 @@ func (s *Service) sessionIndex(w http.ResponseWriter, r *http.Request) {
 		}
 		stale := row.LastLiveReportAt == nil || row.LiveBootID == nil || row.LiveLeaseEpoch == nil || current.boot != *row.LiveBootID || current.epoch != *row.LiveLeaseEpoch || s.now().Sub(*row.LastLiveReportAt) > 3*time.Minute || current.status == "offline" || current.status == "revoked" || current.status == "auth_required"
 		item := resource.Object{"id": row.ID, "machine_id": machine, "session_type": row.SessionType, "parent_session_id": row.ParentSessionID, "state_seq": row.StateSeq, "host_revision": row.HostRevision, "started_at": row.StartedAt, "last_active_at": row.LastActiveAt, "reported_at": row.StateReceivedAt, "device_status": current.status, "stale": stale}
-		if full {
-			item["title"], item["title_source"] = row.Title, row.TitleSource
-		}
+		item["title"], item["title_source"] = row.Title, row.TitleSource
 		items = append(items, item)
 	}
 	w.Header().Set("Cache-Control", "no-store")

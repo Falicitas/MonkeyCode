@@ -1,10 +1,19 @@
-import { BanIcon, CheckmarkCircle02Icon, CircleQuestionMarkIcon } from "@hugeicons/core-free-icons"
+import {
+  BanIcon,
+  CheckmarkCircle02Icon,
+  CircleQuestionMarkIcon,
+} from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { createContext, useContext, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import {
+  SettingsPage,
+  SettingsGroups,
+  SettingsSection,
+} from "@/components/settings-layout"
 import { Navigate } from "react-router-dom"
 
-import { NetworkSettingsCard } from "@/components/network-settings-card"
+import { NetworkSettingsRow } from "@/components/network-settings-row"
 import { AdminTokenCard } from "@/components/admin-token-card"
 import { TableLoading } from "@/components/table-loading"
 import { useAppToast } from "@/components/animated-toast-provider"
@@ -20,15 +29,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { SettingsGroup } from "@/components/settings-group"
 import { Switch } from "@/components/ui/switch"
-import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
+import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item"
 import {
   Select,
   SelectContent,
@@ -45,16 +48,27 @@ import { Button } from "@/components/ui/button"
 type MemberPolicy = "allow" | "approval" | "deny"
 
 const policyIcons = {
-  allow: { icon: CheckmarkCircle02Icon, color: "!text-green-700 dark:!text-green-400" },
-  approval: { icon: CircleQuestionMarkIcon, color: "!text-yellow-700 dark:!text-yellow-400" },
-  deny: { icon: BanIcon, color: "!text-red-700 dark:!text-red-400" },
+  allow: { icon: CheckmarkCircle02Icon, color: "!text-success" },
+  approval: { icon: CircleQuestionMarkIcon, color: "!text-warning" },
+  deny: { icon: BanIcon, color: "!text-destructive" },
 } as const
 
-function MemberPolicyLabel({ policy, label }: { policy: MemberPolicy; label: string }) {
+function MemberPolicyLabel({
+  policy,
+  label,
+}: {
+  policy: MemberPolicy
+  label: string
+}) {
   const { icon, color } = policyIcons[policy]
   return (
     <span className="inline-flex items-center gap-1.5">
-      <HugeiconsIcon aria-hidden="true" icon={icon} strokeWidth={2} className={color} />
+      <HugeiconsIcon
+        aria-hidden="true"
+        icon={icon}
+        strokeWidth={2}
+        className={color}
+      />
       {label}
     </span>
   )
@@ -120,7 +134,12 @@ function MemberPolicyOption({
     >
       <Item variant="outline">
         <ItemContent className="min-w-0 basis-40">
-          <ItemTitle className="line-clamp-none break-words">{label}</ItemTitle>
+          <ItemTitle className="line-clamp-none break-words">
+            {t(resource === "mcp" ? "pages.security.mcpNetwork.title" : `pages.${resource}.title`)}
+          </ItemTitle>
+          <ItemDescription id={`policy-${action}-${resource}-hint`} className="line-clamp-none text-xs leading-4">
+            {t(`pages.security.policyHints.${operation}.${policy}`)}
+          </ItemDescription>
         </ItemContent>
         <ItemActions className="ms-auto max-w-full">
           <Select<MemberPolicy>
@@ -135,9 +154,13 @@ function MemberPolicyOption({
               ref={triggerRef}
               className="min-w-28"
               aria-label={label}
+              aria-describedby={`policy-${action}-${resource}-hint`}
             >
               <SelectValue>
-                <MemberPolicyLabel policy={policy} label={t(`${policyLabels}.${policy}`)} />
+                <MemberPolicyLabel
+                  policy={policy}
+                  label={t(`${policyLabels}.${policy}`)}
+                />
               </SelectValue>
             </SelectTrigger>
             <SelectContent
@@ -257,41 +280,38 @@ function ClientRestrictionsCard() {
     }
   }
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t(labels + ".title")}</CardTitle>
-        <CardDescription>{t(labels + ".description")}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {!policy &&
-          (failed ? (
-            <Button
-              variant="outline"
-              onClick={() => {
-                setFailed(false)
-                setRefresh((n) => n + 1)
-              }}
-            >
-              {t("statistics.retry")}
-            </Button>
-          ) : (
-            <TableLoading />
-          ))}
-        {policy &&
-          clientOptions.map(([id, label]) => (
-            <ClientAccessOption
-              key={id}
-              id={id}
-              label={t(label)}
-              checked={policy.clients[id]}
-              available={available.includes(id)}
-              saving={saving}
-              lastAllowed={selected === 1 && policy.clients[id]}
-              onConfirm={(checked) => void save(id, checked)}
-            />
-          ))}
-      </CardContent>
-    </Card>
+    <SettingsGroup
+      title={t(labels + ".title")}
+      description={t(labels + ".description")}
+    >
+      {!policy &&
+        (failed ? (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setFailed(false)
+              setRefresh((n) => n + 1)
+            }}
+          >
+            {t("statistics.retry")}
+          </Button>
+        ) : (
+          <TableLoading />
+        ))}
+      {policy &&
+        clientOptions.map(([id, label]) => (
+          <ClientAccessOption
+            key={id}
+            id={id}
+            label={t(label)}
+            checked={policy.clients[id]}
+            available={available.includes(id)}
+            saving={saving}
+            lastAllowed={selected === 1 && policy.clients[id]}
+            onConfirm={(checked) => void save(id, checked)}
+          />
+        ))}
+    </SettingsGroup>
   )
 }
 
@@ -325,16 +345,17 @@ function ClientAccessOption({
       <Item variant="outline">
         <ItemContent>
           <ItemTitle id={"security-client-" + id}>{label}</ItemTitle>
-          {!available && (
-            <span className="text-sm text-muted-foreground">
-              {t("pages.security.clientRestrictions.unavailable")}
-            </span>
-          )}
+          <ItemDescription id={`security-client-${id}-hint`} className="line-clamp-none text-xs leading-4">
+            {t(!available ? "pages.security.clientRestrictions.unavailable" : checked
+              ? "pages.security.policyHints.client.allowed"
+              : "pages.security.policyHints.client.blocked")}
+          </ItemDescription>
         </ItemContent>
         <ItemActions>
           <Switch
             ref={switchRef}
             aria-labelledby={"security-client-" + id}
+            aria-describedby={`security-client-${id}-hint`}
             checked={checked}
             disabled={!available || saving}
             onCheckedChange={setPending}
@@ -439,7 +460,7 @@ function SecuritySettings() {
     setLoadFailed(false)
     setRefresh((n) => n + 1)
   }
-  function policyOptions(resource: MemberResource) {
+  function policyRows(action: "addition" | "sharing") {
     if (!value)
       return (
         <div className="flex min-h-40 items-center justify-center">
@@ -453,36 +474,49 @@ function SecuritySettings() {
         </div>
       )
     return (
-      <>
-        <MemberPolicyOption resource={resource} action="addition" />
-        <MemberPolicyOption resource={resource} action="sharing" />
-      </>
-    )
+      ["models", "knowledgeBases", "skills", "experts", "mcp", "rules"] as const
+    ).map((resource) => (
+      <MemberPolicyOption key={resource} resource={resource} action={action} />
+    ))
   }
   return (
     <PolicyContext.Provider value={value ? { value, busy, save } : null}>
-      <section className="flex flex-1 flex-col gap-4 p-4 pt-0">
-        <ClientRestrictionsCard />
-        <NetworkSettingsCard settingKey="model_network">
-          {policyOptions("models")}
-        </NetworkSettingsCard>
-        {(["knowledgeBases", "skills", "experts", "mcp", "rules"] as const).map(
-          (resource) =>
-            resource === "mcp" ? (
-              <NetworkSettingsCard key={resource} settingKey="mcp">
-                {policyOptions("mcp")}
-              </NetworkSettingsCard>
-            ) : (
-              <Card key={resource}>
-                <CardHeader>
-                  <CardTitle>{t(`pages.${resource}.title`)}</CardTitle>
-                </CardHeader>
-                <CardContent>{policyOptions(resource)}</CardContent>
-              </Card>
-            )
-        )}
-        <AdminTokenCard />
-      </section>
+      <SettingsPage
+        title={t("pages.security.title")}
+        description={t("pages.security.description")}
+      >
+        <SettingsGroups>
+          <SettingsSection
+            id="client-access"
+            label={t("pages.security.clientRestrictions.title")}
+          >
+            <ClientRestrictionsCard />
+          </SettingsSection>
+          {(["addition", "sharing"] as const).map((action) => (
+            <SettingsSection
+              key={action}
+              id={action}
+              label={t("pages.security.groups." + action)}
+            >
+              <SettingsGroup title={t("pages.security.groups." + action)}>
+                {policyRows(action)}
+              </SettingsGroup>
+            </SettingsSection>
+          ))}
+          <SettingsSection
+            id="network"
+            label={t("pages.security.groups.network")}
+          >
+            <SettingsGroup title={t("pages.security.groups.network")}>
+              <NetworkSettingsRow settingKey="model_network" />
+              <NetworkSettingsRow settingKey="mcp" />
+            </SettingsGroup>
+          </SettingsSection>
+          <SettingsSection id="admin-tokens" label="API Token">
+            <AdminTokenCard />
+          </SettingsSection>
+        </SettingsGroups>
+      </SettingsPage>
     </PolicyContext.Provider>
   )
 }

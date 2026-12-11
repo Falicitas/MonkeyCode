@@ -32,7 +32,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Card, CardContent } from "@/components/ui/card"
+import {
+  SettingsPage,
+  SettingsList,
+  SettingsFilters,
+  SettingsTableArea,
+} from "@/components/settings-layout"
 import {
   Table,
   TableBody,
@@ -268,187 +273,185 @@ function Inbox() {
   ]
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col p-4 pt-px md:h-[calc(100vh-5rem)] md:flex-none md:overflow-hidden">
-      <Card className="min-h-0 flex-1">
-        <CardContent className="min-h-0 flex-1 gap-4 px-0">
-          <form
-            className="flex flex-wrap items-center gap-2 px-[var(--card-spacing)]"
-            onSubmit={(event) => {
-              event.preventDefault()
-              setFilters(draft)
-              setPage(1)
+    <SettingsPage
+      title={t("pages.approvals.title")}
+      description={t("pages.approvals.description")}
+      workspace
+    >
+      <SettingsList>
+        <SettingsFilters
+          onSubmit={(event) => {
+            event.preventDefault()
+            setFilters(draft)
+            setPage(1)
+          }}
+        >
+          <Input
+            ref={searchRef}
+            type="search"
+            className="w-40 max-w-full"
+            aria-label={t("pages.approvals.columns.requester")}
+            placeholder={t("pages.approvals.columns.requester")}
+            value={draft.requester}
+            onChange={(event) =>
+              setDraft({ ...draft, requester: event.target.value })
+            }
+          />
+          <Select<string>
+            items={statusOptions}
+            value={draft.status}
+            onValueChange={(value) => {
+              if (value !== null) setDraft({ ...draft, status: value })
             }}
           >
-            <Input
-              ref={searchRef}
-              type="search"
-              className="w-40 max-w-full"
-              aria-label={t("pages.approvals.columns.requester")}
-              placeholder={t("pages.approvals.columns.requester")}
-              value={draft.requester}
-              onChange={(event) =>
-                setDraft({ ...draft, requester: event.target.value })
-              }
-            />
-            <Select<string>
-              items={statusOptions}
-              value={draft.status}
-              onValueChange={(value) => {
-                if (value !== null) setDraft({ ...draft, status: value })
-              }}
-            >
-              <SelectTrigger aria-label={t("pages.approvals.columns.status")}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {statusOptions.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <Button type="submit">
-              <HugeiconsIcon
-                icon={Search02Icon}
-                data-icon="inline-start"
-                aria-hidden="true"
-              />
-              {t("pages.operationLogs.filters.search")}
-            </Button>
-            <TableExportButton<Approval>
-              path={path}
-              name={t("pages.approvals.title")}
-              columns={[
-                [
-                  t("pages.approvals.columns.time"),
-                  (row) => formatter.format(new Date(row.created_at)),
-                ],
-                [
-                  t("pages.approvals.columns.requester"),
-                  (row) => row.requester,
-                ],
-                [t("pages.approvals.columns.action"), action],
-                [t("pages.approvals.columns.content"), content],
-                [
-                  t("pages.approvals.columns.status"),
-                  (row) => t(`pages.approvals.states.${row.status}`),
-                ],
-              ]}
-            />
-          </form>
-          <div className="min-h-0 flex-1 overflow-auto [&_[data-slot=table-container]]:h-full">
-            <Table
-              aria-label={t("pages.approvals.title")}
-              aria-busy={loading}
-              className={!rows.length ? "h-full" : undefined}
-            >
-              <TableHeader className="sticky top-0 z-10">
-                <TableRow>
-                  <TableHead scope="col" className="ps-[var(--card-spacing)]">
-                    {t("pages.approvals.columns.time")}
-                  </TableHead>
-                  <TableHead scope="col">
-                    {t("pages.approvals.columns.requester")}
-                  </TableHead>
-                  <TableHead scope="col">
-                    {t("pages.approvals.columns.action")}
-                  </TableHead>
-                  <TableHead scope="col">
-                    {t("pages.approvals.columns.content")}
-                  </TableHead>
-                  <TableHead scope="col" className="pe-[var(--card-spacing)]">
-                    {t("pages.approvals.columns.status")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {!rows.length && (
-                  <TableRow>
-                    <TableCell
-                      colSpan={5}
-                      className="py-12 text-center text-muted-foreground"
-                    >
-                      {loading ? (
-                        <TableLoading />
-                      ) : response?.error ? (
-                        <TableLoadError
-                          error={translateMessage(t, response.error)}
-                          onRetry={() => setRefresh((n) => n + 1)}
-                        />
-                      ) : (
-                        t("pages.approvals.empty")
-                      )}
-                    </TableCell>
-                  </TableRow>
-                )}
-                {rows.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell className="ps-[var(--card-spacing)] text-muted-foreground">
-                      <time dateTime={row.created_at}>
-                        {formatter.format(new Date(row.created_at))}
-                      </time>
-                    </TableCell>
-                    <TableCell>
-                      <button
-                        type="button"
-                        className="account-user-link flex max-w-52 cursor-pointer items-center gap-2 rounded-sm text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                        title={row.requester}
-                        aria-haspopup="dialog"
-                        onClick={() => setProfile(row.requester_id)}
-                      >
-                        <UserAvatar />
-                        <bdi className="truncate">{row.requester}</bdi>
-                      </button>
-                    </TableCell>
-                    <TableCell>{action(row)}</TableCell>
-                    <TableCell className="text-muted-foreground">
-                      <bdi>{content(row)}</bdi>
-                    </TableCell>
-                    <TableCell className="pe-[var(--card-spacing)]">
-                      {row.status === "pending" ? (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          aria-haspopup="dialog"
-                          onClick={(event) => {
-                            triggerRef.current = event.currentTarget
-                            setReviewId(row.id)
-                            setDecisionError("")
-                            setReason("")
-                          }}
-                        >
-                          {t("pages.approvals.states.pending")}
-                        </Button>
-                      ) : (
-                        <Badge variant={statusVariants[row.status]}>
-                          {t(`pages.approvals.states.${row.status}`)}
-                        </Badge>
-                      )}
-                    </TableCell>
-                  </TableRow>
+            <SelectTrigger aria-label={t("pages.approvals.columns.status")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {statusOptions.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
                 ))}
-              </TableBody>
-            </Table>
-          </div>
-          <TablePagination
-            page={page}
-            pageSize={pageSize}
-            itemCount={rows.length}
-            total={response?.total ?? 0}
-            loading={loading}
-            onPageSizeChange={(size) => {
-              setPageSize(size)
-              setPage(1)
-            }}
-            onPrevious={() => setPage(page - 1)}
-            onNext={() => setPage(page + 1)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Button type="submit">
+            <HugeiconsIcon
+              icon={Search02Icon}
+              data-icon="inline-start"
+              aria-hidden="true"
+            />
+            {t("pages.operationLogs.filters.search")}
+          </Button>
+          <TableExportButton<Approval>
+            path={path}
+            name={t("pages.approvals.title")}
+            columns={[
+              [
+                t("pages.approvals.columns.time"),
+                (row) => formatter.format(new Date(row.created_at)),
+              ],
+              [t("pages.approvals.columns.requester"), (row) => row.requester],
+              [t("pages.approvals.columns.action"), action],
+              [t("pages.approvals.columns.content"), content],
+              [
+                t("pages.approvals.columns.status"),
+                (row) => t(`pages.approvals.states.${row.status}`),
+              ],
+            ]}
           />
-        </CardContent>
-      </Card>
+        </SettingsFilters>
+        <SettingsTableArea>
+          <Table
+            aria-label={t("pages.approvals.title")}
+            aria-busy={loading}
+            className={!rows.length ? "h-full" : undefined}
+          >
+            <TableHeader className="sticky top-0 z-10">
+              <TableRow>
+                <TableHead scope="col" className="ps-[var(--card-spacing)]">
+                  {t("pages.approvals.columns.time")}
+                </TableHead>
+                <TableHead scope="col">
+                  {t("pages.approvals.columns.requester")}
+                </TableHead>
+                <TableHead scope="col">
+                  {t("pages.approvals.columns.action")}
+                </TableHead>
+                <TableHead scope="col">
+                  {t("pages.approvals.columns.content")}
+                </TableHead>
+                <TableHead scope="col" className="pe-[var(--card-spacing)]">
+                  {t("pages.approvals.columns.status")}
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {!rows.length && (
+                <TableRow>
+                  <TableCell
+                    colSpan={5}
+                    className="py-12 text-center text-muted-foreground"
+                  >
+                    {loading ? (
+                      <TableLoading />
+                    ) : response?.error ? (
+                      <TableLoadError
+                        error={translateMessage(t, response.error)}
+                        onRetry={() => setRefresh((n) => n + 1)}
+                      />
+                    ) : (
+                      t("pages.approvals.empty")
+                    )}
+                  </TableCell>
+                </TableRow>
+              )}
+              {rows.map((row) => (
+                <TableRow key={row.id}>
+                  <TableCell className="ps-[var(--card-spacing)] text-muted-foreground">
+                    <time dateTime={row.created_at}>
+                      {formatter.format(new Date(row.created_at))}
+                    </time>
+                  </TableCell>
+                  <TableCell>
+                    <button
+                      type="button"
+                      className="account-user-link flex max-w-52 cursor-pointer items-center gap-2 rounded-sm text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      title={row.requester}
+                      aria-haspopup="dialog"
+                      onClick={() => setProfile(row.requester_id)}
+                    >
+                      <UserAvatar />
+                      <bdi className="truncate">{row.requester}</bdi>
+                    </button>
+                  </TableCell>
+                  <TableCell>{action(row)}</TableCell>
+                  <TableCell className="text-muted-foreground">
+                    <bdi>{content(row)}</bdi>
+                  </TableCell>
+                  <TableCell className="pe-[var(--card-spacing)]">
+                    {row.status === "pending" ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        aria-haspopup="dialog"
+                        onClick={(event) => {
+                          triggerRef.current = event.currentTarget
+                          setReviewId(row.id)
+                          setDecisionError("")
+                          setReason("")
+                        }}
+                      >
+                        {t("pages.approvals.states.pending")}
+                      </Button>
+                    ) : (
+                      <Badge variant={statusVariants[row.status]}>
+                        {t(`pages.approvals.states.${row.status}`)}
+                      </Badge>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </SettingsTableArea>
+        <TablePagination
+          page={page}
+          pageSize={pageSize}
+          itemCount={rows.length}
+          total={response?.total ?? 0}
+          loading={loading}
+          onPageSizeChange={(size) => {
+            setPageSize(size)
+            setPage(1)
+          }}
+          onPrevious={() => setPage(page - 1)}
+          onNext={() => setPage(page + 1)}
+        />
+      </SettingsList>
       {profile && (
         <AccountDialog userId={profile} onClose={() => setProfile(null)} />
       )}
@@ -512,6 +515,6 @@ function Inbox() {
           </DialogContent>
         )}
       </Dialog>
-    </section>
+    </SettingsPage>
   )
 }

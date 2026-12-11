@@ -62,7 +62,7 @@ func fixture(t *testing.T) (*Service, string, string) {
 			t.Fatalf("迁移 %s: %v", path, err)
 		}
 	}
-	s := NewService(pool)
+	s := NewService(pool).WithMigrationDirectory(t.TempDir())
 	s.now = func() time.Time { return time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC) }
 	user, model := resource.ID(), resource.ID()
 	exec(t, s, `INSERT INTO users(id,name,email,role) VALUES($1,'统计用户','stats@example.com','admin')`, user)
@@ -498,5 +498,20 @@ func TestEmptyAndInvalid(t *testing.T) {
 	}
 	for _, path := range []string{"/statistics/models/overview?range=invalid", "/statistics/realtime?range=8d", "/statistics/history?page=0", "/statistics/history?page_size=5001", "/statistics/history?from=bad", "/statistics/history?from=2026-09-09T00:00:00Z&until=2026-09-08T00:00:00Z"} {
 		request(t, s, path, 400)
+	}
+}
+func setReportingReady(t *testing.T, s *Service, ready bool) {
+	t.Helper()
+	var generation string
+	if err := s.pool.QueryRow(t.Context(), "SELECT reporting_generation()::text").Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.migration.Root, "migrations", "session-reporting", generation)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]any{"version": 75, "complete": ready})
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), b, 0600); err != nil {
+		t.Fatal(err)
 	}
 }

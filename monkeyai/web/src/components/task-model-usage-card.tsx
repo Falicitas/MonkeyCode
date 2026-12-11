@@ -1,7 +1,7 @@
-import { Activity01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { Activity } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Cell, Pie, PieChart } from "recharts"
+import { formatChartCount } from "@/lib/statistics"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
@@ -24,28 +24,26 @@ export function TaskModelUsageCard({ items }: { items: ModelUsageItem[] }) {
   const number = new Intl.NumberFormat(i18n.resolvedLanguage ?? i18n.language)
   const total = items.reduce((sum, item) => sum + item.total, 0)
   const usageHint = (total: number, model: string) =>
-    t(`${key}.modelUsageHint`, { conversations: number.format(total), model })
+    t(`${key}.modelUsageHint`, {
+      conversations: formatChartCount(total),
+      model,
+    })
   return (
-    <Card
-      className="min-w-0 gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70"
-      role="region"
-      aria-label={t(`${key}.modelUsage`)}
-    >
-      <CardHeader className="flex min-h-7 flex-row items-center gap-3 px-3 py-0">
-        <HugeiconsIcon
-          icon={Activity01Icon}
+    <Card className="min-w-0" role="region" aria-label={t(`${key}.modelUsage`)}>
+      <CardHeader className="flex min-h-7 flex-row items-center gap-3">
+        <Activity
           className="shrink-0 text-muted-foreground"
           size={16}
-          strokeWidth={1.75}
+          strokeWidth={2}
         />
-        <CardTitle className="min-w-0 flex-1 font-mono text-sm font-medium uppercase tracking-wide text-muted-foreground">
+        <CardTitle className="min-w-0 flex-1">
           {t(`${key}.modelUsage`)}
         </CardTitle>
         <span className="ms-auto shrink-0 font-mono text-xs text-muted-foreground/70">
           {t("pages.realtimeStatus.period24h")}
         </span>
       </CardHeader>
-      <CardContent className="min-w-0 flex-1 rounded-xl border border-border/60 bg-card p-4">
+      <CardContent className="min-w-0 flex-1">
         <div className="flex h-32 min-w-0 items-center justify-center gap-3 sm:gap-5">
           <div className="legacy-aspect-square relative aspect-square w-24 shrink-0 sm:w-32">
             <ChartContainer
@@ -67,6 +65,7 @@ export function TaskModelUsageCard({ items }: { items: ModelUsageItem[] }) {
                       nameKey="label"
                       formatter={(value, name, item) => (
                         <>
+                          <span>{usageHint(Number(value), String(name))}</span>
                           <span
                             aria-hidden="true"
                             className="size-2 shrink-0 rounded-full"
@@ -74,7 +73,6 @@ export function TaskModelUsageCard({ items }: { items: ModelUsageItem[] }) {
                               backgroundColor: item.payload?.fill ?? item.color,
                             }}
                           />
-                          <span>{usageHint(Number(value), String(name))}</span>
                         </>
                       )}
                     />
@@ -100,8 +98,8 @@ export function TaskModelUsageCard({ items }: { items: ModelUsageItem[] }) {
               </PieChart>
             </ChartContainer>
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <p className="text-lg font-medium tabular-nums sm:text-xl">
-                {number.format(total)}
+              <p className="text-base font-medium tabular-nums">
+                {formatChartCount(total)}
               </p>
             </div>
           </div>
@@ -127,7 +125,7 @@ export function TaskModelUsageCard({ items }: { items: ModelUsageItem[] }) {
                   />
                   <span className="min-w-0 flex-1 truncate">{model.label}</span>
                   <span className="shrink-0 tabular-nums">
-                    {number.format(model.total)}
+                    {formatChartCount(model.total)}
                   </span>
                 </div>
               </li>

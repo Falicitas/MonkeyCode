@@ -137,7 +137,7 @@ Nginx 提供专用泛域名 TLS server，证书和私钥由部署方只读挂载
 
 ## 8. 本人会话目录
 
-`GET /api/v1/sessions?machine_id=&page=&page_size=` 与 `GET /api/v1/sessions/{id}` 要求 session:read，owner 始终来自认证；不接受自报其他 owner。只展示已经验证宿主的非占位、未删除、未清除摘要。关闭 session_reporting 时拒绝目录并发布 session_index=false；stats 策略不返回标题，full 才返回标题。
+`GET /api/v1/sessions?machine_id=&page=&page_size=` 与 `GET /api/v1/sessions/{id}` 要求 session:read，owner 始终来自认证；不接受自报其他 owner。只展示已经验证宿主的非占位、未删除、未清除摘要。session_index 固定为 true，摘要返回已保存的标题及其来源。
 
 摘要含 machine_id、state_seq、host_revision、started_at、last_active_at、reported_at、device_status、stale。状态不代替目标会话；离线或实时摘要超过三分钟、boot/epoch 不匹配时 stale=true。
 

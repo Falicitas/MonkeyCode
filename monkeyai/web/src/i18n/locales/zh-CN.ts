@@ -50,6 +50,7 @@ export const zhCN = {
     discarded: "已放弃上传",
     rollback: "回滚版本",
     rolledBack: "已切回上一版本",
+    previousRelease: "上一次发布",
     generic: "通用版",
   },
   billingUi: {
@@ -1833,7 +1834,7 @@ export const zhCN = {
         },
       },
       resourceAnalysis: {
-        title: "AI 行为",
+        title: "资源",
         description: "查看资源开启与使用统计。",
       },
       clientAnalysis: {
@@ -3081,6 +3082,23 @@ export const zhCN = {
         enableHint: "重新启用「{{name}}」？继续使用当前密钥，到期日期不变。",
         rotated: "密钥已重置",
         limit: "可选 1–365 天，最长一年。",
+      },
+      groups: { addition: "客户端资源编辑权限", sharing: "客户端资源分享", network: "网络访问限制" },
+      policyHints: {
+        client: {
+          allowed: "成员可以使用此客户端登录或授权。",
+          blocked: "不再接受新登录或续期，已登录的设备不会立即下线。",
+        },
+        write: {
+          allow: "成员可直接添加或修改此类资源。",
+          approval: "添加或修改此类资源前，须先通过审核。",
+          deny: "成员不能在客户端添加或修改此类资源。",
+        },
+        share: {
+          allow: "成员可直接分享此类资源。",
+          approval: "分享此类资源前，须先通过审核。",
+          deny: "成员不能在客户端分享此类资源。",
+        },
       },
       clientRestrictions: {
         title: "客户端限制",

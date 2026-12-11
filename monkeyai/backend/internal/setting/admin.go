@@ -117,6 +117,11 @@ func (s *Service) patchMemberPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) putSetting(w http.ResponseWriter, r *http.Request) {
+	if chi.URLParam(r, "key") == "session_reporting" {
+		w.Header().Set("Allow", "GET")
+		settingError(r.Context(), w, http.StatusMethodNotAllowed, "会话上报固定为 full，不支持修改")
+		return
+	}
 	if chi.URLParam(r, "key") == memberpolicy.Key {
 		w.Header().Set("Allow", "GET, PATCH")
 		settingError(r.Context(), w, 405, "请逐项修改成员策略")

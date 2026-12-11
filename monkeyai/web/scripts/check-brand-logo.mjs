@@ -191,7 +191,7 @@ try {
       const preview = () => page.getByRole("img", { name: "Logo", exact: true })
       const card = () =>
         page
-          .locator('[data-slot="card"]')
+          .locator('[data-slot="settings-group"]')
           .filter({ has: page.locator("#team-name") })
       const save = () =>
         card().getByRole("button", { name: "保存", exact: true }).click()
@@ -206,7 +206,7 @@ try {
       async function sidebar(url, name) {
         if (width < 768)
           await page
-            .getByRole("button", { name: "Toggle Sidebar", exact: true })
+            .locator('[data-slot="sidebar-trigger"]')
             .click()
         const header = page.locator('[data-slot="sidebar-header"]')
         await header.locator("img").waitFor()
@@ -371,7 +371,7 @@ try {
           document.querySelector("#brand-logo-file").disabled
       )
       await card()
-        .getByText("当前无法编辑自定义品牌。", {
+        .getByText("缺少合法的授权文件，该功能暂时无法使用", {
           exact: true,
         })
         .waitFor()
