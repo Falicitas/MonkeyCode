@@ -22,6 +22,7 @@ func (s *Service) CreateUser(ctx context.Context, userID string, input UserInput
 	if item.APIKey == "" {
 		return Model{}, resource.InvalidCode("model_key_required", "api_key 不能为空")
 	}
+	item.OwnershipType = "user"
 	if err := s.applyEmbeddingDimension(ctx, &item); err != nil {
 		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error())
 	}
@@ -31,7 +32,6 @@ func (s *Service) CreateUser(ctx context.Context, userID string, input UserInput
 	if err := s.validateVideoCapability(item); err != nil {
 		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error())
 	}
-	item.OwnershipType = "user"
 	item.OwnerUserID = userID
 	item.Enabled = true
 	return s.repository.Create(ctx, item)

@@ -37,6 +37,7 @@ func (s *Service) AuditText(ctx context.Context, id, instructions, prompt string
 		return "", &web.Error{Status: 502, Code: "audit_upstream_failed"}
 	}
 	defer transport.CloseIdleConnections()
+	ctx = netpolicy.WithModelOwner(ctx, item.OwnershipType)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, upstream.URL, bytes.NewReader(upstream.Body))
 	if err != nil {
 		return "", web.BadRequest("audit_model_unavailable")

@@ -76,6 +76,7 @@ func (s *Service) probeModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer transport.CloseIdleConnections()
+	ctx = netpolicy.WithModelOwner(ctx, item.OwnershipType)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, upstream.URL, bytes.NewReader(upstream.Body))
 	if err != nil {
 		modelError(r.Context(), w, http.StatusBadRequest, "模型地址无效")

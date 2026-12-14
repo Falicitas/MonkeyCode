@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -44,6 +46,27 @@ func TestProbeEmbeddingDimension(t *testing.T) {
 	})
 	if err != nil || dimension != 3 {
 		t.Fatalf("探测结果 = %d, %v", dimension, err)
+	}
+}
+
+func TestEmbeddingNetworkPolicyOnCreate(t *testing.T) {
+	t.Setenv("MONKEYAI_MCP_ALLOWED_CIDRS", "10.0.0.0/8")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"embedding":[0.1,0.2,0.3]}]}`)
+	}))
+	defer server.Close()
+	s := NewService(&repositoryStub{}).WithNetworkSettings(func(context.Context) ([]netip.Prefix, error) { return nil, nil })
+	input := embeddingInput()
+	input.BaseURL = server.URL
+	_, err := s.CreateUser(t.Context(), "member", UserInput{
+		ModelID: input.ModelID, DisplayName: input.DisplayName, Kind: input.Kind, Protocol: input.Protocol,
+		Provider: input.Provider, BaseURL: input.BaseURL, APIKey: input.APIKey,
+	})
+	if err == nil || !strings.Contains(err.Error(), netpolicy.ErrDenied.Error()) {
+		t.Fatalf("个人模型维度探测应受限: %v", err)
+	}
+	if _, err := s.Create(t.Context(), "admin", input); err != nil {
+		t.Fatalf("系统模型维度探测失败: %v", err)
 	}
 }
 

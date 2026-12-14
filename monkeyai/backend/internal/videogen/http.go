@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -32,7 +31,6 @@ func (e diagnosticError) DiagnosticCode() string { return e.code }
 var (
 	errUpstreamURL      = diagnosticError{code: "upstream_url_invalid", message: "视频上游地址必须是无查询参数的 HTTP(S) URL"}
 	errUpstreamEndpoint = diagnosticError{code: "upstream_url_invalid", message: "视频上游接口地址无效"}
-	errResolveFailed    = diagnosticError{code: "upstream_resolve_failed", message: "上游地址无法解析"}
 	errAddressBlocked   = diagnosticError{code: "upstream_address_blocked", message: "上游地址不在公网范围"}
 	errProxyUnavailable = diagnosticError{code: "proxy_unavailable", message: "系统代理不可用"}
 )
@@ -48,41 +46,6 @@ func externalIP(ip netip.Addr) bool {
 		}
 	}
 	return true
-}
-
-func providerClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil || len(ips) == 0 {
-			if err != nil {
-				slog.Warn("操作失败", "module", "videogen", "operation", "providerClient", "error", err)
-			}
-			return nil, errResolveFailed
-		}
-		for _, ip := range ips {
-			if !externalIP(ip) {
-				return nil, errAddressBlocked
-			}
-		}
-		var last error
-		for _, ip := range ips {
-			conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
-			if err == nil {
-				return conn, nil
-			}
-			last = err
-		}
-		return nil, last
-	}
-	return &http.Client{Timeout: 45 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
 }
 
 func providerURL(base, endpoint string) (string, error) {

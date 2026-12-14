@@ -557,7 +557,7 @@ func (s *Service) recover(ctx context.Context) error {
 					continue
 				}
 			}
-			target := proxy.Target{ModelID: item.ID, UserID: job.UserID, UpstreamModel: item.ModelID, ProxyURL: proxyURL,
+			target := proxy.Target{ModelID: item.ID, UserID: job.UserID, OwnershipType: item.OwnershipType, UpstreamModel: item.ModelID, ProxyURL: proxyURL,
 				BaseURL: item.BaseURL, APIKey: item.APIKey, Protocol: string(item.Protocol)}
 			callCtx, cancel := context.WithTimeout(ctx, time.Minute)
 			result, err := adapter.TaskQuerier.QueryTask(callCtx, target, *job.ProviderJobID)

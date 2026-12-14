@@ -290,7 +290,7 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request, bodyLimit int6
 		startedAt:    time.Now(),
 		reservation:  reservation,
 	})
-	p.reverse.ServeHTTP(w, r.WithContext(ctx))
+	p.reverse.ServeHTTP(w, r.WithContext(netpolicy.WithModelOwner(ctx, target.OwnershipType)))
 }
 
 func (p *Proxy) logRejectedUserAgent(r *http.Request, ua string) {

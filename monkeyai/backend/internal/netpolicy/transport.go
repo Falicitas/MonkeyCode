@@ -18,11 +18,23 @@ type Transport struct {
 	ProxyDNS bool
 }
 
+type modelOwnerKey struct{}
+
+// 共享客户端按请求区分模型归属，未声明归属时保留基础限制。
+func WithModelOwner(ctx context.Context, ownership string) context.Context {
+	return context.WithValue(ctx, modelOwnerKey{}, ownership)
+}
+
 func Wrap(base *http.Transport, read Reader) http.RoundTripper {
 	if read == nil {
 		return base
 	}
-	return Transport{Base: base, Check: read.Check}
+	return Transport{Base: base, Check: func(ctx context.Context, ips []netip.Addr) error {
+		if ctx.Value(modelOwnerKey{}) == "system" {
+			return read.CheckModel(ctx, ips)
+		}
+		return read.Check(ctx, ips)
+	}}
 }
 
 // Rebase preserves the destination policy when a model selects a system proxy.

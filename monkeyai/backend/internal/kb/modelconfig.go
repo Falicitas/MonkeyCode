@@ -198,7 +198,7 @@ func (s *Service) saveKnowledgeModel(ctx context.Context, in knowledgeModelInput
 	if in.APIKey == "" {
 		return nil, resource.Invalid("模型密钥不能为空")
 	}
-	m := model.Model{ID: previous.ID, ModelID: in.ModelID, BaseURL: in.BaseURL, APIKey: in.APIKey, ProxyID: in.ProxyID, Protocol: model.Protocol(in.Protocol), Kind: model.KindEmbedding, Enabled: true}
+	m := model.Model{ID: previous.ID, OwnershipType: "system", ModelID: in.ModelID, BaseURL: in.BaseURL, APIKey: in.APIKey, ProxyID: in.ProxyID, Protocol: model.Protocol(in.Protocol), Kind: model.KindEmbedding, Enabled: true}
 	if s.modelClient != nil {
 		if err := s.modelClient.ValidateConfiguredProxy(ctx, in.ProxyID); err != nil {
 			return nil, resource.Invalid(err.Error())

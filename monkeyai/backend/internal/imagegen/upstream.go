@@ -41,6 +41,7 @@ func CallBody(ctx context.Context, client *http.Client, target proxy.Target, end
 		return nil, 0, errors.New("生图上游请求过大")
 	}
 	base.Path = strings.TrimRight(base.Path, "/") + "/" + strings.TrimLeft(endpoint, "/")
+	ctx = netpolicy.WithModelOwner(ctx, target.OwnershipType)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, err

@@ -61,6 +61,7 @@ func (r *ResponseReconciler) Reconcile(ctx context.Context, target Target, respo
 		return ResponseReconciliation{}, err
 	}
 	endpoint = endpoint.JoinPath("responses", responseID)
+	ctx = netpolicy.WithModelOwner(ctx, target.OwnershipType)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return ResponseReconciliation{}, err

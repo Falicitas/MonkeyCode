@@ -163,6 +163,7 @@ func (s *Service) Create(ctx context.Context, ownerUserID string, input SaveInpu
 	if err := s.validateProxy(ctx, item.ProxyID); err != nil {
 		return Model{}, err
 	}
+	item.OwnershipType = "system"
 	if err := s.applyEmbeddingDimension(ctx, &item); err != nil {
 		return Model{}, err
 	}
@@ -172,7 +173,6 @@ func (s *Service) Create(ctx context.Context, ownerUserID string, input SaveInpu
 	if err := s.validateVideoCapability(item); err != nil {
 		return Model{}, err
 	}
-	item.OwnershipType = "system"
 	item.OwnerUserID = ownerUserID
 	item.GrantorUserID = ownerUserID
 	item.Enabled = true

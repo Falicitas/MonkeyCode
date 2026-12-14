@@ -167,6 +167,7 @@ func (s *Service) requestEmbedding(ctx context.Context, item Model, input string
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
 
+	ctx = netpolicy.WithModelOwner(ctx, item.OwnershipType)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(requestBody))
 	if err != nil {
 		return embeddingProbeResponse{}, errors.New("模型地址无效")

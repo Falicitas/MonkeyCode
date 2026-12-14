@@ -47,6 +47,15 @@ func AllowedIP(ip netip.Addr) bool {
 }
 
 func (read Reader) Check(ctx context.Context, ips []netip.Addr) error {
+	return read.check(ctx, ips, AllowedIP)
+}
+
+// CheckModel 仅对管理员配置的模型端点应用模型黑名单，不读取 MCP 允许网段。
+func (read Reader) CheckModel(ctx context.Context, ips []netip.Addr) error {
+	return read.check(ctx, ips, nil)
+}
+
+func (read Reader) check(ctx context.Context, ips []netip.Addr, allowed func(netip.Addr) bool) error {
 	var blocked []netip.Prefix
 	if read != nil {
 		var err error
@@ -59,7 +68,7 @@ func (read Reader) Check(ctx context.Context, ips []netip.Addr) error {
 		return ErrDenied
 	}
 	for _, ip := range ips {
-		if !ip.IsValid() || ip.Zone() != "" || !AllowedIP(ip) {
+		if !ip.IsValid() || ip.Zone() != "" || (allowed != nil && !allowed(ip)) {
 			return ErrDenied
 		}
 		for _, prefix := range blocked {

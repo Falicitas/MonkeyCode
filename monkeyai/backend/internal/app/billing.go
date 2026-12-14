@@ -89,6 +89,7 @@ func (r modelUsageReconciler) Reconcile(ctx context.Context, request billing.Rec
 		}
 	}
 	result, err := r.responses.Reconcile(ctx, proxy.Target{
+		OwnershipType: item.OwnershipType,
 		ProxyURL:      proxyURL,
 		ModelID:       item.ID,
 		UpstreamModel: item.ModelID,

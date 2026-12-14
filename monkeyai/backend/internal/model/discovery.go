@@ -106,6 +106,7 @@ func (s *Service) DiscoverModels(ctx context.Context, input DiscoverInput) ([]Di
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
+	ctx = netpolicy.WithModelOwner(ctx, "system")
 	client := &http.Client{Transport: netpolicy.Wrap(transport, s.network), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	upstream.Path = llmurl.JoinPath(upstream.Path, "models", input.Protocol == ProtocolAnthropic)
 	upstream.RawPath = ""

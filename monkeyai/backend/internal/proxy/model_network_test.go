@@ -11,7 +11,7 @@ import (
 )
 
 func TestModelNetworkPolicyAppliesToNewGatewayRequests(t *testing.T) {
-	t.Setenv("MONKEYAI_MCP_ALLOWED_CIDRS", "127.0.0.0/8")
+	t.Setenv("MONKEYAI_MCP_ALLOWED_CIDRS", "10.0.0.0/8")
 	for _, via := range []bool{false, true} {
 		var calls atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,10 +24,10 @@ func TestModelNetworkPolicyAppliesToNewGatewayRequests(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		target := testTarget(server.URL)
+		target.OwnershipType = "system"
 		if via {
 			target.BaseURL = "http://localhost:1234"
 			target.ProxyURL = server.URL
-			t.Setenv("MONKEYAI_MCP_ALLOWED_CIDRS", "127.0.0.0/8,::1/128")
 		}
 		var rules []netip.Prefix
 		read := func(context.Context) ([]netip.Prefix, error) { return rules, nil }
@@ -53,6 +53,17 @@ func TestModelNetworkPolicyAppliesToNewGatewayRequests(t *testing.T) {
 				}
 			default:
 				t.Fatal("缺少结算结果")
+			}
+		}
+		for _, owner := range []string{"user", ""} {
+			target.OwnershipType = owner
+			r := newProxyRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"test"}`))
+			r.Header.Set("Authorization", "Bearer test")
+			w := httptest.NewRecorder()
+			p.ServeHTTP(w, r)
+			p.captures.Wait()
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("归属 %q 不得放开基础限制，状态码 %d", owner, w.Code)
 			}
 		}
 		if calls.Load() != 2 {
