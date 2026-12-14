@@ -1,4 +1,5 @@
 import type { DeviceChannel } from "./device-connection"
+import type { PendingInteraction } from "./device-interactions"
 import type { UploadedFile } from "./device-uploads"
 import { deliveredFiles, type ChatFile } from "./device-chat-files.ts"
 import {
@@ -17,6 +18,7 @@ import {
 } from "./device-composer-options.ts"
 import { modelState, type Selection } from "./device-models.ts"
 import { readTurn, type Turn } from "./device-turn.ts"
+import { readGoal, type GoalReceipt, type SessionGoal } from "./device-goal.ts"
 import { planSteps, runningTasks, type ComposerTasks } from "./device-composer-state.ts"
 
 export type Project = {
@@ -39,6 +41,7 @@ export type Session = {
   agentsRunning?: boolean
   processesRunning?: boolean
   goalStatus: string
+  goalVersion?: number
   pendingInteraction?: "permission" | "question"
   revision?: number
   expertId: string
@@ -75,10 +78,18 @@ export type Message = {
   quoteSource?: MessageQuote
   hasFiles: boolean
   recallText?: string
-  steer: boolean
+  steer?: {
+    state?: SteerState
+    sessionId: string
+    parts: unknown[]
+    quotes: unknown
+  }
   at?: number
   startedAt?: number
   endedAt?: number
+}
+export function hasReplyContent(message: Message) {
+  return message.parts.some(p => p.type !== "error" && p.type !== "compaction" && p.type !== "history_notice")
 }
 export function finalReplyIndex(message: Message, continued: boolean) {
   if (message.endedAt === undefined || continued) return 0
@@ -98,6 +109,8 @@ export type PlanStep = {
   status: "pending" | "in_progress" | "completed"
 }
 export type SessionSnapshot = ComposerTasks & {
+  goal?: SessionGoal | null
+  goalModeAvailable?: boolean
   eventSeq?: number
   pendingStyleChoice?: boolean
   turn: Turn
@@ -180,6 +193,60 @@ export function skillCallSummary(name: string, value: unknown) {
     ? input.ids.filter((id): id is string => typeof id === "string").join("、") : str(input.skill) || str(input.id)
   return { action: actionLabels[name], target: target.trim() }
 }
+export type ToolPart = Extract<ChatPart, { type: "tool_call" }>
+
+export function traceToolState(part: ToolPart, children: ToolPart[], live: boolean, active: boolean) {
+  // 父程序自身失败时，不把错误标到已成功的唯一子步骤上。
+  const single = children.length === 1 && (part.status !== "failed" || children[0].status === "failed")
+  const shown = single ? children[0] : part
+  const grouped = children.length > 0 && !single
+  const failures = grouped && part.status === "completed"
+    ? children.filter(child => child.status === "failed").length : 0
+  const status = shown.status === "failed" || failures > 0 ? "failed" : part.status
+  const expandable = grouped || shown.input !== undefined || shown.output !== undefined
+
+  let notice = ""
+  if (status === "failed") notice = failures ? failures + " 项失败" : "失败"
+  if (status === "pending" || status === "in_progress") {
+    const progress = status === "pending" ? "等待执行" : "执行中"
+    notice = !live ? "上次同步时：" + progress : active ? progress : "未完成"
+  }
+  return { shown, grouped, expandable, status, notice }
+}
+
+export function traceToolSummary({ name, title, input }: ToolPart): {
+  action: string
+  target: string
+  fullTarget?: string
+} {
+  const skill = skillCallSummary(name, input)
+  if (skill) return skill
+  const action = deviceToolAction(name, input)
+  if (!action) return { action: title, target: "" }
+  if (name === "ExecuteCode") return { action, target: "" }
+
+  const args = record(input) ? input : {}
+  const detail = title.startsWith(name + " ") ? title.slice(name.length + 1).trim() : ""
+  if (["Read", "Write", "Edit", "NotebookEdit"].includes(name)) {
+    const path = str(args.file_path) || str(args.notebook_path) || str(args.path) || detail
+    if (path) return { action, target: path.split(/[\\/]/).at(-1) || path, fullTarget: path }
+  }
+  if (["Bash", "Cmd", "PowerShell"].includes(name)) {
+    const description = str(args.description).trim()
+    const command = str(args.command).trim() || detail
+    // 只简写解释器直接执行的脚本，不把内联代码或普通命令的文件参数当作脚本。
+    const script = /^(?:python(?:\d+(?:\.\d+)*)?|node|bash|sh|zsh|pwsh)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))(?:\s|$)/i.exec(command)
+    const path = script?.[1] || script?.[2] || script?.[3]
+    if (path && !path.startsWith("-") && !/[;&|\n]/.test(command) && /\.(?:py|[cm]?js|sh|bash|zsh|ps1)$/i.test(path)) {
+      const file = path.split(/[\\/]/).at(-1)!
+      return { action: description || action, target: description.includes(file) ? "" : file, fullTarget: path }
+    }
+    if (description) return { action: description, target: "" }
+  }
+  if (detail || title === name) return { action, target: detail }
+  if (name === "TaskOutput" && title !== action) return { action, target: title }
+  return { action: title, target: "" }
+}
 export function replyActivity(status: string, last?: Message): string {
   if (status !== "running") return ""
   const parts =
@@ -206,6 +273,15 @@ export function replyActivity(status: string, last?: Message): string {
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v)
 const str = (v: unknown) => (typeof v === "string" ? v : "")
+type SteerState = "received" | "applied" | "deferred"
+function steerState(origin: unknown): SteerState | undefined {
+  if (!record(origin) || origin.type !== "steer") return
+  const { state } = origin
+  if (state === "received" || state === "applied" || state === "deferred") return state
+}
+const timestamp = (v: unknown) =>
+  typeof v === "number" && Number.isFinite(new Date(v).getTime()) ? v : undefined
+
 function readProject(x: unknown): Project {
   if (!record(x) || !str(x.id) || !str(x.cwd))
     throw new Error("设备项目信息不完整。")
@@ -258,6 +334,8 @@ export async function directory(ch: DeviceChannel) {
               record(meta.goalSummary) && meta.goalSummary.is_current === true
                 ? str(meta.goalSummary.status)
                 : "",
+            goalVersion: record(meta.goalSummary) && typeof meta.goalSummary.state_version === "number"
+              ? meta.goalSummary.state_version : undefined,
             pendingInteraction:
               meta.pendingInteraction === "permission" || meta.pendingInteraction === "question"
                 ? meta.pendingInteraction
@@ -343,10 +421,6 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
     )
       parts.push({ type, text: str(part.text) })
   }
-  const timestamp = (v: unknown) =>
-    typeof v === "number" && Number.isFinite(new Date(v).getTime())
-      ? v
-      : undefined
   const source = m.parts.filter(record)
   const hasFiles = source.some((p) => p.type === "file")
   const references = m.role === "user" ? [
@@ -381,7 +455,11 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
     role: m.role,
     queueMessageId: str(m.queueMessageId) || undefined,
     parts,
-    steer: record(m.origin) && m.origin.type === "steer",
+    // 气泡正文混有文件名，展示用的引用也不是原始选段。重发只能从这条插话的快照还原。
+    steer: m.role === "user" && record(m.origin) && m.origin.type === "steer" ? {
+      state: steerState(m.origin), sessionId: id, parts: m.parts,
+      quotes: m.quotes ?? (m.quote == null ? [] : [m.quote]),
+    } : undefined,
     at: timestamp(m.at),
     startedAt: timestamp(m.startedAt),
     endedAt: timestamp(m.endedAt),
@@ -390,6 +468,10 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
 
 export function projectSession(session: Record<string, unknown>, seq: unknown) {
   return {
+    // 目标轮次也有执行 ID，但不能拿它走普通取消。进度跟踪与停止权限分开。
+    activityExecutionId: str(session.executionId) || undefined,
+    goal: readGoal(session.goal),
+    goalModeAvailable: session.goalModeAvailable === true,
     updatedAt: str(session.updatedAt),
     plan: planSteps(session.plan) ?? [],
     runningTasks: runningTasks(session.tasks),
@@ -443,6 +525,60 @@ export async function readJoinedHistory(
   }
 }
 export type HistoryWindow = Pick<HistoryPage, "messages" | "older">
+type TranscriptPreview = { messages: Message[]; replyHeight?: number }
+
+// 交互可以和历史并行读取，但只有当前连接的历史能带上可操作的会话尾部。
+// 缓存和本地消息可以先显示；等待期间仍须阻止重复发送。
+export function conversationFrame({
+  channel, synced, watching, queueRead, received, preview, localPreview, error, interaction, reported,
+}: {
+  channel?: DeviceChannel
+  synced?: DeviceChannel
+  watching?: DeviceChannel
+  queueRead: boolean
+  received: Message[]
+  preview?: TranscriptPreview
+  localPreview: boolean
+  error: string
+  interaction?: PendingInteraction
+  reported?: Session["pendingInteraction"]
+}) {
+  const live = !!channel && synced === channel
+  const syncing = !!channel && !error && (!live || !queueRead)
+  return {
+    live,
+    syncing,
+    queueSource: watching === channel ? channel : undefined,
+    // 首发立即可见；缓存可先读。只有无预览的首屏需要等输入区完成排版。
+    ready: !!(localPreview || preview || error || (synced && queueRead)),
+    messages: !synced && !error && preview ? preview.messages : received,
+    replyHeight: syncing ? preview?.replyHeight : undefined,
+    awaiting: interaction?.kind ?? reported,
+    card: live ? interaction : undefined,
+    pendingNotice: live ? pendingInteractionNotice(reported, interaction?.kind) : undefined,
+  }
+}
+
+// 每条连接只留当前会话和最近六条会话的末页。预览不保存游标、队列或控制权限。
+export function recentTranscripts() {
+  const pages = new Map<string, TranscriptPreview>()
+  return {
+    get: (session: string) => pages.get(session),
+    forget: (session: string) => pages.delete(session),
+    measure(session: string, height: number) {
+      const page = pages.get(session)
+      if (page && height > 0) page.replyHeight = height
+    },
+    remember(session: string, messages: Message[]) {
+      const replyHeight = pages.get(session)?.replyHeight
+      pages.delete(session)
+      if (!messages.length) return
+      pages.set(session, { messages: messages.slice(-30), replyHeight })
+      if (pages.size > 7) pages.delete(pages.keys().next().value!)
+    },
+  }
+}
+
 export function queueOnlyNotice(params: Record<string, unknown>) {
   return !!(params.queue || params.queueChanged) && !params.finish && !params.stateDeferred && !Object.keys(params.state ?? {}).length
 }
@@ -463,12 +599,31 @@ export function inlineSessionFields(params: Record<string, unknown>) {
 
 // 保留快照读取期间较新的字段，不能把上一次执行的停止目标写回新轮次。
 export function sessionFieldFeed() {
-  let base: Record<string, unknown> | undefined, floor = -1
+  let base: Record<string, unknown> | undefined, floor = -1, latest = -1
   const patches = new Map<string, { seq: number; value: unknown }>()
+  // 目标回执没有 eventSeq。目标版本在同一会话跨目标递增，和流式事件分开排序。
+  let goal: SessionGoal | null | undefined, goalVersion = -1, goalSeq = -1
+  let atRead: SessionGoal | null | undefined
+  function mergeGoal(next: SessionGoal | null | undefined, seq: number) {
+    if (next === undefined || (next === null && seq < goalSeq)) return false
+    if (next && (next.state_version < goalVersion || (goal === null && next.state_version === goalVersion))) return false
+    goalSeq = Math.max(goalSeq, seq)
+    if (next) goalVersion = next.state_version
+    goal = next
+    if (base) base.goal = goal
+    return true
+  }
   return {
+    reading() { atRead = goal },
+    receipt({ previous, goal: next }: GoalReceipt) {
+      if (next === null && goal && (goal.goal_id !== previous?.goal_id || goal.state_version !== previous.state_version)) return
+      if (mergeGoal(next, latest) && base) return { goal, turn: readTurn(base, latest) }
+    },
     snapshot(fields: Record<string, unknown>, seq: number) {
       base = { ...fields }; floor = seq
-      let latest = seq
+      if (fields.goal !== null || goal === atRead) mergeGoal(readGoal(fields.goal), seq)
+      if (goal !== undefined) base.goal = goal
+      latest = seq
       for (const [key, p] of patches) {
         if (p.seq <= seq) patches.delete(key)
         else { base[key] = p.value; latest = Math.max(latest, p.seq) }
@@ -476,15 +631,19 @@ export function sessionFieldFeed() {
       return projectSession(base, latest)
     },
     update(params: Record<string, unknown>) {
-      if (!record(params.state) || typeof params.eventSeq !== "number" || !Number.isSafeInteger(params.eventSeq) || params.eventSeq <= floor) return
-      let changed = false
-      for (const [key, value] of Object.entries(params.state)) {
+      if (!record(params.state) || typeof params.eventSeq !== "number" || !Number.isSafeInteger(params.eventSeq)) return
+      let changed = (params.state.goal !== null || params.eventSeq > floor) && mergeGoal(readGoal(params.state.goal), params.eventSeq)
+      // 新轮次的 running 通知通常省略已删除的错误字段，不能继续显示上一轮的错误。
+      const state = params.state.status === "running" ? { lastError: undefined, lastErrorInTranscript: undefined, ...params.state } : params.state
+      for (const [key, value] of Object.entries(state)) {
+        if (key === "goal" || params.eventSeq <= floor) continue
         if ((patches.get(key)?.seq ?? -1) > params.eventSeq) continue
         patches.set(key, { seq: params.eventSeq, value })
         if (base) base[key] = value
         changed = true
       }
-      return base && changed ? projectSession(base, params.eventSeq) : undefined
+      latest = Math.max(latest, params.eventSeq)
+      return base && changed ? projectSession(base, latest) : undefined
     },
   }
 }
@@ -494,14 +653,39 @@ export function transcriptFeed() {
   type Chunk = TranscriptEvent
   let covered = -1, seq = -1, index = -1
   let pending: Chunk[] | undefined
+  // 来源和用时没有正文，可能比消息回显先到。历史追上修订号后才丢掉补丁。
+  const metadata = new Map<string, MessageMetadata>()
   return {
     reading() { pending = [] },
     failed() { pending = undefined },
     snapshot(revision?: number) {
       covered = revision ?? -1
       const later = (pending ?? []).filter(c => c.seq > covered)
+      for (const [id, patch] of metadata) {
+        if (patch.seq <= covered) metadata.delete(id)
+        else later.push(patch)
+      }
       pending = undefined
       return later
+    },
+    metadata(params: Record<string, unknown>, apply: (c: Chunk) => void) {
+      const seq = params.eventSeq
+      if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= covered) return
+      function accept(patch: MessageMetadata) {
+        if (!patch.id || (metadata.get(patch.id)?.seq ?? -1) >= patch.seq) return
+        metadata.set(patch.id, patch)
+        apply(patch)
+      }
+      if (Array.isArray(params.messageOrigins)) for (const item of params.messageOrigins) {
+        if (!record(item)) continue
+        const state = steerState(item.origin)
+        if (state) accept({ type: "origin", id: str(item.id), seq, state })
+      }
+      if (Array.isArray(params.messageTimings)) for (const item of params.messageTimings) {
+        if (!record(item)) continue
+        const endedAt = timestamp(item.endedAt)
+        if (endedAt !== undefined) accept({ type: "timing", id: str(item.id), seq, startedAt: timestamp(item.startedAt), endedAt })
+      }
     },
     update(params: Record<string, unknown>, apply: (c: Chunk) => void) {
       const c = transcriptChunk(params)
@@ -517,7 +701,10 @@ export function transcriptFeed() {
       if (params.sessionId !== session || typeof params.eventSeq !== "number" || !Number.isSafeInteger(params.eventSeq) || !record(params.message) || params.message.role !== "user") return false
       if (params.eventSeq <= covered) return true
       try {
-        const c = { type: "message", seq: params.eventSeq, message: projectMessage(session, params.message, {}) } as const
+        const message = projectMessage(session, params.message, {})
+        const patch = metadata.get(message.id)
+        const c = { type: "message", seq: params.eventSeq,
+          message: patch && patch.seq >= params.eventSeq ? withMetadata(message, patch) : message } as const
         pending?.push(c); apply(c)
         return true
       } catch { return false }
@@ -543,7 +730,14 @@ export function transcriptChunk(params: Record<string, unknown>) {
   if (!type) return
   return { ...identity, type, text: u.content.text } as const
 }
-type TranscriptEvent = NonNullable<ReturnType<typeof transcriptChunk>> | { type: "message"; seq: number; message: Message }
+type MessageMetadata =
+  | { type: "origin"; id: string; seq: number; state: SteerState }
+  | { type: "timing"; id: string; seq: number; startedAt?: number; endedAt: number }
+type TranscriptEvent = NonNullable<ReturnType<typeof transcriptChunk>> | { type: "message"; seq: number; message: Message } | MessageMetadata
+function withMetadata(m: Message, patch: MessageMetadata): Message {
+  if (patch.type === "origin") return m.steer ? { ...m, steer: { ...m.steer, state: patch.state } } : m
+  return m.role === "assistant" ? { ...m, startedAt: patch.startedAt ?? m.startedAt, endedAt: patch.endedAt } : m
+}
 /** 通知携带足够数据时直接更新；返回 true 才允许调度 HTTP 历史读取。 */
 export function dispatchHistoryNotice(method: string, params: Record<string, unknown>, session: string, feed: ReturnType<typeof transcriptFeed>,
     append: (c: TranscriptEvent) => void, patchState: (p: Record<string, unknown>) => void, appliedPlan: boolean) {
@@ -556,6 +750,7 @@ export function dispatchHistoryNotice(method: string, params: Record<string, unk
     return false
   }
   if (method === "_monkeyai/session/state") {
+    if (params.sessionId === session) feed.metadata(params, append)
     patchState(params)
     return needsHistoryForState(params)
   }
@@ -567,7 +762,13 @@ export function appendTranscriptChunk(view: HistoryWindow, c: TranscriptEvent): 
     return { ...view, messages: exists ? view.messages.map(m => m.id === c.message.id ? c.message : m) : [...view.messages, c.message] }
   }
   const index = view.messages.findIndex(m => m.id === c.id)
-  const old: Message = view.messages[index] ?? { id: c.id, role: "assistant", parts: [], text: "", steer: false, hasFiles: false, turnId: c.turnId, at: c.at, startedAt: c.startedAt }
+  if (c.type === "origin" || c.type === "timing") {
+    if (index < 0) return view
+    const messages = view.messages.slice()
+    messages[index] = withMetadata(messages[index], c)
+    return { ...view, messages }
+  }
+  const old: Message = view.messages[index] ?? { id: c.id, role: "assistant", parts: [], text: "", hasFiles: false, turnId: c.turnId, at: c.at, startedAt: c.startedAt }
   const parts = old.parts.slice(), tail = parts.at(-1)
   if (c.type === "tool_call") {
     const i = parts.findIndex(p => p.type === "tool_call" && p.id === c.part.id)
@@ -600,7 +801,8 @@ export async function createSession(
   choice?: ComposerChoice,
   selection?: Selection,
   folder = "",
-  resourceChanges?: { kind: string; id: string; enabled: boolean }[]
+  resourceChanges?: { kind: string; id: string; enabled: boolean }[],
+  onCreated?: (meta: Pick<SessionSnapshot, "goal" | "goalModeAvailable">) => void
 ) {
   if (!ch.canWrite) throw new Error("需要会话控制授权。")
   if (project?.missing) throw new Error("项目目录不可用，请选择其他工作区。")
@@ -622,19 +824,26 @@ export async function createSession(
   })
   if (!record(value) || !str(value.sessionId))
     throw new Error("设备未确认新会话，请核对会话列表。")
+  if (record(value._meta)) onCreated?.({ goal: readGoal(value._meta.goal), goalModeAvailable: value._meta.goalModeAvailable === true })
   return str(value.sessionId)
 }
+export type ReferencedFile = { name: string; fileRef: Record<string, unknown>; browserAnnotation?: unknown }
 export async function sendMessage(
   ch: DeviceChannel,
   sessionId: string,
   text: string,
   quotes: MessageQuote[] = [],
-  attachments: UploadedFile[] = [],
-  id: string = crypto.randomUUID()
+  attachments: (UploadedFile | ReferencedFile)[] = [],
+  id: string = crypto.randomUUID(),
+  fileSelections: Record<string, unknown>[] = []
 ) {
   if (!ch.canWrite) throw new Error("需要会话控制授权。")
   if (attachments.length && (!ch.fileGrant || !ch.uploads))
     throw new Error("没有附件上传权限。")
+  if (fileSelections.length && !ch.historyFiles?.selections ||
+      attachments.some(f => "fileRef" in f) && !ch.historyFiles?.references ||
+      quotes.some(q => q.attachments?.length) && !ch.historyFiles?.quoteAttachments)
+    throw new Error("当前设备不能复用这些附件。")
   if (
     quotes.length &&
     (!text.trim() ||
@@ -648,6 +857,7 @@ export async function sendMessage(
     text,
     action: "add",
     ...(attachments.length ? { attachments } : {}),
+    ...(fileSelections.length ? { fileSelections } : {}),
     ...(quotes.length === 1
       ? { quote: quotes[0] }
       : quotes.length

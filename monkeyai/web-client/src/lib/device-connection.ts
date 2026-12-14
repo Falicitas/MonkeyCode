@@ -1,5 +1,6 @@
 import { usableDeviceGrant, validMachineId, type DeviceGrant } from "./workspace-oauth"
 import { deviceQuoteLimit } from "./device-message-quotes"
+import { supportsGoals } from "./device-goal"
 import { receiveDeviceSkills } from "./device-skill-library.ts"
 import { createDeviceInteractions } from "./device-interactions"
 import {
@@ -144,11 +145,17 @@ export interface DeviceChannel {
   models(): Promise<ChatModel[]>
   readonly connectionSignal?: AbortSignal
   skillConfig?(sync?: boolean, readSignal?: AbortSignal): Promise<unknown>
+  watchConfig?(listener: () => void): () => void
   skillContent?(id: string, readSignal: AbortSignal): Promise<string>
   canWrite: boolean
+  goalMode?: boolean
   quoteLimit?: number
   fileGrant?: boolean
   uploads?: UploadLimits
+  historyFiles?: {
+    userId: string; machineId: string; serverId?: string
+    references: boolean; selections: boolean; annotations: boolean; quoteAttachments: boolean
+  }
   upload?(
     sessionId: string,
     file: File,
@@ -185,6 +192,7 @@ export function connectWorkspaceDevice(
   const { signal } = controller
   let socket: WebSocket | undefined
   let configHTTP = false
+  const configListeners = new Set<() => void>()
   let connected = false,
     seq = 0,
     ticket = ""
@@ -199,6 +207,7 @@ export function connectWorkspaceDevice(
     clearTimeout(timer)
     clearTimeout(renewal)
     listeners.clear()
+    configListeners.clear()
     interactions.clear()
     for (const p of pending.values())
       p.reject(new Error("设备连接已中断，请先核对会话记录。"))
@@ -280,6 +289,8 @@ export function connectWorkspaceDevice(
       throw new Error(body?.error?.message || (route === "config" ? "无法读取设备技能目录，请刷新后重试。" : route === "interaction" ? "未能读取交互请求。" : "无法读取会话消息。"))
     if (body?.target?.machineId !== machine || body.target.userId !== user)
       throw new Error("设备返回的会话与当前目标不符。")
+    if (route === "session" && channel.historyFiles && typeof body.target.serverId === "string")
+      channel.historyFiles.serverId = body.target.serverId
     return body.result
   }
   const interactions = createDeviceInteractions({
@@ -294,6 +305,10 @@ export function connectWorkspaceDevice(
     interactions,
     connectionSignal: signal,
     ...(grant.canManageResources && grant.canControlSessions ? {
+      watchConfig(listener: () => void) {
+        configListeners.add(listener)
+        return () => { configListeners.delete(listener) }
+      },
       async skillContent(id: string, readSignal: AbortSignal) {
         const method = "_monkeyai/resources/skills/content"
         const result = configHTTP ? await readDevice("config", method, { id }, readSignal) : await request(method, { id }, readSignal)
@@ -495,6 +510,7 @@ export function connectWorkspaceDevice(
             )
           } else {
             if (channel.skillConfig) receiveDeviceSkills(channel, msg.method, msg.params)
+            if (msg.method === "_monkeyai/config/changed") for (const notify of configListeners) notify()
             if (typeof msg.params?.sessionId !== "string") return
             if (msg.method === "_monkeyai/session/state") interactions.observeState(msg.params)
             if (msg.method === "_monkeyai/session/request_cancelled") interactions.cancel(msg.params)
@@ -551,6 +567,7 @@ export function connectWorkspaceDevice(
               !!folders
             channel.canCreateFolders = channel.canBrowseFolders && grant.canUploadFiles === true && folders?.canCreate === true
             channel.quoteLimit = deviceQuoteLimit(result)
+            channel.goalMode = supportsGoals(result)
             const caps = "agentCapabilities" in result && result.agentCapabilities
             const reads = isRecord(caps) && isRecord(caps._meta) && caps._meta.configReads
             configHTTP = !!channel.skillConfig && isRecord(reads) && reads.version === 1
@@ -591,6 +608,16 @@ export function connectWorkspaceDevice(
               }
             }
             channel.uploads = uploadLimits(result)
+            const meta = isRecord(caps) && caps._meta
+            if (channel.canWrite && grant.canReadFiles && isRecord(meta)) {
+              channel.historyFiles = {
+                userId: user, machineId: machine,
+                references: !!channel.uploads && isRecord(meta.uploads) && meta.uploads.fileReferences === true,
+                selections: meta.fileSelections === 1,
+                annotations: isRecord(meta.browserAnnotations) && meta.browserAnnotations.version === 1,
+                quoteAttachments: isRecord(meta.messageQuotes) && meta.messageQuotes.attachments === true,
+              }
+            }
             connected = true
             clearTimeout(timer)
             update({ phase: "connected", detail: "已连接" }, channel)

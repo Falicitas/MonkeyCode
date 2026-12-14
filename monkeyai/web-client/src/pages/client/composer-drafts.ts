@@ -25,6 +25,7 @@ export function draftKey(
 
 type Draft = {
   text: string
+  goalArmed?: boolean
   skill?: DraftSkill
   skillChoices?: SkillChoices
   pendingSkill?: DraftSkill
@@ -66,6 +67,7 @@ export function composerDrafts() {
         const session = kind === "session" ? id : ""
         return {
           text: value.text,
+          goalArmed: value.goalArmed === true,
           skillChoices: kind === "new" ? draftChoices(value.skillChoices) : undefined,
           ...(validDraftSkill(value.skill, value.text) ? { skill: value.skill } : {}),
           ...(typeof value.pending === "string" && validDraftSkill(value.pendingSkill, value.pending) ? { pendingSkill: value.pendingSkill } : {}),

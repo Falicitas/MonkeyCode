@@ -1,4 +1,5 @@
 import {
+  createElement,
   Fragment,
   memo,
   useEffect,
@@ -7,6 +8,15 @@ import {
   useState,
   type ReactNode,
 } from "react"
+import { useTranslation } from "react-i18next"
+import { Button } from "@/components/ui/button"
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockHeader,
+  CodeBlockTitle,
+} from "@/components/ui/code-block"
 import {
   Tooltip,
   TooltipTrigger,
@@ -17,23 +27,28 @@ import {
   type UserMarkdownInline,
 } from "@/lib/device-user-markdown"
 import { errorSummary, friendlyError } from "@/lib/device-chat-errors"
-import { Marked } from "marked"
+import { parseChatMarkdown, writeMarkdownClipboard, type MarkdownBlock } from "@/lib/device-chat-markdown"
 import { useUserMarkdown } from "./user-markdown-preference"
 import type { MessageQuote } from "@/lib/device-message-quotes"
 import DOMPurify from "dompurify"
 import hljs from "highlight.js/lib/common"
 import {
   finalReplyIndex,
-  skillCallSummary,
+  hasReplyContent,
+  traceToolState,
+  traceToolSummary,
   type ChatPart,
   type Message,
+  type ToolPart,
 } from "@/lib/device-workspace"
 import { ChevronRight, CircleAlert } from "lucide-react"
 import { ChatDeliveries, ChatFileCard, type ChatFileActions } from "./device-chat-files"
+import { GoalMessageLabel } from "./device-goal"
 import "./device-chat.css"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   Copy01Icon,
+  TextWrapIcon,
   Alert02Icon,
   ArrowRight01Icon,
   Settings02Icon,
@@ -50,80 +65,9 @@ import {
   Comment01Icon,
 } from "@hugeicons/core-free-icons"
 
-const escape = (s: string) =>
-  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-const markdown = new Marked({
-  breaks: true,
-  renderer: {
-    html: ({ text }) => escape(text),
-    image: ({ text }) => escape(text),
-    code({ raw, text, lang }) {
-      const lines = raw.trimEnd().split("\n"),
-        fence = /^ {0,3}(`{3,}|~{3,})/.exec(lines[0])?.[1]
-      const close = lines.at(-1)?.trim() || ""
-      const closed =
-        !fence ||
-        (lines.length > 1 &&
-          close.length >= fence.length &&
-          [...close].every((c) => c === fence[0]))
-      const language = lang?.split(/\s/)[0]
-      const body =
-        language && closed && hljs.getLanguage(language)
-          ? hljs.highlight(text, { language }).value
-          : escape(text)
-      const count = text.split("\n").length
-      const compact = count <= 3 && language !== "diff"
-      const title =
-        (language && hljs.getLanguage(language)?.name) || language || "纯文本"
-      const numbers = Array.from({ length: count }, (_, i) => i + 1).join("\n")
-      return (
-        '<figure class="dc-code' +
-        (compact ? " dc-code-compact" : "") +
-        '"><figcaption>' +
-        escape(title) +
-        '</figcaption><div class="dc-code-scroll"><span class="dc-lines" aria-hidden="true">' +
-        numbers +
-        "</span><pre><code>" +
-        body +
-        "</code></pre></div></figure>"
-      )
-    },
-  },
-})
-const userTags = [
-  "p",
-  "br",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "strong",
-  "code",
-  "pre",
-  "span",
-]
-const assistantTags = [
-  "div",
-  "figure",
-  "figcaption",
-  ...userTags,
-  "em",
-  "del",
-  "a",
-  "ul",
-  "ol",
-  "li",
-  "blockquote",
-  "hr",
-  "table",
-  "thead",
-  "tbody",
-  "tr",
-  "td",
-  "th",
-]
+const inlineTags = ["br", "strong", "em", "del", "a", "code"]
+const safeLink = /^(?:https?:\/\/|mailto:)/i
+
 function inline(parts: UserMarkdownInline[]): ReactNode {
   return parts.map((part, i) =>
     part.type === "code" ? (
@@ -207,26 +151,113 @@ function UserBubble({ text }: { text: string }) {
     </div>
   )
 }
-const Body = memo(function Body({ text }: { text: string }) {
-  const html = useMemo(
-    () =>
-      DOMPurify.sanitize(markdown.parse(text, { async: false }), {
-        ALLOWED_TAGS: assistantTags,
-        ALLOWED_ATTR: ["class", "href", "start"],
-        ALLOWED_URI_REGEXP: /^(?:https?:\/\/|mailto:)/i,
-      }),
-    [text]
-  )
+type BlockDisplay = { answer: boolean; streaming: boolean }
+
+const MarkdownTable = memo(function MarkdownTable({
+  html, text, answer, streaming,
+}: Extract<MarkdownBlock, { type: "table" }> & BlockDisplay) {
+  const table = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: [...inlineTags, "table", "thead", "tbody", "tr", "td", "th"],
+    ALLOWED_ATTR: ["href", "align"],
+    ADD_URI_SAFE_ATTR: ["align"],
+    ALLOWED_URI_REGEXP: safeLink,
+  })
   return (
-    <div className="dc-markdown" dangerouslySetInnerHTML={{ __html: html }} />
+    <div className="dc-table">
+      {answer && !streaming && (
+        <CopyText
+          markdown
+          action="复制表格"
+          text={text}
+          html={table.replace("<table>", '<table border="1" style="border-collapse:collapse">')}
+        />
+      )}
+      <div
+        className="dc-table-scroll"
+        tabIndex={answer ? 0 : undefined}
+        dangerouslySetInnerHTML={{ __html: table }}
+      />
+    </div>
   )
 })
-const labels: Record<string, string> = {
-  pending: "等待执行",
-  in_progress: "执行中",
-  completed: "已完成",
-  failed: "失败",
-}
+
+const MarkdownCode = memo(function MarkdownCode({
+  language, text, closed, answer, streaming,
+}: Extract<MarkdownBlock, { type: "code" }> & BlockDisplay) {
+  const [wrap, setWrap] = useState(false)
+  const syntax = language && hljs.getLanguage(language)
+  const title = (syntax && syntax.name) || language || "纯文本"
+  const highlighted = useMemo(() => syntax && closed
+    ? DOMPurify.sanitize(hljs.highlight(text, { language }).value, {
+        ALLOWED_TAGS: ["span"], ALLOWED_ATTR: ["class"],
+      })
+    : undefined, [text, language, syntax, closed])
+  const count = text.split("\n").length
+  const compact = count <= 3 && language !== "diff"
+  return (
+    <figure className={compact ? "dc-code dc-code-compact" : "dc-code"} data-wrap={wrap || undefined}>
+      <figcaption>
+        <span className="truncate" title={title}>{title}</span>
+        {answer && (
+          <div className="dc-code-actions">
+            <Button
+              type="button" variant="ghost" size="icon-xs"
+              aria-pressed={wrap} aria-label="自动换行" title={wrap ? "取消自动换行" : "自动换行"}
+              onClick={() => setWrap(!wrap)}
+            >
+              <HugeiconsIcon icon={TextWrapIcon} className="size-3.5" aria-hidden="true" />
+            </Button>
+            {(!streaming || closed) && <CopyText markdown text={text} action="复制代码" />}
+          </div>
+        )}
+      </figcaption>
+      <div className="dc-code-scroll" tabIndex={answer ? 0 : undefined}>
+        {!wrap && <span className="dc-lines" aria-hidden="true">{Array.from({ length: count }, (_, i) => i + 1).join("\n")}</span>}
+        <pre>{highlighted ? <code dangerouslySetInnerHTML={{ __html: highlighted }} /> : <code>{text}</code>}</pre>
+      </div>
+    </figure>
+  )
+})
+
+const Body = memo(function Body({ text, answer = false, streaming = false }: {
+  text: string
+  answer?: boolean
+  streaming?: boolean
+}) {
+  const { html, blocks } = parseChatMarkdown(text)
+  const fragment = DOMPurify.sanitize(html, {
+    RETURN_DOM_FRAGMENT: true,
+    ALLOWED_TAGS: [...inlineTags, "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "hr"],
+    ALLOWED_ATTR: ["href", "start", "data-block"],
+    ADD_URI_SAFE_ATTR: ["start", "data-block"],
+    ALLOWED_URI_REGEXP: safeLink,
+  })
+  // 只还原净化过的标签和所需属性。按钮由 React 管理，流式追加时保留已完成块的状态。
+  function children(parent: ParentNode, tail: boolean): ReactNode {
+    return Array.from(parent.childNodes, (node, key) => {
+      if (!(node instanceof Element)) return node.textContent
+      const pending = tail && node === parent.lastElementChild
+      if (node.localName === "div" && node.hasAttribute("data-block")) {
+        const block = blocks[Number(node.getAttribute("data-block"))]
+        if (!block) return null
+        return block.type === "table"
+          ? <MarkdownTable key={key} {...block} answer={answer} streaming={pending} />
+          : <MarkdownCode key={key} {...block} answer={answer} streaming={pending} />
+      }
+      if (node.localName === "br" || node.localName === "hr") return createElement(node.localName, { key })
+      const inner = children(node, pending)
+      if (node.localName === "a") return <a key={key} href={node.getAttribute("href") ?? undefined}>{inner}</a>
+      if (node instanceof HTMLOListElement) {
+        const end = node.start + node.childElementCount - 1
+        const digits = Math.max(String(node.start).length, String(end).length)
+        const gutter = answer ? "calc(" + (digits + 2) + "ch + 0.5em)" : undefined
+        return <ol key={key} start={node.start} style={{ paddingInlineStart: gutter }}>{inner}</ol>
+      }
+      return createElement(node.localName, { key }, inner)
+    })
+  }
+  return <div className="dc-markdown">{children(fragment, streaming)}</div>
+})
 function FooterAction({
   label,
   icon,
@@ -264,9 +295,13 @@ function FooterAction({
 }
 export function CopyText({
   text,
+  html,
+  markdown = false,
   action = "复制消息",
 }: {
   text: string
+  html?: string
+  markdown?: boolean
   action?: string
 }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle")
@@ -284,14 +319,15 @@ export function CopyText({
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<button />}
+        render={markdown ? <Button variant="ghost" size="icon-xs" /> : <button />}
         type="button"
-        className="dc-copy"
+        className={markdown ? "dc-md-copy" : "dc-copy"}
         data-state={state}
         aria-label={label}
         onClick={async () => {
+          setState("idle")
           try {
-            await navigator.clipboard.writeText(text)
+            await writeMarkdownClipboard(text, html)
             setState("copied")
           } catch {
             setState("failed")
@@ -330,7 +366,6 @@ function ThoughtIcon() {
     </svg>
   )
 }
-type ToolPart = Extract<ChatPart, { type: "tool_call" }>
 function actionIcon(name: string) {
   switch (name) {
     case "Cmd":
@@ -391,7 +426,7 @@ function ErrorNotice({ text, raw }: { text: string; raw?: string }) {
   const message = open && raw ? upstreamErrorMessage(raw) : undefined
   return (
     <div className="dc-error" role="note">
-      <div className="dc-error-line">
+      <div className="dc-error-line" data-stopped={text === "engine_cancelled" || undefined}>
         <HugeiconsIcon icon={Alert02Icon} size={12} strokeWidth={1.7} aria-hidden="true" />
         <span>{raw?.trim() ? errorSummary(text) : friendlyError(text)}</span>
         {!!raw?.trim() && <button type="button" className="dc-error-toggle" aria-expanded={open} aria-controls={id} aria-label={open ? "收起错误详情" : "查看错误详情"} onClick={() => setOpen(!open)}>
@@ -407,22 +442,53 @@ function ErrorNotice({ text, raw }: { text: string; raw?: string }) {
   )
 }
 
+const TraceCodeBlock = memo(function TraceCodeBlock({
+  title,
+  value,
+}: {
+  title: string
+  value: unknown
+}) {
+  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2)
+  // 大记录只跳过高亮，不截断展示或复制内容。
+  const highlighted = typeof value !== "string" && text.length <= 16_000
+    ? DOMPurify.sanitize(hljs.highlight(text, { language: "json" }).value, {
+        ALLOWED_TAGS: ["span"],
+        ALLOWED_ATTR: ["class"],
+      })
+    : undefined
+  return (
+    <CodeBlock size="sm" className="my-2">
+      <CodeBlockHeader>
+        <CodeBlockTitle>{title}</CodeBlockTitle>
+        {text && (
+          <CodeBlockActions>
+            <CopyText text={text} action={"复制" + title} />
+          </CodeBlockActions>
+        )}
+      </CodeBlockHeader>
+      <CodeBlockContent wrap className="max-h-64" aria-label={title}>
+        {highlighted ? <span dangerouslySetInnerHTML={{ __html: highlighted }} /> : text || "（空）"}
+      </CodeBlockContent>
+    </CodeBlock>
+  )
+})
+
 function Block({
   part,
-  user,
   live,
+  active = false,
   childrenCalls = [],
 }: {
   part: ChatPart
-  user: boolean
   live: boolean
+  active?: boolean
   childrenCalls?: ToolPart[]
 }) {
-  if (part.type === "text")
-    return user ? <UserBubble text={part.text} /> : <Body text={part.text} />
+  const [toolOpen, setToolOpen] = useState(false)
   if (part.type === "tool_call") {
-    const single = childrenCalls.length === 1 ? childrenCalls[0] : undefined
-    const status = single?.status === "failed" ? "failed" : part.status
+    const { shown, grouped, expandable, status, notice } = traceToolState(part, childrenCalls, live, active)
+    const statusLabel = status === "completed" ? "已完成" : notice || undefined
     const icons = childrenCalls.map((p) => actionIcon(p.name))
     const icon =
       status === "failed"
@@ -432,50 +498,43 @@ function Block({
             ? icons[0]
             : Settings02Icon
           : actionIcon(part.name)
-    const shown = single ?? part
-    const skill = childrenCalls.length > 1 ? undefined : skillCallSummary(shown.name, shown.input)
-    const expandable =
-      childrenCalls.length > 1 ||
-      shown.input !== undefined ||
-      shown.output !== undefined
+    const { action, target, fullTarget } = childrenCalls.length > 1
+      ? { action: "批量执行", target: "" }
+      : traceToolSummary(shown)
     const Row = expandable ? "details" : "div"
-    const Trigger = expandable ? "summary" : "button"
-    const label =
-      childrenCalls.length > 1
-        ? "批量执行"
-        : shown.name === "TaskOutput"
-          ? "查看任务结果"
-          : skill?.action ?? shown.title
+    const Trigger = expandable ? "summary" : "div"
     return (
       <Row
         className="dc-record"
         data-status={status}
-        data-live={live}
-        open={childrenCalls.length > 1 || undefined}
+        data-live={live && active}
+        open={grouped || undefined}
+        onToggle={expandable && !grouped
+          ? (event) => setToolOpen(event.currentTarget.hasAttribute("open"))
+          : undefined}
       >
-        <Trigger
-          className="dc-tool-label"
-          {...(!expandable ? { type: "button" as const, disabled: true } : {})}
-        >
-          <HugeiconsIcon
-            icon={icon}
-            size={18}
-            strokeWidth={1.6}
-            aria-hidden="true"
-          />
-          <span className="dc-step-label">{label}</span>
-          {skill?.target && <span className="dc-step-object truncate" title={skill.target}>{skill.target}</span>}
-          {shown.name === "TaskOutput" &&
-            shown.title !== label &&
-            shown.title !== shown.name && (
-              <span className="dc-step-object">{shown.title}</span>
+        <Trigger className="dc-tool-label">
+          <span
+            className="dc-step-icon"
+            role={statusLabel ? "img" : undefined}
+            aria-label={statusLabel}
+            title={statusLabel}
+          >
+            <HugeiconsIcon icon={icon} size={18} strokeWidth={1.6} aria-hidden="true" />
+          </span>
+          <span className="dc-step-copy">
+            <span className="dc-step-label" title={grouped ? action : shown.title}>
+              {action}
+            </span>
+            {target && (
+              <span className="dc-step-object" title={fullTarget || target}>
+                {target}
+              </span>
             )}
-          <small className={live ? "sr-only" : undefined}>
-            {!live && (status === "in_progress" || status === "pending")
-              ? "上次同步时："
-              : ""}
-            {labels[status] || ""}
-          </small>
+          </span>
+          {status !== "failed" && notice && (
+            <small className="dc-step-status" aria-hidden="true">{notice}</small>
+          )}
           {expandable && (
             <HugeiconsIcon
               icon={ArrowRight01Icon}
@@ -486,33 +545,23 @@ function Block({
             />
           )}
         </Trigger>
-        {childrenCalls.length > 1 ? (
+        {grouped && (
           <ol className="dc-trace-steps dc-program-steps">
             {childrenCalls.map((c) => (
               <li key={c.id}>
-                <Block part={c} live={live} user={false} />
+                <Block part={c} live={live} active={active} />
               </li>
             ))}
           </ol>
-        ) : (
-          <>
-            {shown.input !== undefined && (
-              <>
-                <small>输入</small>
-                <pre>
-                  {typeof shown.input === "string"
-                    ? shown.input
-                    : JSON.stringify(shown.input, null, 2)}
-                </pre>
-              </>
-            )}
-            {shown.output !== undefined && (
-              <>
-                <small>输出{shown.truncated ? "（节选）" : ""}</small>
-                <pre>{shown.output}</pre>
-              </>
-            )}
-          </>
+        )}
+        {toolOpen && !grouped && shown.input !== undefined && (
+          <TraceCodeBlock title="输入" value={shown.input} />
+        )}
+        {(grouped ? part.status === "failed" : toolOpen) && shown.output !== undefined && (
+          <TraceCodeBlock
+            title={(grouped ? "程序输出" : "输出") + (shown.truncated ? "（节选）" : "")}
+            value={shown.output}
+          />
         )}
       </Row>
     )
@@ -580,11 +629,13 @@ function TracePanel({
 function TraceGroup({
   parts,
   live,
+  active,
   working,
   embedded,
 }: {
   parts: ChatPart[]
   live: boolean
+  active: boolean
   working: boolean
   embedded: boolean
 }) {
@@ -614,8 +665,8 @@ function TraceGroup({
               <li key={p.type === "tool_call" ? p.id : i}>
                 <Block
                   part={p}
-                  user={false}
                   live={live}
+                  active={active}
                   childrenCalls={
                     p.type === "tool_call" &&
                     p.name === "ExecuteCode" &&
@@ -647,6 +698,31 @@ function TraceGroup({
     </TracePanel>
   )
 }
+export function PendingGoalMessage({ text }: { text: string }) {
+  const { t } = useTranslation("goal")
+  return <>
+    <div className="dc-date">{new Date().toLocaleDateString()}</div>
+    <article className="dc-message" data-role="user" aria-label={t("pendingMessage")}>
+      <GoalMessageLabel />
+      <UserBubble text={text} />
+    </article>
+  </>
+}
+
+function SteerMetadata({ message, onResend }: { message: Message; onResend?: (message: Message) => void }) {
+  const { t } = useTranslation("steer")
+  const state = message.steer?.state
+  if (!state) return null
+  return <>
+    <span role="status" className="dc-steer" title={t(state + "Hint")}>{t(state)}</span>
+    {state === "deferred" && onResend && (
+      <Button type="button" variant="link" size="xs" className="h-auto max-w-full whitespace-normal p-0 text-xs" onClick={() => onResend(message)}>
+        {t("sendAsNew")}
+      </Button>
+    )}
+  </>
+}
+
 export function ChatMessage({
   message: m,
   pending,
@@ -657,6 +733,7 @@ export function ChatMessage({
   live,
   active,
   onReuse,
+  onResend,
   onQuote,
 }: {
   message: Message
@@ -668,6 +745,7 @@ export function ChatMessage({
   live: boolean
   active: boolean
   onReuse?: (text: string) => void
+  onResend?: (message: Message) => void
   onQuote?: (quote: MessageQuote) => void
 }) {
   // 用户正在读详情时，回复结束也不把这段记录移进新的折叠容器。
@@ -685,6 +763,14 @@ export function ChatMessage({
       start = i,
       embedded = inHistory(i),
       target = embedded ? history : visible
+    if (part.type === "text") {
+      target.push(user ? (
+        <UserBubble key={"text:" + userTextIndex++} text={part.text} />
+      ) : (
+        <Body key={start} text={part.text} answer={!embedded} streaming={active && i === m.parts.length - 1} />
+      ))
+      continue
+    }
     if (part.type === "file") {
       if (!user) {
         const cards = [<ChatFileCard key={i} file={part.file} actions={fileActions} />]
@@ -707,12 +793,16 @@ export function ChatMessage({
           key={start}
           parts={m.parts.slice(start, i + 1)}
           embedded={embedded}
+          active={active}
           working={active && i === m.parts.length - 1}
           live={live}
         />
       )
     } else
-      target.push(<Block key={user && part.type === "text" ? "text:" + userTextIndex++ : start} part={part} user={user} live={live} />)
+      target.push(<Block key={start} part={part} live={live} />)
+  }
+  if (!user && m.parts.length > 0 && !hasReplyContent(m)) {
+    return <div className="dc-message" data-message-id={m.id} data-role="system" tabIndex={-1}>{visible}</div>
   }
   const time = user ? m.at : (m.endedAt ?? m.at)
   const date = time === undefined ? undefined : new Date(time)
@@ -770,10 +860,12 @@ export function ChatMessage({
       )}
       {user && m.hasFiles && <div className="dc-user-files">{m.parts.filter(p => p.type === "file").map((p, i) => <ChatFileCard key={i} file={p.file} actions={fileActions} userAttachment />)}</div>}
       {extras}
+      {user && m.id.startsWith("u-goal-") && !!m.text && <GoalMessageLabel />}
       {visible}
       {showDelivery && !!m.delivered?.length && <ChatDeliveries files={m.delivered} actions={fileActions} />}
-      {pending ? pending.footer : !active && (date || copyBody) && (
+      {pending ? pending.footer : !active && (date || copyBody || m.steer?.state) && (
         <footer className="dc-footer">
+          {user && m.steer?.state && <SteerMetadata message={m} onResend={onResend} />}
           <span className="dc-footer-info">
             {date && (
               <Tooltip>

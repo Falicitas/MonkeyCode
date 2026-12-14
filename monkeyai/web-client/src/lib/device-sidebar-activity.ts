@@ -11,6 +11,7 @@ type Activity = {
   viewProcesses?: boolean
   styleChoice?: boolean
   goalStatus?: string
+  goalVersion?: number
   goalTurn?: boolean
   result?: ResultNotice
   updatedAt?: string
@@ -33,13 +34,22 @@ export function sidebarActivity() {
     if (row.status === status) return
     if ((row.result === "success" && status !== "idle") || (row.result === "error" && status !== "error")) row.result = undefined
     if (status !== "running") row.styleChoice = false
-    if (status === "running") row.goalTurn = false
+    if (status === "running") row.goalTurn = row.goalStatus === "active"
     row.status = status
   }
-  function setGoal(row: Activity, status: string) {
-    row.goalStatus = status
-    if (status === "active") row.goalTurn = true
-    if (row.goalTurn && row.result === "success" && status !== "active" && status !== "complete") row.result = undefined
+  function setGoal(row: Activity, status?: string, version?: number) {
+    if (status !== undefined && (version === undefined || version >= (row.goalVersion ?? -1))) {
+      if (version !== undefined) row.goalVersion = version
+      row.goalStatus = status
+      if (status === "active") row.goalTurn = true
+    }
+    // 结束事件和目标状态可以分两次到达，不把暂停、阻塞或清除报成成功。
+    if (row.goalTurn && row.result === "success" && row.goalStatus !== "active" && row.goalStatus !== "complete") row.result = undefined
+  }
+  function goalNotice(row: Activity, goal: unknown) {
+    if (record(goal)) setGoal(row, goal.is_current === true && typeof goal.status === "string" ? goal.status : "",
+      typeof goal.state_version === "number" ? goal.state_version : undefined)
+    else setGoal(row, goal === null ? "" : undefined)
   }
   function read(id: string, updatedAt: string) {
     const row = rows.get(id), at = Date.parse(updatedAt)
@@ -57,11 +67,22 @@ export function sidebarActivity() {
         Number.isFinite(Date.parse(updatedAt)) && Date.parse(updatedAt) === Date.parse(row.updatedAt ?? "")
     },
     read,
+    goal(id: string, goal: SessionSnapshot["goal"]) {
+      const row = entry(id)
+      goalNotice(row, goal)
+      row.version = ++version
+    },
     observe(id: string, params: Record<string, unknown>) {
       const { state, eventSeq: seq } = params
       if (!record(state) || state.parent || typeof seq !== "number" || !Number.isSafeInteger(seq)) return false
       const row = entry(id)
-      if (seq < row.seq) return false
+      const goal = Object.hasOwn(params, "goalSummary") ? params.goalSummary : state.goal
+      if (seq < row.seq) {
+        if (!record(goal) || typeof goal.state_version !== "number" || goal.state_version <= (row.goalVersion ?? -1)) return false
+        goalNotice(row, goal)
+        row.version = ++version
+        return true
+      }
       const status = state.status, prior = row.status
       const queue = record(params.queue) ? params.queue : undefined
       if (queue && status !== "running" && prior !== "running") {
@@ -85,8 +106,7 @@ export function sidebarActivity() {
       else if (finish && status === "idle") row.result = "success"
       else if (status === "error" && (finish || prior === "running" || row.preparing)) row.result = "error"
       if (finish || status === "running" || status === "error" || status === "interrupted") row.preparing = false
-      const goal = Object.hasOwn(params, "goalSummary") ? params.goalSummary : state.goal
-      if (goal === null || record(goal)) setGoal(row, record(goal) && goal.is_current === true && typeof goal.status === "string" ? goal.status : "")
+      goalNotice(row, goal)
       if (typeof state.readAt === "string") read(id, state.readAt)
       if (row.result && row.seenAt >= Date.parse(row.updatedAt ?? "")) row.result = undefined
       return true
@@ -101,7 +121,7 @@ export function sidebarActivity() {
         row.updatedAt = s.updatedAt
         row.agentsRunning = s.agentsRunning
         row.processesRunning = s.processesRunning
-        setGoal(row, s.goalStatus ?? "")
+        setGoal(row, s.goalStatus ?? "", s.goalVersion)
         read(s.id, s.readAt)
       }
     },
@@ -110,6 +130,7 @@ export function sidebarActivity() {
       if ((view.eventSeq !== undefined && view.eventSeq < row.seq) || Date.parse(updatedAt) < Date.parse(row.updatedAt ?? "")) return
       if (view.eventSeq !== undefined) row.seq = view.eventSeq
       if (view.turn.status) setStatus(row, view.turn.status)
+      if (view.goal !== undefined) goalNotice(row, view.goal)
       row.updatedAt = updatedAt
       row.styleChoice = view.turn.status === "running" && view.pendingStyleChoice === true
       row.viewAgents = view.runningTasks?.some(t => t.type === "agent")

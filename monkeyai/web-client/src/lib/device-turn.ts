@@ -24,6 +24,8 @@ export type StopTarget = { field: "executionId" | "preparationId"; id: string }
 export function readTurn(session: Record<string, unknown>, seq: unknown): Turn {
   const status = typeof session.status === "string" ? session.status : ""
   const { goal, executionId } = session
+  if (record(goal) && executionId && goal.current_execution_id === executionId &&
+    (!goal.is_current || goal.status === "paused")) return { status }
   if (status === "running" && validId(executionId) && record(goal) && goal.is_current === true &&
       goal.status === "active" && goal.current_execution_id === executionId &&
       typeof goal.goal_id === "string" && goal.goal_id.trim() && typeof goal.generation === "number" &&

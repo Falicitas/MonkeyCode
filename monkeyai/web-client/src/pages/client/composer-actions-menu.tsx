@@ -1,4 +1,6 @@
 import { useRef, useState, type ReactNode } from "react"
+import { useTranslation } from "react-i18next"
+import { GoalIcon } from "./device-goal"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
@@ -26,16 +28,19 @@ import { useUserMarkdown, setUserMarkdown } from "./user-markdown-preference"
 
 export function ComposerActionsMenu({
   pickFiles,
+  onGoal,
   skillPanel,
   skillCount,
   fileHint,
 }: {
   pickFiles?: () => void
+  onGoal?: () => void
   skillPanel?: (close: () => void) => ReactNode
   skillCount?: number
   fileHint?: string
 }) {
   const markdown = useUserMarkdown()
+  const { t } = useTranslation("goal")
   const [open, setOpen] = useState(false), [skills, setSkills] = useState(false)
   const compact = useIsMobile(), trigger = useRef<HTMLDivElement>(null)
   const handoff = useRef(false)
@@ -86,6 +91,10 @@ export function ComposerActionsMenu({
           <HugeiconsIcon icon={Attachment01Icon} size={16} />
           {fileHint || "添加附件"}
         </DropdownMenuItem>
+        <DropdownMenuItem disabled={!onGoal} onClick={() => { close(); onGoal?.() }}>
+          <GoalIcon /><span>{t("label")}</span>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuSub open={skills} onOpenChange={setSkills}>
         <DropdownMenuSubTrigger ref={trigger} label="技能" aria-label="技能" disabled={!skillPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (skillPanel) setSkills(true) }}>
           <HugeiconsIcon icon={BookOpen01Icon} size={16} /><span>技能</span>{!!skillCount && <small className="ml-auto text-muted-foreground" aria-label={"已选 " + skillCount + " 个技能"}>{skillCount}</small>}
