@@ -120,6 +120,19 @@ export type ChatArrival = {
   // undefined 表示仍在等回执；null 表示设备已确认，但没有返回修订号。
   receiptSeq?: number | null
 }
+
+export type ChatStart = { from: string; session: string; arrival?: ChatArrival; goal?: string }
+
+// 建会话回执可能先于路由提交。首发只衔接发起页和目标会话，不跨到另一个新建页。
+export function chatEntry(route: string, session: string, start?: ChatStart) {
+  const first = start && (session ? start.session === session : start.from === route) ? start : undefined
+  return {
+    first,
+    session: session || first?.session || "",
+    key: first ? "start:" + first.from : "session:" + session,
+  }
+}
+
 type DirectSend = Pick<ChatArrival, "id" | "receiptSeq" | "optimistic">
 
 export function hasQueueReceipt(queue: ReturnType<typeof readDeviceQueue>, send: DirectSend, checked: readonly string[]) {
@@ -130,12 +143,13 @@ export function hasQueueReceipt(queue: ReturnType<typeof readDeviceQueue>, send:
 }
 
 export function projectDirectSend(queue: ReturnType<typeof readDeviceQueue>, direct?: DirectSend, checked: readonly string[] = []) {
-  if (!direct) return queue
+  // 自动提交可能因引擎仍忙而退回队列。只有直发才延续气泡，排队项等设备确认接收。
+  if (!direct?.optimistic) return queue
   const row = queue.messages.find(m => m.id === direct.id)
   if (!row || row.steering || row.uncertain || row.editing) return queue
   // 读取可能正好落在设备写入队列和占住提交位之间。只有尚未追上回执的单条直发
   // 可以先在对话区占位；新快照明确表示它在等待时，立即交还队列。
-  const inHandoff = direct.optimistic && !hasQueueReceipt(queue, direct, checked) && !queue.paused && !queue.submitting && !queue.needsReview &&
+  const inHandoff = !hasQueueReceipt(queue, direct, checked) && !queue.paused && !queue.submitting && !queue.needsReview &&
     queue.messages.length === 1 && !queue.previews.length
   if (!row.submitting && !inHandoff) return queue
   return { ...queue, messages: queue.messages.filter(m => m !== row), previews: [row, ...queue.previews] }
@@ -214,7 +228,7 @@ export function chatTimeline(
     rows.push({
       key: "queue:" + row.id, queueId: row.id, preview: row,
       message: { id: row.id, role: "user", at: times.get(row.id), text: row.text, parts, references: row.parts.filter(p => p.kind !== "file"),
-        hasFiles: parts.some(p => p.type === "file"), steer: row.pendingSteer },
+        hasFiles: parts.some(p => p.type === "file") },
     })
   }
   return { rows, landed, links }

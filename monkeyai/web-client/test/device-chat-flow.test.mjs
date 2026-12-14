@@ -13,6 +13,8 @@ import {
   sessionFieldFeed,
   appendTranscriptChunk,
   replyActivity,
+  traceToolState,
+  traceToolSummary,
 } from "../src/lib/device-workspace.ts"
 import { parseUserMarkdown } from "../src/lib/device-user-markdown.ts"
 
@@ -177,6 +179,75 @@ test("补页游标循环不发布残缺时间线，后续刷新可重试", async
     /游标/
   )
 })
+
+test("完成的工具行不重复报状态，有记录才可展开；进行态区分实时、历史和断线", () => {
+  const file = { name: "Read", status: "completed" }
+  for (const live of [true, false]) {
+    const done = traceToolState(file, [], live, false)
+    assert.equal(done.status, "completed")
+    assert.equal(done.notice, "")
+    assert.equal(done.expandable, false)
+    assert.equal(traceToolState({ ...file, output: "结果" }, [], live, false).expandable, true)
+    assert.equal(traceToolState({ ...file, status: "failed" }, [], live, false).notice, "失败")
+  }
+  for (const [status, label] of [["pending", "等待执行"], ["in_progress", "执行中"]]) {
+    const step = { ...file, status }
+    assert.equal(traceToolState(step, [], true, true).notice, label)
+    assert.equal(traceToolState(step, [], true, false).notice, "未完成")
+    assert.equal(traceToolState(step, [], false, true).notice, "上次同步时：" + label)
+  }
+})
+
+test("成功批次不重复显示状态，子项失败不被掩盖，父程序失败不误标成功子项", () => {
+  const batch = { name: "ExecuteCode", status: "completed" }
+  const read = { name: "Read", status: "completed", input: { file_path: "a.txt" } }
+  const failed = { name: "Bash", status: "failed" }
+  const row = (...children) => traceToolState(batch, children, false, false)
+  assert.equal(row(read).shown, read)
+  assert.equal(row(read).grouped, false)
+  assert.equal(row(read, read).notice, "")
+  assert.equal(row(read, read).expandable, true)
+  assert.equal(row(failed).notice, "失败")
+  assert.equal(row(read, failed).notice, "1 项失败")
+  const parent = { ...batch, status: "failed", output: "程序错误" }
+  const result = traceToolState(parent, [read], true, false)
+  assert.equal(result.shown, parent)
+  assert.equal(result.grouped, true)
+  assert.equal(result.notice, "失败")
+  assert.equal(read.status, "completed")
+})
+
+test("执行行优先展示文件名和脚本名，保留完整路径供核对", () => {
+  const path = "/workspace/" + "long-folder/".repeat(20) + "季度 报表.py"
+  assert.deepEqual(traceToolSummary({ name: "Read", title: "Read " + path }), {
+    action: "读取文件", target: "季度 报表.py", fullTarget: path,
+  })
+  const windows = "C:\\项目\\报告.txt"
+  assert.deepEqual(traceToolSummary({ name: "Edit", title: "Edit", input: { file_path: windows } }), {
+    action: "修改文件", target: "报告.txt", fullTarget: windows,
+  })
+  const command = "python3 '" + path + "' --preview"
+  const call = { name: "Bash", title: "Bash " + command }
+  assert.deepEqual(traceToolSummary(call), { action: "执行命令", target: "季度 报表.py", fullTarget: path })
+  assert.deepEqual(traceToolSummary({ ...call, input: { command, description: "检查报表" } }), {
+    action: "检查报表", target: "季度 报表.py", fullTarget: path,
+  })
+})
+
+test("执行行不把普通文件参数当作脚本，也不覆盖自定义标题或技能目标", () => {
+  for (const command of ["cat /foo.py", "python -c 'print(1)' /foo.py", "python a.py && node b.js"]) {
+    assert.deepEqual(traceToolSummary({ name: "Bash", title: "Bash " + command }), {
+      action: "执行命令", target: command,
+    })
+  }
+  assert.deepEqual(traceToolSummary({ name: "Custom", title: "同步日历", input: { description: "其他" } }), {
+    action: "同步日历", target: "",
+  })
+  assert.deepEqual(traceToolSummary({ name: "Skill", title: "Skill", input: { skill: "design" } }), {
+    action: "使用技能", target: "design",
+  })
+})
+
 test("运行提示只使用末条未结束的助手消息；快照标记正文已有错误时不重复展示", async () => {
   const tool = {
       type: "tool_call",

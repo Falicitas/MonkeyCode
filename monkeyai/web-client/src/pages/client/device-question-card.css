@@ -108,13 +108,6 @@ html [data-interaction='question'].question-card .question-actions [data-slot='b
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .question-step { animation: question-step-enter 140ms ease-out; }
-}
-@keyframes question-step-enter {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: none; }
-}
 
 html [data-interaction='question'].question-card [data-slot='button'].question-submit:not(:disabled) {
   opacity: 1;

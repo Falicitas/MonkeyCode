@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from "react"
 import { BookOpen, Check, RefreshCw, X } from "lucide-react"
+import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
@@ -12,13 +13,16 @@ const compact: ComposerSkill = { id: "builtin/compact", title: "compact", comman
 
 export type SkillPickerKeys = { handle(key: string): boolean }
 
-export function ComposerSkillPicker({ embedded = false, id, keys, channel, session, query, manage, choices, library, view, style, readOnlyHint, onManage, onSelectSkills, onChoice, onUseCommand, onChoose, onCompact, onDismiss, onAuthorize, onActive } : {
+export function ComposerSkillPicker({ embedded = false, id, keys, channel, session, query, manage, choices, library, view, style, readOnlyHint, onManage, onSelectSkills, onChoice, onUseCommand, onChoose, onCompact, onGoal, onDismiss, onAuthorize, onActive } : {
+  onGoal?: () => void
   embedded?: boolean; id: string; keys: Ref<SkillPickerKeys>; channel: DeviceChannel; session: string; query: string
   library?: Library; view?: ReturnType<Library["view"]>; style?: CSSProperties
   readOnlyHint?: string; onManage(): void; onSelectSkills(): void
   manage: boolean; choices?: SkillChoices; onChoice(id: string, enabled: boolean): void; onUseCommand(): void
   onChoose(skill: ComposerSkill, stillPicking: () => boolean): Promise<void>; onCompact(): void; onDismiss(): void; onAuthorize(): void; onActive(id?: string): void
 }) {
+  const { t } = useTranslation("goal")
+  const goal = useMemo<ComposerSkill>(() => ({ ...compact, id: "builtin/goal", title: "goal", command: "goal", description: t("description") }), [t])
   const { catalog, loading = false, error: readError = "" } = view ?? {}
   const [search, setSearch] = useState("")
   const [error, setError] = useState("")
@@ -33,13 +37,14 @@ export function ComposerSkillPicker({ embedded = false, id, keys, channel, sessi
   const selected = (s: ComposerSkill) => !session && !s.fixed ? (choices?.[s.id] ?? s.enabled) : s.enabled
   const needle = (manage ? search.trim() : query).toLowerCase()
   const filtered = useMemo(() => {
-    const items = !channel.skillConfig || !catalog ? [] : manage ? catalog.catalog.filter(s => !s.fixed) : [...(session ? [compact] : []), ...catalog.items]
+    const items = manage ? catalog?.catalog.filter(s => !s.fixed) ?? []
+      : [...(onGoal ? [goal] : []), ...(session && catalog ? [compact] : []), ...(catalog?.items ?? [])]
     for (const s of items) if (!initiallyEnabled.current.has(s.id)) initiallyEnabled.current.set(s.id, s.enabled)
     const name = (s: ComposerSkill) => (s.command || s.lookupName || s.title).toLowerCase()
     const rank = (s: ComposerSkill) => name(s) === needle ? 0 : name(s).startsWith(needle) ? 1 : 2
     return items.filter(s => (s.search ?? [s.command, s.title, s.description].join(" ").toLowerCase()).includes(needle))
       .sort((a, b) => manage ? Number(initiallyEnabled.current.get(b.id)) - Number(initiallyEnabled.current.get(a.id)) || a.title.localeCompare(b.title) : rank(a) - rank(b) || name(a).localeCompare(name(b)))
-  }, [manage, catalog, needle, session, channel])
+  }, [manage, catalog, needle, session, goal, onGoal])
   const active = Math.min(index, Math.max(0, filtered.length - 1))
   const activeId = filtered.length ? id + "-" + active : undefined
   const feedback = error || readError || (manage ? catalog?.state?.error : "")
@@ -50,6 +55,7 @@ export function ComposerSkillPicker({ embedded = false, id, keys, channel, sessi
   async function choose(skill: ComposerSkill) {
     if (locked.current) return
     if (skill === compact) { onCompact(); return }
+    if (skill === goal) { onGoal?.(); return }
     locked.current = true
     const generation = ++attempt.current
     setError(""); if (!skill.command && skill.prepareId) setPreparing(skill.id)
@@ -90,22 +96,22 @@ export function ComposerSkillPicker({ embedded = false, id, keys, channel, sessi
   return <div data-skill-picker="" style={style} onKeyDown={e => { if (!embedded && e.key === "Escape") { e.preventDefault(); if (!manage || !locked.current) onDismiss() } }} className={embedded ? "flex min-h-0 flex-col" : "dc-skill-popover rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-md"}>
     {!embedded && <div className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground">
       <span className="flex flex-1 items-center gap-1.5">{manage && <BookOpen size={13} aria-hidden="true" />}{manage ? "本次对话的技能" : "斜杠命令"}</span>
-      {!manage && activeId && <span className="hidden whitespace-nowrap sm:inline">↑↓ 选择 · Enter 插入</span>}
+      {!manage && activeId && <span className="hidden whitespace-nowrap sm:inline">{filtered[active] === goal ? t("pickHint") : "↑↓ 选择 · Enter 插入"}</span>}
       {loading && catalog && <small role="status">正在同步…</small>}
       {channel.skillConfig && <Button type="button" variant="ghost" size="icon-xs" aria-label="刷新设备技能" title="刷新设备技能" disabled={loading || !!preparing}
         onMouseDown={e => e.preventDefault()} onClick={() => { setError(""); library?.refresh(session) }}><RefreshCw size={12} /></Button>}
       <Button type="button" variant="ghost" size="icon-xs" aria-label="收起技能列表" disabled={manage && !!preparing} onMouseDown={e => e.preventDefault()} onClick={onDismiss}><X size={12} /></Button>
     </div>}
-    {!channel.skillConfig ? <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5">
+    {!channel.skillConfig && <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5">
       <span className="text-xs text-muted-foreground">需要设备资源授权，才能读取和准备技能。</span>
-      <Button type="button" size="xs" variant="outline" onClick={onAuthorize}>授权使用技能</Button></div>
-    : <>
+      <Button type="button" size="xs" variant="outline" onClick={onAuthorize}>授权使用技能</Button></div>}
+    {(channel.skillConfig || filtered.length > 0) && <>
       {manage && <input autoFocus={!embedded} onKeyDown={e => { if (embedded && e.key !== "Escape" && e.key !== "Tab") { e.stopPropagation(); if (e.key === "ArrowDown") { e.preventDefault(); list.current?.querySelector<HTMLElement>('[role="menuitemcheckbox"]:not([aria-disabled="true"])')?.focus() } } }} className="my-1 w-full rounded-md border bg-background px-2 py-1.5 text-sm" placeholder="搜索技能" aria-label="搜索会话技能" value={search} onChange={e => setSearch(e.target.value)} />}
       {manage && readOnlyHint && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{readOnlyHint}</p>}
       {manage && catalog?.state?.review && <p className="flex items-center justify-between gap-2 px-2 py-1 text-xs">旧会话需要确认当前技能选择。<Button type="button" size="xs" disabled={!!preparing || !!readOnlyHint} onClick={() => void toggle()}>确认已选技能</Button></p>}
       {feedback && <p role="alert" className="px-2 py-1 text-xs text-destructive">{feedback}</p>}
       {loading && !catalog && <p role="status" className="p-2 text-xs text-muted-foreground">正在读取设备技能…</p>}
-      {!loading && !feedback && catalog && (needle || manage ? !filtered.length : !catalog.items.length) && (
+      {!loading && !feedback && catalog && (needle || manage || onGoal ? !filtered.length : !catalog.items.length) && (
         <div className="flex items-center justify-between gap-2 p-2 text-xs text-muted-foreground">
           <span role="status">{needle ? (manage ? "没有匹配的技能。" : "没有匹配的命令。")
             : !catalog.catalog.length ? "暂无技能。" : manage ? "没有可选技能。" : "暂无可直接调用的技能命令。"}</span>

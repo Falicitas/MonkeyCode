@@ -71,6 +71,7 @@ export function DeviceQueue({
   fileActions,
   onViewSource,
   onDispatch,
+  onRead,
   edit,
   onEdit,
   ref,
@@ -83,6 +84,7 @@ export function DeviceQueue({
   fileActions?: ChatFileActions
   onViewSource: (quote: MessageQuote) => void
   onDispatch: (value: QueueDispatch | undefined) => void
+  onRead?: () => void
   edit?: QueueEdit
   onEdit: (edit?: QueueEdit) => void
   ref: Ref<QueueActions>
@@ -178,6 +180,9 @@ export function DeviceQueue({
   const canSendNext = !disabled && !edit && !!nextQueueMessage(queue, handled.current)
   const canSaveEdit = !disabled && !!edit?.text.trim() && !!queue?.messages.some(m => m.id === edit.id && m.editing && !m.restricted)
   const editingBusy = busy && !!lease.current
+  useLayoutEffect(() => {
+    if (scoped || error) onRead?.()
+  }, [scoped, error, onRead])
   useLayoutEffect(() => {
     onDispatch(queue && view ? {
       waiting: view.waiting, drained: view.drained,
@@ -511,11 +516,9 @@ function QueueRow({
           fileActions={fileActions}
           onViewSource={onViewSource}
         />
-        {state && (
-          <span className="dq-state" role="status">
-            {state}
-          </span>
-        )}
+        <span className={m.submitting || !state ? "sr-only" : "dq-state"} role="status">
+          {state}
+        </span>
       </div>
       {m.editing && (
         <span className="dq-state" role="status">

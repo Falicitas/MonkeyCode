@@ -1,3 +1,5 @@
+import i18n from "i18next"
+
 const reasons = new Map<string, string>([
   ["session_reads_unavailable", "当前设备不支持通过数据通道读取历史，请更新执行端。"],
   ["session_read_failed", "会话正文读取失败，请重试。"],
@@ -11,7 +13,7 @@ const reasons = new Map<string, string>([
   ["project_folder_missing", "项目文件夹不见了，可能被改名、移走或删掉了。在侧栏的项目菜单里重新指定文件夹，或把它放回原位。"],
   ["workspace_missing", "这个任务的工作目录不见了，可能被改名、移走或删掉了。"],
   ["invalid_cwd", "这个文件夹不可用，请选择一个已存在的文件夹。"],
-  ["engine_cancelled", "本轮已停止。"],
+  ["engine_cancelled", "已停止回复"],
   ["engine_timeout", "等待上游响应超时，请重试。"],
   ["engine_no_result", "引擎没有返回结果，请重试。"],
   ["engine_internal", "引擎内部出错，请重试；反复出现可在诊断页查看日志。"],
@@ -22,6 +24,10 @@ const reasons = new Map<string, string>([
 ])
 
 export function friendlyError(reason: string) {
+  // 只识别错误开头的目标码，不能把日志正文中提到的 stale_goal 当成本轮原因。
+  const code = reason.trim().replace(/^(?:CodedError|Error): /, "").split(":", 1)[0]
+  if (/^(stale_goal|goal_mode_unavailable|goal_exists|invalid_limits|owner_changed|invalid_transition|confirmation_required|goal_not_found|session_busy)$/.test(code)) return i18n.t("goal:errors." + code)
+  if (/^(usage_unknown|provider_usage_limit|token_budget|auto_turn_budget|active_time_budget|user_paused|resume_confirmation|interrupted_unknown|handoff_recovery_confirmation)$/.test(code)) return i18n.t("goal:stopReasons." + code)
   if (/^(internal error|unknown error)$/i.test(reason)) return "操作失败，未收到具体原因，请重试。"
   return reasons.get(reason) ?? reason
 }

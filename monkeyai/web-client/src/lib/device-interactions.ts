@@ -61,7 +61,7 @@ export interface PendingPermission extends PendingDelivery {
   permission?: DevicePermission
   select: (optionId: string) => Promise<void>
 }
-type PendingInteraction = PendingQuestion | PendingPermission
+export type PendingInteraction = PendingQuestion | PendingPermission
 type Kind = PendingInteraction["kind"]
 
 // 请求属于连接和会话，不属于一次组件挂载；切换会话不能替用户回答。

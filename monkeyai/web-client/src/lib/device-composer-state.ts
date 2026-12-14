@@ -1,9 +1,8 @@
 import type { PlanStep } from "./device-workspace"
+import type { SessionGoal } from "./device-goal"
 
 export const activityLabels = {
-  creating: "正在创建任务…",
   uploading: "正在上传附件…",
-  submitting: "正在发送…",
   preparing: "正在准备会话…",
   running: "任务执行中",
   awaitingApproval: "等待你的授权",
@@ -22,15 +21,21 @@ export function composerActivity(state: {
   dispatch?: { preparing: boolean }
   submission?: SubmissionPhase
   status?: string
+  goal?: SessionGoal
   compacting: boolean
   configuring: boolean
 }): keyof typeof activityLabels | undefined {
   if (state.awaiting) return state.awaiting === "permission" ? "awaitingApproval" : "awaitingInput"
-  if (state.dispatch) return state.dispatch.preparing ? "preparing" : "submitting"
-  if (state.submission) return state.submission
+  if (state.dispatch) return state.dispatch.preparing ? "preparing" : undefined
+  if (state.submission) return state.submission === "uploading" ? "uploading" : undefined
   if (state.status === "error" || state.status === "running") return state.status
   if (state.compacting) return "compacting"
-  if (state.status === "interrupted") return "interrupted"
+  if (state.status === "interrupted") {
+    // 旧轮次已停止，但引擎已经将目标排入下一轮。保留聊天记录，不把旧状态当成当前进度。
+    const goal = state.goal
+    if (goal?.is_current && goal.status === "active" && goal.phase === "runnable" && !goal.current_execution_id) return
+    return "interrupted"
+  }
   if (state.configuring) return "configuring"
 }
 
@@ -69,6 +74,7 @@ export function composerTaskFeed() {
   let value: ComposerTasks = { plan: [] }
   let planSeq = -1, tasksSeq = -1, statusSeq = -1
   return {
+    get current() { return value },
     history(page: ComposerTasks & { eventSeq?: number; status?: string }) {
       const seq = sequence(page.eventSeq)
       if (seq >= statusSeq && page.status) { statusSeq = seq; value = { ...value, taskStatus: page.status } }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
 import {
   BookOpen01Icon,
   Coins01Icon,
@@ -6,6 +7,7 @@ import {
   PaintBoardIcon,
   RefreshIcon,
   Settings02Icon,
+  Target01Icon,
   UserIcon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -25,6 +27,7 @@ import { AppearancePanel } from "./workspace-appearance"
 import { DeviceSettingsPanel } from "./workspace-device-settings"
 import { ChangePasswordDialog } from "./change-password-dialog"
 import { SkillSettingsPanel } from "./workspace-skill-settings"
+import { GoalSettingsPanel } from "./workspace-goal-settings"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -264,6 +267,7 @@ function BillingPanel() {
 const sections = [
   { id: "account", label: "账号", icon: UserIcon, Panel: AccountPanel },
   { id: "devices", label: "设备", icon: Globe02Icon, Panel: DeviceSettingsPanel },
+  { id: "goals", icon: Target01Icon, Panel: GoalSettingsPanel },
   { id: "skills", label: "技能库", icon: BookOpen01Icon, Panel: SkillSettingsPanel },
   { id: "billing", label: "积分", icon: Coins01Icon, Panel: BillingPanel },
   { id: "appearance", label: "外观", icon: PaintBoardIcon, Panel: AppearancePanel },
@@ -273,6 +277,7 @@ export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerC
   iconOnly?: boolean; startAt?: "skills" | "devices"; onClose?: () => void; triggerClassName?: string
 }) {
   const { user, logout } = useAuth()
+  const { t } = useTranslation("goal")
   const grant = user && restoreDeviceGrant(user.id)
   const overview = user && grant ? skillFirstPages(user.id, grant) : null
   useEffect(() => {
@@ -356,7 +361,7 @@ export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerC
               ? busy
                 ? "请稍候，正在结束当前网页登录会话。"
                 : "退出后，需要重新登录才能使用当前网页工作台。"
-              : "管理当前账号、设备和个人技能，查看积分余额与周期额度，调整工作台外观。"}
+              : "管理当前账号、设备、目标预算和个人技能，查看积分余额与周期额度，调整工作台外观。"}
           </DialogDescription>
         </DialogHeader>
         {confirm ? (
@@ -405,7 +410,7 @@ export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerC
                         size={16}
                         aria-hidden="true"
                       />
-                      <span className="truncate">{s.label}</span>
+                      <span className="truncate">{s.id === "goals" ? t("section") : s.label}</span>
                     </Button>
                   </li>
                 ))}

@@ -1,5 +1,7 @@
 import i18n from "i18next"
 import creditHistory from "./credit-history.json"
+import goal from "./goal.json"
+import steer from "./steer.json"
 import { initReactI18next } from "react-i18next"
 
 import { ar } from "@/i18n/locales/ar"
@@ -73,16 +75,16 @@ const initialLanguage =
 
 void i18n.use(initReactI18next).init({
   resources: {
-    "en-US": { translation: enUS, creditHistory: creditHistory["en-US"] },
-    "zh-CN": { translation: zhCN, creditHistory: creditHistory["zh-CN"] },
-    "ja-JP": { translation: jaJP, creditHistory: creditHistory["ja-JP"] },
-    "zh-TW": { translation: zhTW, creditHistory: creditHistory["zh-TW"] },
-    "ko-KR": { translation: koKR, creditHistory: creditHistory["ko-KR"] },
-    "es-419": { translation: es419, creditHistory: creditHistory["es-419"] },
-    "fr-FR": { translation: frFR, creditHistory: creditHistory["fr-FR"] },
-    "de-DE": { translation: deDE, creditHistory: creditHistory["de-DE"] },
-    "ru-RU": { translation: ruRU, creditHistory: creditHistory["ru-RU"] },
-    ar: { translation: ar, creditHistory: creditHistory["ar"] },
+    "en-US": { translation: enUS, creditHistory: creditHistory["en-US"], goal: goal["en-US"], steer: steer["en-US"] },
+    "zh-CN": { translation: zhCN, creditHistory: creditHistory["zh-CN"], goal: goal["zh-CN"], steer: steer["zh-CN"] },
+    "ja-JP": { translation: jaJP, creditHistory: creditHistory["ja-JP"], goal: goal["ja-JP"], steer: steer["ja-JP"] },
+    "zh-TW": { translation: zhTW, creditHistory: creditHistory["zh-TW"], goal: goal["zh-TW"], steer: steer["zh-TW"] },
+    "ko-KR": { translation: koKR, creditHistory: creditHistory["ko-KR"], goal: goal["ko-KR"], steer: steer["ko-KR"] },
+    "es-419": { translation: es419, creditHistory: creditHistory["es-419"], goal: goal["es-419"], steer: steer["es-419"] },
+    "fr-FR": { translation: frFR, creditHistory: creditHistory["fr-FR"], goal: goal["fr-FR"], steer: steer["fr-FR"] },
+    "de-DE": { translation: deDE, creditHistory: creditHistory["de-DE"], goal: goal["de-DE"], steer: steer["de-DE"] },
+    "ru-RU": { translation: ruRU, creditHistory: creditHistory["ru-RU"], goal: goal["ru-RU"], steer: steer["ru-RU"] },
+    ar: { translation: ar, creditHistory: creditHistory["ar"], goal: goal["ar"], steer: steer["ar"] },
   },
   lng: initialLanguage,
   fallbackLng: DEFAULT_LANGUAGE,
