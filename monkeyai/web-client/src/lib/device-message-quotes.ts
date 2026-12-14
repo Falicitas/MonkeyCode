@@ -4,6 +4,8 @@ export type MessageQuote = {
   role: "user" | "assistant"
   at: number
   text: string
+  selection?: { start: number; end: number }
+  attachments?: { index: number; name: string; acceptedSha256?: string }[]
 }
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v)
@@ -63,9 +65,15 @@ export function validQuotes(
         !Number.isSafeInteger(q.at) ||
         q.at < 0 ||
         typeof q.text !== "string" ||
-        !q.text.trim() ||
+        (!q.text.trim() && !(Array.isArray(q.attachments) && q.attachments.length)) ||
+        (q.selection !== undefined && (!record(q.selection) || q.attachments !== undefined ||
+          !Number.isSafeInteger(q.selection.start) || !Number.isSafeInteger(q.selection.end) ||
+          typeof q.selection.start !== "number" || typeof q.selection.end !== "number" ||
+          q.selection.start < 0 || q.selection.end <= q.selection.start ||
+          Object.keys(q.selection).some(k => k !== "start" && k !== "end"))) ||
+        (q.attachments !== undefined && !validQuoteAttachments(q.attachments)) ||
         Object.keys(q).some(
-          (k) => !["sessionId", "messageId", "role", "at", "text"].includes(k)
+          (k) => !["sessionId", "messageId", "role", "at", "text", "selection", "attachments"].includes(k)
         )
       )
         return false
@@ -73,6 +81,19 @@ export function validQuotes(
       return total <= 64000
     })
   )
+}
+function validQuoteAttachments(value: unknown) {
+  if (!Array.isArray(value) || value.length > 32) return false
+  const seen = new Set<number>()
+  for (const file of value) {
+    if (!record(file) || typeof file.index !== "number" || !Number.isSafeInteger(file.index) ||
+        file.index < 0 || file.index >= 32 || seen.has(file.index) ||
+        typeof file.name !== "string" || !file.name || Array.from(file.name).length > 1024 ||
+        (file.acceptedSha256 !== undefined && (typeof file.acceptedSha256 !== "string" || !/^[0-9a-f]{64}$/.test(file.acceptedSha256))) ||
+        Object.keys(file).some(k => !["index", "name", "acceptedSha256"].includes(k))) return false
+    seen.add(file.index)
+  }
+  return true
 }
 export function appendQuote(
   prior: MessageQuote[],

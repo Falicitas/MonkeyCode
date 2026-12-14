@@ -8,6 +8,10 @@ import {
   useSyncExternalStore,
 } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
+import { useTranslation } from "react-i18next"
+import { friendlyError } from "@/lib/device-chat-errors"
+import { deferredInput } from "@/lib/device-steer"
+import { changeGoal, goalCommand, goalInputIssue, type GoalAction, type GoalReceipt } from "@/lib/device-goal"
 import { QueueRecovery } from "./queue-recovery"
 import { bindComposerSkill, leadingCommand } from "@/lib/device-skills"
 import { deviceSkillLibrary } from "@/lib/device-skill-library"
@@ -25,10 +29,13 @@ import {
   createDeviceProject,
   createSession,
   readHistory,
+  recentTranscripts,
   directory,
   refreshedRead,
   queueOnlyNotice,
   sendMessage,
+  type Message,
+  type ReferencedFile,
   type SessionSnapshot,
 } from "@/lib/device-workspace"
 import {
@@ -56,9 +63,9 @@ import {
 } from "@/lib/device-sidebar-actions"
 import { DeviceComposer, type ComposerTranscript } from "./device-composer"
 import { DeviceBackgroundMenu } from "./device-task-plan"
-import { backgroundActivity, type SubmissionPhase } from "@/lib/device-composer-state"
+import { backgroundActivity, type ComposerTasks, type SubmissionPhase } from "@/lib/device-composer-state"
 import type { QueueDispatch } from "./device-queue"
-import { readQueueRow, reconcileChatArrival, type ChatArrival } from "./device-queue-row"
+import { chatEntry, readQueueRow, reconcileChatArrival, type ChatArrival, type ChatStart } from "./device-queue-row"
 import { WorkspaceControl } from "./composer-controls"
 import { DeviceProjectDialog } from "./device-project-dialog"
 import {
@@ -119,13 +126,20 @@ export function DeviceConnectionPage({
   user: string
   machine: string
 }) {
-  const { state, search, pathname } = useLocation(),
+  const { state, search, pathname, key: route } = useLocation(),
     navigate = useNavigate()
-  const session = new URLSearchParams(search).get("session") || ""
+  const { t } = useTranslation("goal")
+  const { t: steerText } = useTranslation("steer")
+  const [start, setStart] = useState<ChatStart>()
+  const { session, first, key: chatKey } = chatEntry(route, new URLSearchParams(search).get("session") || "", start)
+  useEffect(() => {
+    if (start && !first) setStart(undefined)
+  }, [start, first])
   const name =
     typeof state?.name === "string" && state.name ? state.name : machine
   const [status, setStatus] = useState<ConnectionStatus>(starting)
   const [channel, setChannel] = useState<DeviceChannel>()
+  const transcripts = useMemo(recentTranscripts, [channel])
   const readOnly = !!channel && !channel.canWrite
   const connectionIssue = status.phase === "failed" || readOnly
   // 自动重连可能发生在后台；保留已恢复的通知，直到用户确认看过。
@@ -188,6 +202,8 @@ export function DeviceConnectionPage({
       setReady((prior) => ({
         ch,
         id,
+        goal: snapshot.goal,
+        goalModeAvailable: snapshot.goalModeAvailable,
         turn:
           prior?.ch === ch &&
           prior.id === id &&
@@ -211,9 +227,19 @@ export function DeviceConnectionPage({
   )
   const [attempt, retry] = useState(0),
     [authorizing, setAuthorizing] = useState(false)
-  const onTasks = useCallback((ch: DeviceChannel, id: string, tasks: Pick<SessionSnapshot, "plan" | "runningTasks" | "taskSummary" | "taskStatus">) => {
-    setReady(prior => prior?.ch === ch && prior.id === id ? { ...prior, ...tasks } : prior)
-  }, [])
+  const [goalReceipt, setGoalReceipt] = useState<GoalReceipt>()
+  const onPatch = useCallback((ch: DeviceChannel, id: string, patch: ComposerTasks | Pick<SessionSnapshot, "goal" | "turn">) => {
+    if (ch !== notices.ch) return
+    if ("goal" in patch) {
+      notices.turns.goal(id, patch.goal)
+      setSidebarRevision(n => n + 1)
+    }
+    setReady(prior => {
+      if (prior?.ch !== ch || prior.id !== id) return prior
+      if ("turn" in patch) return { ...prior, goal: patch.goal, turn: { ...patch.turn, modelState: prior.turn.modelState } }
+      return { ...prior, ...patch }
+    })
+  }, [notices])
   const [index, setIndex] = useState<SidebarIndex | undefined>(() =>
     cachedSidebar(user, machine)
   )
@@ -236,12 +262,13 @@ export function DeviceConnectionPage({
   }, [notices])
   const [listError, setListError] = useState(""),
     [revision, refresh] = useState(0)
-  const project = typeof state?.projectId === "string" ? state.projectId : ""
+  const project = !session && typeof state?.projectId === "string" ? state.projectId : ""
   const key = draftKey(user, machine, session, project)
   const [drafts] = useState(composerDrafts)
   const [, redraw] = useState(0)
   const {
     text: draft,
+    goalArmed = false,
     skill,
     skillChoices,
     quotes = [],
@@ -259,8 +286,10 @@ export function DeviceConnectionPage({
   const [menu, setMenu] = useState(false)
   const [submission, setSubmission] = useState<{
     key: string; session: string; phase: SubmissionPhase | "compacting"; detail?: string
+    goal?: string
   }>()
-  const sending = !!submission
+  const [goalBusy, setGoalBusy] = useState(false)
+  const sending = !!submission || goalBusy
   const localAction = submission?.key === key ? submission : undefined
   const lock = useRef(false)
   const menuRequest = useRef<DeviceChannel | null>(null)
@@ -272,10 +301,10 @@ export function DeviceConnectionPage({
     channel: DeviceChannel
     key: string
   } | null>(null)
-  const activePage = useRef({ session, project })
-  useEffect(() => {
-    activePage.current = { session, project }
-  }, [session, project])
+  const activePage = useRef({ session, project, route })
+  useLayoutEffect(() => {
+    activePage.current = { session, project, route }
+  }, [session, project, route])
   const readFolder = useCallback(
     async (path: string, offset?: number, revision?: string) => {
       if (!channel || current.current !== channel)
@@ -317,6 +346,7 @@ export function DeviceConnectionPage({
       if (current.current !== ch)
         throw new Error("设备连接已更换，请刷新核对结果。")
       const active = activePage.current
+      if (op.kind === "delete") result.succeeded.forEach(transcripts.forget)
       if (
         (op.kind === "delete" && result.succeeded.includes(active.session)) ||
         (op.kind === "removeProject" &&
@@ -364,9 +394,10 @@ export function DeviceConnectionPage({
     newOptions?.key === key ? newOptions.value : { mode: "auto", expertId: "" }
   const [configuring, setConfiguring] = useState(false)
   const configRequest = useRef<symbol | null>(null)
-  // 路由或通道已变更时，旧会话的设置回执不能改写新会话的就绪状态。
+  // 等路由或通道实际切换再清理，避免旧卡片还在显示时先撤掉会话设置。
   useLayoutEffect(
     () => () => {
+      setReady(undefined)
       if (configRequest.current !== null) {
         configRequest.current = null
         setConfiguring(false)
@@ -377,8 +408,44 @@ export function DeviceConnectionPage({
   const liveReady =
     channel && ready?.ch === channel && ready.id === session ? ready : undefined
   const config = liveReady?.config
+  const goalAvailable = !!channel?.canWrite && (session
+    ? !!liveReady?.goalModeAvailable && config?.mode !== "plan"
+    : !!channel.goalMode && newChoice.mode !== "plan")
+  const goalRunning = liveReady?.turn.status === "running" || liveReady?.taskStatus === "running" ||
+    !!(queueDispatch?.channel === channel && queueDispatch?.session === session && queueDispatch.submitting)
+  function armGoal(text: string) {
+    if (lock.current || pending !== undefined) return
+    const issue = goalInputIssue(goalAvailable, !!liveReady?.goal?.is_current, goalRunning, files.length, quotes.length)
+    if (issue) { setNotice(t(issue)); return }
+    setNotice("")
+    update({ text, goalArmed: true })
+    requestAnimationFrame(() => {
+      const field = editor.current
+      if (field && field.value === text) {
+        field.focus({ preventScroll: true })
+        field.setSelectionRange(text.length, text.length)
+      }
+    })
+  }
+  async function controlGoal(action: Exclude<GoalAction, "create">, objective?: string) {
+    if (!channel?.canWrite || current.current !== channel || !liveReady || !session || lock.current || configRequest.current || config?.pendingExpertSwitch) return false
+    lock.current = true
+    setGoalBusy(true)
+    setNotice("")
+    try {
+      await changeGoal(channel, session, liveReady.goal, action, objective, setGoalReceipt)
+      return true
+    } catch (error) {
+      setNotice(friendlyError(reason(error)))
+      return false
+    } finally {
+      lock.current = false
+      setGoalBusy(false)
+    }
+  }
   const quoteLimit = liveReady?.ch.quoteLimit ?? 0
   function addQuote(quote: MessageQuote) {
+    if (goalArmed) { setNotice(t("noCommand")); return }
     if (
       !liveReady ||
       !channel?.canWrite ||
@@ -484,11 +551,9 @@ export function DeviceConnectionPage({
     setMenu(false)
     if (id && id === session) return
     if (!id) drafts.openProject(draftKey(user, machine, "", p))
-    configRequest.current = null
-    setConfiguring(false)
     // 新建页的执行权限只针对本次任务，不带到下一个项目或下一次新建。
     setNewOptions(undefined)
-    setReady(undefined)
+    setGoalReceipt(undefined)
     setNotice("")
     navigate(
       {
@@ -631,6 +696,7 @@ export function DeviceConnectionPage({
         : ""
   function addFiles(incoming: File[]) {
     if (lock.current || pending !== undefined) return
+    if (goalArmed) { setNotice(t("noAttachments")); return }
     if (attachmentIssue || !channel?.uploads) {
       setNotice(attachmentIssue)
       return
@@ -692,6 +758,41 @@ export function DeviceConnectionPage({
       setSubmission(undefined)
     }
   }
+  function startArrival(ch: DeviceChannel, id: string, preview: ChatArrival["preview"], at = Date.now()) {
+    const queue = queueDispatch?.channel === ch && queueDispatch.session === id ? queueDispatch : undefined
+    const optimistic = !session || (liveReady?.turn.status !== "running" && !queue?.submitting && !queue?.hasMessages && !queue?.needsReview)
+    const arrival = { channel: ch, session: id, id: preview.id, at, optimistic, preview }
+    setArrivals(prev => [...prev, arrival])
+  }
+  async function submitArrival(ch: DeviceChannel, id: string, operationId: string, input: {
+    text: string; quotes: MessageQuote[]; attachments: (UploadedFile | ReferencedFile)[]; fileSelections?: Record<string, unknown>[]
+  }) {
+    const receiptSeq = await sendMessage(ch, id, input.text, input.quotes, input.attachments, operationId, input.fileSelections)
+    if (current.current !== ch) throw new Error("连接已变更。")
+    setArrivals(prev => prev.map(a => a.id === operationId ? { ...a, receiptSeq } : a))
+    refresh(n => n + 1)
+  }
+  async function resend(message: Message) {
+    if (!channel || !usable || current.current !== channel || activePage.current.session !== session ||
+        lock.current || configRequest.current || pending !== undefined || awaitingChoice(channel, session)) return
+    const input = deferredInput(channel, session, message)
+    if (!input) { setNotice(steerText("unavailable")); return }
+    const operationId = crypto.randomUUID()
+    lock.current = true
+    setSubmission({ key, session, phase: "submitting" })
+    setNotice("")
+    try {
+      // 不经过输入框的命令解析与草稿结算，原消息和正在编辑的草稿都保持不变。
+      startArrival(channel, session, readQueueRow({ id: operationId, ...input }, {}))
+      await submitArrival(channel, session, operationId, input)
+    } catch (e) {
+      settleArrivals(channel, session, [operationId])
+      setNotice(friendlyError(reason(e)) + " " + steerText("unconfirmed"), key)
+    } finally {
+      lock.current = false
+      setSubmission(undefined)
+    }
+  }
   async function send(selection?: import("@/lib/device-models").Selection, enabling?: Promise<void>) {
     if (
       !channel ||
@@ -706,14 +807,29 @@ export function DeviceConnectionPage({
       (!session && selectedProject?.missing)
     )
       return
-    if (session && draft.trim() === "/compact" && !files.length) {
+    const command = goalCommand(draft, goalArmed)
+    if (command?.action === "arm") { armGoal(""); return }
+    if (command && command.action !== "create") {
+      if (quotes.length || files.length || !session) {
+        setNotice(t(quotes.length ? "noCommand" : files.length ? "noAttachments" : "unavailable"))
+        return
+      }
+      if (await controlGoal(command.action) && drafts.read(key).text === draft) update({ text: "", goalArmed: undefined })
+      return
+    }
+    const objective = command?.objective
+    if (objective) {
+      const issue = goalInputIssue(goalAvailable, !!liveReady?.goal?.is_current, goalRunning, files.length, quotes.length, objective)
+      if (issue) { setNotice(t(issue)); return }
+    }
+    if (!objective && session && draft.trim() === "/compact" && !files.length) {
       if (quotes.length) setNotice("引用消息不能与内置命令一起发送。")
       else await compact(true)
       return
     }
     lock.current = true
-    let preparingSkill = !!enabling || !!skill || !!leadingCommand(draft) || !!Object.keys(skillChoices ?? {}).length
-    setSubmission({ key, session, phase: session ? "submitting" : "creating" })
+    let preparingSkill = !!enabling || (!objective && (!!skill || !!leadingCommand(draft))) || !!Object.keys(skillChoices ?? {}).length
+    setSubmission({ key, session, phase: session ? "submitting" : "creating", goal: objective })
     setNotice("")
     let id = session
     let target = key
@@ -721,36 +837,49 @@ export function DeviceConnectionPage({
     let operationId: string | undefined
     const uploaded: UploadedFile[] = []
     try {
+      const preview = () => readQueueRow({ id: crypto.randomUUID(), text: draft.trim(), quotes, attachments: files.map(({ name }) => ({ name })) }, {})
+      const row = !session && !objective ? preview() : undefined
+      const arrival = row && { id: row.id, at: Date.now(), optimistic: true, preview: row }
+      if (!session) setStart({ from: route, session, arrival, goal: objective })
       const isCurrent = () => current.current === channel && activePage.current.session === session && activePage.current.project === project && drafts.read(key).text === draft
       if (enabling) { await enabling; if (!isCurrent()) throw new Error("草稿或会话已变化。") }
-      const changes = preparingSkill ? await bindComposerSkill(channel, session, (session ? config : newChoice)?.expertId ?? "", skill, draft, session ? undefined : drafts.read(key).skillChoices, isCurrent, channel.skillConfig ? deviceSkillLibrary(channel) : undefined) : undefined
+      const changes = preparingSkill ? await bindComposerSkill(channel, session, (session ? config : newChoice)?.expertId ?? "", objective ? undefined : skill, objective ? "" : draft, session ? undefined : drafts.read(key).skillChoices, isCurrent, channel.skillConfig ? deviceSkillLibrary(channel) : undefined) : undefined
       if (preparingSkill && !isCurrent()) throw new Error("草稿或会话已变化。")
       preparingSkill = false
+      let initial: Pick<SessionSnapshot, "goal" | "goalModeAvailable"> | undefined = liveReady
       if (!id) {
-        setSubmission({ key, session, phase: "creating" })
-        id = await createSession(channel, selectedProject, newChoice, selection, folder, changes)
+        const created = await createSession(channel, selectedProject, newChoice, selection, folder, changes, meta => { initial = meta })
+        if (current.current !== channel) throw new Error("连接已变更。")
+        id = created
         target = draftKey(user, machine, id, "")
-        drafts.update(target, { text: draft, files, skill })
+        drafts.update(target, { text: draft, files, skill, goalArmed })
         drafts.update(key, {
           text: "",
+          goalArmed: undefined,
           skillChoices: undefined,
           files: undefined,
           destination: undefined,
           folder: undefined,
         })
-        // 离开设备页后，迟到的建会话回执不能把用户导航回来。
-        if (current.current === channel) select(id)
+        if (activePage.current.route === route) {
+          setStart({ from: route, session: id })
+          select(id)
+        }
         refresh((n) => n + 1)
       }
       if (current.current !== channel) throw new Error("连接已变更。")
-      operationId = crypto.randomUUID()
-      const queue = queueDispatch?.channel === channel && queueDispatch.session === id ? queueDispatch : undefined
-      const arrival = {
-        channel, session: id, id: operationId, at: Date.now(),
-        optimistic: !session || (liveReady?.turn.status !== "running" && !queue?.submitting && !queue?.hasMessages && !queue?.needsReview),
-        preview: readQueueRow({ id: operationId, text: draft.trim(), quotes, attachments: files.map(({ name }) => ({ name })) }, {}),
+      if (objective) {
+        if (!initial?.goalModeAvailable) throw new Error("goal_mode_unavailable")
+        if (awaitingChoice(channel, id)) throw new Error("请先处理会话中的授权或提问。")
+        setSubmission({ key: target, session: id, phase: "submitting", goal: objective })
+        await changeGoal(channel, id, initial.goal, "create", objective, setGoalReceipt)
+        if (drafts.read(target).text === draft) drafts.update(target, { text: "", goalArmed: undefined })
+        refresh(n => n + 1)
+        return
       }
-      setArrivals(prev => [...prev, arrival])
+      const message = arrival?.preview ?? preview()
+      operationId = message.id
+      startArrival(channel, id, message, arrival?.at)
       for (const [i, entry] of files.entries()) {
         if (!channel.upload || !entry.file || current.current !== channel)
           throw new Error("附件来源或连接已变更。")
@@ -771,23 +900,14 @@ export function DeviceConnectionPage({
       if (current.current !== channel) throw new Error("连接已变更。")
       queueAttempted = true
       setSubmission({ key: target, session: id, phase: "submitting" })
-      const receiptSeq = await sendMessage(
-        channel,
-        id,
-        draft.trim(),
-        quotes,
-        uploaded,
-        operationId
-      )
-      if (current.current !== channel) throw new Error("连接已变更。")
-      setArrivals(prev => prev.map(a => a.id === operationId ? { ...a, receiptSeq } : a))
+      await submitArrival(channel, id, operationId, { text: draft.trim(), quotes, attachments: uploaded })
       drafts.settle(target, true)
       for (const { uploadId } of uploaded)
         void channel
           .request("_monkeyai/uploads/cancel", { sessionId: id, uploadId })
           .catch(() => {})
-      refresh((n) => n + 1)
     } catch (e) {
+      if (!id) setStart(undefined)
       if (operationId) setArrivals(prev => prev.filter(a => a.id !== operationId))
       if (queueAttempted) drafts.settle(target, false)
       else
@@ -795,6 +915,10 @@ export function DeviceConnectionPage({
           void channel
             .request("_monkeyai/uploads/cancel", { sessionId: id, uploadId })
             .catch(() => {})
+      if (objective && id && !preparingSkill) {
+        setNotice(friendlyError(reason(e)), target)
+        return
+      }
       setNotice(
         reason(e) +
           (preparingSkill ? " 消息未发送，草稿已保留。" : files.length && id && !queueAttempted
@@ -928,13 +1052,23 @@ export function DeviceConnectionPage({
     <DeviceComposer
       {...context}
       focusRequest={focusRequest}
-      key={session}
+      key={chatKey}
       queueChannel={liveReady?.ch}
       arrivals={localArrivals}
       dispatch={queueDispatch}
       onDispatch={updateQueue}
       fileActions={fileActions}
       turn={liveReady?.turn}
+      goalControl={{
+        available: goalAvailable,
+        goal: ready?.id === session ? ready.goal : undefined,
+        armed: goalArmed && !localAction?.goal,
+        starting: !!localAction?.goal,
+        busy: goalBusy,
+        arm: armGoal,
+        exit: () => { update({ goalArmed: undefined }); setNotice("") },
+        action: controlGoal,
+      }}
       plan={liveReady?.plan}
       taskStatus={liveReady?.taskStatus}
       background={background && <button type="button" className="dc-composer-activity dc-background-trigger" aria-haspopup="dialog"
@@ -992,7 +1126,7 @@ export function DeviceConnectionPage({
       onCompact={() => void compact()}
       expertSwitchPending={!!config?.pendingExpertSwitch}
       notice={notice}
-      draft={draft}
+      draft={localAction?.goal || first?.arrival ? "" : draft}
       files={files}
       onFiles={addFiles}
       onRemoveFile={(id) => update({ files: files.filter((f) => f.id !== id) })}
@@ -1160,10 +1294,11 @@ export function DeviceConnectionPage({
             changed={() => redraw((n) => n + 1)}
             submitting={submission?.phase !== "compacting" ? submission?.session : undefined}
           />
-          {session ? (
+          {session || first ? (
             <>
               <DeviceConversation
-                arrivals={localArrivals}
+                transcripts={transcripts}
+                arrivals={first?.arrival ? [first.arrival] : localArrivals}
                 onSettled={settleArrivals}
                 uploadDetail={localAction?.phase === "uploading" ? localAction.detail : undefined}
                 queueDispatch={queueDispatch}
@@ -1171,8 +1306,12 @@ export function DeviceConnectionPage({
                 fileActions={fileActions}
                 renderComposer={composer}
                 cwd={selectedSession?.cwd}
-                onTrust={config?.mode && config.mode !== "bypassPermissions" ? () => changeOption({ mode: "bypassPermissions" }, true) : undefined}
-                trustDisabled={configuring || sending || revisionSeen === undefined}
+                onTrust={
+                  channel?.canWrite && config?.mode && config.mode !== "bypassPermissions" &&
+                  !configuring && !sending && revisionSeen !== undefined
+                    ? () => changeOption({ mode: "bypassPermissions" }, true)
+                    : undefined
+                }
                 transcript={transcript}
                 onQuote={
                   channel?.canWrite &&
@@ -1182,12 +1321,19 @@ export function DeviceConnectionPage({
                     ? addQuote
                     : undefined
                 }
-                key={session}
+                key={chatKey}
                 session={session}
-                channel={channel}
+                newSession={!!first}
+                channel={session ? channel : undefined}
                 onReady={onReady}
                 onRead={onRead}
-                onTasks={onTasks}
+                onPatch={onPatch}
+                goalReceipt={goalReceipt}
+                pendingGoal={first?.goal ?? localAction?.goal ?? (first && channel && goalReceipt?.channel === channel &&
+                  goalReceipt.session === session && !goalReceipt.previous?.is_current && goalReceipt.goal?.is_current
+                  ? goalReceipt.goal.objective : undefined)}
+                compacting={localAction?.phase === "compacting"}
+                onResend={usable && !sending && !configuring && pending === undefined ? resend : undefined}
                 onReuse={
                   channel?.canWrite && !sending && pending === undefined
                     ? (text) => {

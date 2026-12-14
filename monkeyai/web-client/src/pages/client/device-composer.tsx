@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { useTranslation } from "react-i18next"
+import { GoalIcon, GoalPanel, type GoalControl } from "./device-goal"
 import { ArrowUp02Icon, Cancel01Icon, Maximize01Icon, Minimize01Icon, StopIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import "./device-composer.css"
 import { Button } from "@/components/ui/button"
@@ -70,23 +72,31 @@ const noSkillVersion = () => 0
 const ignoreActiveSkill = () => {}
 
 export type ComposerTranscript = {
+  opening?: boolean
+  queueSource?: DeviceChannel
+  onQueueRead?: () => void
   inputHistory?: readonly string[]
   replyActive?: boolean
   hasInputStage?: boolean
   submittingInChat?: boolean
   toolProgress?: string
   awaiting?: Awaiting
+  syncing?: boolean
 }
 
 export function DeviceComposer({
   focusRequest,
   session,
+  opening,
+  queueSource,
+  onQueueRead,
   inputHistory,
   replyActive,
   hasInputStage,
   submittingInChat,
   toolProgress,
   awaiting,
+  syncing,
   project,
   projectUnavailable,
   workspaceControl,
@@ -129,6 +139,7 @@ export function DeviceComposer({
   onDispatch,
   fileActions,
   turn,
+  goalControl,
   plan,
   taskStatus,
   background,
@@ -177,11 +188,13 @@ export function DeviceComposer({
   onDispatch: (value: QueueDispatch | undefined) => void
   fileActions?: ChatFileActions
   turn?: Turn
+  goalControl: GoalControl
   plan?: PlanStep[]
   taskStatus?: string
   background?: ReactNode
 }) {
   const hint = useId()
+  const { t } = useTranslation("goal")
   const picker = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
@@ -196,7 +209,11 @@ export function DeviceComposer({
   }
   const queue = useRef<QueueActions>(null)
   const [edit, setEdit] = useState<QueueEdit>()
-  const inputText = edit?.text ?? draft
+  const armed = goalControl.armed && !edit
+  const currentGoal = goalControl.goal?.is_current ? goalControl.goal : undefined
+  const home = !session && !submittingInChat
+  const previewingFiles = !!submission && submittingInChat && files.length > 0
+  const inputText = edit?.text ?? (previewingFiles ? "" : draft)
   const skillList = useId()
   const library = useMemo(() => controlsChannel?.skillConfig && controlsChannel.canWrite ? deviceSkillLibrary(controlsChannel) : undefined, [controlsChannel])
   const skillVersion = useSyncExternalStore(library?.subscribe ?? noSkillUpdates, library?.snapshot ?? noSkillVersion)
@@ -211,7 +228,7 @@ export function DeviceComposer({
   const [skillSettings, setSkillSettings] = useState(false)
   const canBrowseSkills = !!controlsChannel?.canWrite && !edit
   const skillsAllowed = canBrowseSkills && !sending && pending === undefined && !awaiting && !expertSwitchPending && !configuring && !optionsDisabled
-  const query = skillsAllowed && focused && !dismissed ? slashQuery(draft, ...cursor) : null
+  const query = skillsAllowed && focused && !dismissed ? slashQuery(draft, ...cursor, goalControl.available) : null
   const manage = canBrowseSkills && manageSkills
   const skillOpen = query !== null || manage
   useEffect(() => {
@@ -232,6 +249,17 @@ export function DeviceComposer({
     return () => { currentSkillTarget.current = null }
   }, [skillTarget])
   function closeSkills() { setManageSkills(false); setDismissed(true); input.current?.focus({ preventScroll: true }) }
+  function armGoal(fromCommand = false) {
+    closeSkills()
+    setBrowsing(null)
+    goalControl.arm(fromCommand && query !== null
+      ? draft.slice(cursor[0]).trimStart()
+      : draft.replace(/^\s*\/goal(?:\s+|$)/u, ""))
+  }
+  function exitGoal() {
+    goalControl.exit()
+    input.current?.focus({ preventScroll: true })
+  }
   function positionEditor(next: string, caret: number, selected?: DraftSkill) {
     if (selected) onPickSkill(next, selected)
     else onDraft(next)
@@ -269,7 +297,7 @@ export function DeviceComposer({
       throw error
     } finally { if (enabling.current === task) enabling.current = undefined }
   }
-  const hasEditorHeader = !!edit || !!quotes.length || !!files.length
+  const hasEditorHeader = !!edit || (!previewingFiles && (!!quotes.length || !!files.length))
   const queueState =
     dispatch?.channel === queueChannel && dispatch?.session === session
       ? dispatch
@@ -277,7 +305,7 @@ export function DeviceComposer({
   const activeDispatch = queueState?.submitting ? queueState : undefined
   const [modelBusy, setModelBusy] = useState(false)
   const inputBlocked = !!awaiting || expertSwitchPending
-  const canSend = !inputBlocked && !modelBusy && !configuring && !queueState?.editingBusy && (edit ? !!queueState?.canSaveEdit : !disabled)
+  const canSend = !syncing && !inputBlocked && !modelBusy && !configuring && !queueState?.editingBusy && (edit ? !!queueState?.canSaveEdit : !disabled)
   function submit(fromPlainEnter = false) {
     if (!canSend || composing.current || (skillOpen && !fromPlainEnter)) return
     if (edit) queue.current?.save()
@@ -351,9 +379,13 @@ export function DeviceComposer({
     sameChannel &&
     attempt.id === targetId &&
     (attempt.result === "stopped" || attempt.result === "expired")
-  const stopDisabled = !!waiting || !!handled || expertSwitchPending
+  const stopDisabled = !!waiting || !!handled || expertSwitchPending || (!!goal && (sending || configuring || modelBusy))
   async function stop() {
     if (!targetId || !canStop || !queueChannel || (!goal && !target) || stopDisabled || stopLock.current) return
+    if (goal && currentGoal) {
+      if (goal.id === currentGoal.goal_id && goal.generation === currentGoal.generation) await goalControl.action("pause")
+      return
+    }
     stopLock.current = true
     const selected = { channel: queueChannel, id: targetId, goal: !!goal }
     setAttempt({ ...selected, result: "waiting" })
@@ -378,26 +410,28 @@ export function DeviceComposer({
       el.style.height = "auto"
       if (!expanded) el.style.height = el.scrollHeight + "px"
     }
-  }, [inputText, expanded, input, hasEditorHeader])
+  }, [inputText, expanded, input, hasEditorHeader, armed])
   useEffect(() => {
-    if (!mobile) input.current?.focus({ preventScroll: true })
-  }, [session, project, mobile, focusRequest, input, edit?.id])
+    if (!mobile && !opening) input.current?.focus({ preventScroll: true })
+  }, [session, project, mobile, opening, focusRequest, input, edit?.id])
   const hasPlan = !!plan?.length
-  const activity = composerActivity({ awaiting, dispatch: activeDispatch, submission, status: displayStatus, compacting, configuring: configuring || modelBusy })
-  const activityLabel = activity && activityLabels[activity]
+  const activity = composerActivity({ awaiting, dispatch: activeDispatch, submission, status: displayStatus, goal: currentGoal, compacting, configuring: configuring || modelBusy })
+  const activityLabel = awaiting && syncing ? "正在同步会话…" : activity && activityLabels[activity]
   const backgroundSlot = !displayRunning && background
   const suppressActivity = hasInputStage || (activity === "running" && replyActive) ||
-    (submittingInChat && (activity === "uploading" || activity === "submitting" || activity === "preparing" || activity === "running"))
+    (submittingInChat && (activity === "uploading" || activity === "preparing" || activity === "running"))
   const toolSummary = !!toolProgress && !suppressActivity
   const label = suppressActivity ? undefined : toolSummary && (!activity || activity === "running") ? toolProgress : activityLabel
   const staticDot = toolSummary ? !displayRunning || activity !== "running" : !!awaiting || activity === "error" || activity === "interrupted"
-  const showStop = canStop && !hasInput && !edit
+  const sendBusy = !!submission || (!!session && !!(syncing || compacting || configuring || modelBusy || queueState?.editingBusy))
+  const showStop = canStop && !hasInput && !edit && !submission
   const showStopLink = canStop && !goal && !showStop
-  const stopLabel = goal ? "暂停目标" : "停止"
+  const stopLabel = goal ? t("pause") : "停止"
   const stopTitle = stopLabel + (expanded ? "" : " · Esc")
-  const sendLabel = edit ? "保存" : !session ? "开始" : running ? "加入待发送" : "发送"
-  const canSendNext = running && !edit && !inputBlocked && !sending && !modelBusy && !configuring && !waiting && pending === undefined && !hasInput && !quotes.length && queueState?.canSendNext
-  const keyboardHint = inputBlocked ? (awaiting ? activityLabels[awaiting === "permission" ? "awaitingApproval" : "awaitingInput"] : "专家切换待确认")
+  const sendLabel = armed ? t("start") : edit ? "保存" : home ? "开始" : running ? "加入待发送" : "发送"
+  const canSendNext = running && !armed && !edit && !inputBlocked && !sending && !modelBusy && !configuring && !waiting && pending === undefined && !hasInput && !quotes.length && queueState?.canSendNext
+  const keyboardHint = syncing ? "正在同步会话…"
+    : inputBlocked ? (awaiting ? activityLabel : "专家切换待确认")
     : edit ? (mobile ? "点勾号保存修改" : "Enter 保存修改 · Esc 取消")
     : mobile ? (showStop ? "点按钮" + stopLabel : "换行后，点箭头发送。")
     : recallEnabled && !draft ? "↑ 浏览输入历史 · Enter 发送"
@@ -413,23 +447,20 @@ export function DeviceComposer({
     <PermissionControl
       mode={choice?.mode}
       disabled={optionsDisabled || configuring || modelBusy}
-      home={!session}
+      home={home}
       onChange={(mode) => onOption({ mode })}
     />
   )
   const footer = (
-    <div className={session ? "dc-composer-footer" : "dc-composer-footer dc-environment"}>
-      {!session && workspaceControl}
+    <div className={home ? "dc-composer-footer dc-environment" : "dc-composer-footer"}>
+      {home && workspaceControl}
       <p
         id={hint}
-        className="dw-footnote"
+        className={awaiting && label && !backgroundSlot && !browsing && !expanded ? "sr-only" : "dw-footnote"}
         data-browsing={!!browsing || undefined}
-        data-warning={
-          (!session && projectUnavailable) ||
-          undefined
-        }
+        data-warning={(home && projectUnavailable) || undefined}
       >
-        {!session && projectUnavailable
+        {home && projectUnavailable
           ? "项目目录不可用，请选择其他工作区。"
           : browsing
             ? "历史 " +
@@ -442,7 +473,7 @@ export function DeviceComposer({
               ? "Esc 收起输入框"
               : keyboardHint}
       </p>
-      {!session && permission}
+      {home && permission}
     </div>
   )
   return (
@@ -539,7 +570,7 @@ export function DeviceComposer({
           if (e.dataTransfer.types.includes("Files")) {
             e.preventDefault()
             e.dataTransfer.dropEffect =
-              edit || attachmentIssue || sending || pending !== undefined
+              armed || edit || attachmentIssue || sending || pending !== undefined
                 ? "none"
                 : "copy"
           }
@@ -561,7 +592,7 @@ export function DeviceComposer({
           submit()
         }}
       >
-        {session && noticeLine}
+        {!home && noticeLine}
         {expertSwitchPending && <p role="status" className="dw-feedback">上次专家切换的结果尚未确认。确认状态前暂停发送。</p>}
         {skillOpen && controlsChannel && <ComposerSkillPicker key={JSON.stringify([session, project, choice?.expertId, manage])} keys={skillKeys} id={skillList}
           channel={controlsChannel} session={session} query={query ?? ""} style={skillPlacement}
@@ -569,7 +600,11 @@ export function DeviceComposer({
           readOnlyHint={manage ? skillReadOnlyHint : undefined} onManage={() => { setManageSkills(false); setDismissed(true); setSkillSettings(true) }}
           onSelectSkills={() => { setDismissed(true); setManageSkills(true) }}
           onActive={setSkillActive} onAuthorize={onAuthorizeSkills} onDismiss={closeSkills}
+          onGoal={!manage && goalControl.available ? () => armGoal(true) : undefined}
           onChoose={chooseSkill} onCompact={() => positionEditor(insertSkill(draft, "compact"), 9)} />}
+        {goalControl.goal && <GoalPanel key={goalControl.goal.goal_id} goal={goalControl.goal}
+          disabled={!queueChannel?.canWrite || sending || configuring || modelBusy || expertSwitchPending}
+          busy={goalControl.busy} action={goalControl.action} />}
         <div className="dw-frame">
           <input
             type="file"
@@ -582,26 +617,27 @@ export function DeviceComposer({
               e.currentTarget.value = ""
             }}
           />
-          {queueChannel && (
+          {queueSource && (
             <DeviceQueue
               key={session}
               ref={queue}
               edit={edit}
               onEdit={setEdit}
-              channel={queueChannel}
+              channel={queueSource}
+              onRead={onQueueRead}
               arrivals={arrivals}
               session={session}
-              blocked={sending || pending !== undefined || expertSwitchPending}
+              blocked={queueSource !== queueChannel || sending || pending !== undefined || expertSwitchPending}
               running={running}
               fileActions={fileActions}
               onViewSource={(q) => { setExpanded(false); onViewSource(q) }}
               onDispatch={onDispatch}
             />
           )}
-          <div className="dc-editor" data-with-header={hasEditorHeader || undefined}>
+          <div className="dc-editor" data-with-header={hasEditorHeader || undefined} data-goal-armed={armed || undefined}>
             {dragging && (
               <div className="dc-file-drop" aria-hidden="true">
-                {edit ? "编辑待发送文字时不能添加附件" : attachmentIssue || "松开以添加附件"}
+                {armed ? t("noAttachments") : edit ? "编辑待发送文字时不能添加附件" : attachmentIssue || "松开以添加附件"}
               </div>
             )}
             <Button
@@ -630,7 +666,7 @@ export function DeviceComposer({
                 <HugeiconsIcon icon={Cancel01Icon} size={13} aria-hidden="true" />
               </Button>
             </div>}
-            {!edit && (quotes.length > 0 || files.length > 0) && (
+            {!edit && hasEditorHeader && (
               <div className="dq-quotes" aria-label="已添加的附件与引用">
                 {files.map((f) => (
                   <ComposerFile
@@ -664,17 +700,21 @@ export function DeviceComposer({
                 )}
               </div>
             )}
+            {armed && <Button type="button" variant="ghost" size="xs" className="dc-goal-prefix" aria-pressed="true"
+              aria-label={t("exitMode")} title={t("exitMode")} disabled={sending} onClick={exitGoal}>
+              <GoalIcon /><span>{t("label")}</span><HugeiconsIcon icon={Cancel01Icon} size={12} aria-hidden="true" />
+            </Button>}
             <textarea
               ref={input}
               rows={2}
-              aria-label={edit ? "编辑待发送消息" : "任务内容"}
+              aria-label={armed ? t("label") : edit ? "编辑待发送消息" : "任务内容"}
               aria-describedby={hint}
               aria-autocomplete="list"
               aria-controls={skillOpen ? skillList : undefined}
               aria-activedescendant={skillOpen && !manage ? skillActive : undefined}
-              placeholder={session ? "继续这条会话…" : "描述你想完成的任务…"}
+              placeholder={armed ? t("placeholder") : home ? "描述你想完成的任务…" : "继续这条会话…"}
               value={inputText}
-              readOnly={queueState?.editingBusy || (sending && (!session || !!files.length))}
+              readOnly={queueState?.editingBusy || goalControl.starting || (sending && (!session || !!files.length))}
               onPaste={(e) => {
                 const pasted = Array.from(e.clipboardData.files)
                 if (pasted.length) {
@@ -772,6 +812,11 @@ export function DeviceComposer({
                   if (!e.repeat) queue.current?.cancel()
                   return
                 }
+                if (e.key === "Escape" && armed) {
+                  e.preventDefault()
+                  if (!e.repeat && !sending) exitGoal()
+                  return
+                }
                 if (e.key === "Escape" && canStop && !stopDisabled) {
                   e.preventDefault()
                   if (!e.repeat) void stop()
@@ -790,6 +835,9 @@ export function DeviceComposer({
             <ComposerTools
               session={session}
               channel={controlsChannel}
+              onGoal={goalControl.available && !currentGoal && !displayRunning && !running && !inputBlocked && !edit &&
+                !sending && !modelBusy && !configuring && pending === undefined ? () => armGoal() : undefined}
+              goalChip={currentGoal && <span className="dc-goal-chip" title={t("mode")}><GoalIcon /><span>{t("mode")}</span></span>}
               skillPanel={canBrowseSkills && controlsChannel ? close => (<ComposerSkillPicker key={JSON.stringify([session, project, choice?.expertId, manage])} embedded keys={null} id={skillList}
           channel={controlsChannel} session={session} query=""
           library={library} view={skills} manage choices={skillChoices} onChoice={onSkillChoice} onUseCommand={() => { close(); openSkills() }}
@@ -805,14 +853,14 @@ export function DeviceComposer({
               running={running || !!awaiting}
               onExpert={(expertId) => onOption({ expertId })}
               fileHint={
-                onAuthorizeFiles
+                armed ? undefined : onAuthorizeFiles
                   ? "添加附件（需授权）"
                   : attachmentIssue
                     ? "添加附件（暂不可用）"
                     : undefined
               }
               pickFiles={
-                edit || sending || pending !== undefined
+                armed || edit || sending || pending !== undefined
                   ? undefined
                   : (onAuthorizeFiles ??
                     (attachmentIssue
@@ -821,7 +869,7 @@ export function DeviceComposer({
               }
             />
             <div className="dc-actions">
-              {session && permission}
+              {!home && permission}
               {controlsChannel && (
                 <DeviceModelPicker
                   channel={controlsChannel}
@@ -868,9 +916,10 @@ export function DeviceComposer({
                   className="dw-turn-action rounded-full"
                   disabled={!canSend || skillOpen}
                   aria-label={sendLabel}
+                  aria-busy={sendBusy}
                   title={mobile ? sendLabel : sendLabel + " · Enter"}
                 >
-                  {session && (submission || compacting || configuring || modelBusy || queueState?.editingBusy) ? (
+                  {sendBusy ? (
                     <Spinner />
                   ) : (
                     <HugeiconsIcon icon={edit ? Tick02Icon : ArrowUp02Icon} size={19} strokeWidth={2} aria-hidden="true" />
@@ -879,10 +928,10 @@ export function DeviceComposer({
               )}
             </div>
           </div>
-          {!session && footer}
+          {home && footer}
         </div>
-        {session && footer}
-        {!session && noticeLine}
+        {!home && footer}
+        {home && noticeLine}
         {feedback && (
           <p role="status" className="dw-feedback">
             {feedback}

@@ -19,9 +19,10 @@ export function leadingCommand(text: string) { return /^\s*\/([^\s/\\]+)(?=\s|$)
 export function validDraftSkill(v: unknown, text: string): v is DraftSkill {
   return row(v) && !!str(v.id) && command(v.command) && v.command === leadingCommand(text)
 }
-export function slashQuery(text: string, caret: number, end: number) {
+export function slashQuery(text: string, caret: number, end: number, allowGoal = false) {
   const token = /^\s*\/([^\s/\\]*)(?=\s|$)/u.exec(text)
-  return token && caret === end && caret === token[0].length && !reserved.has(token[1].toLowerCase()) ? token[1] : null
+  return token && caret === end && caret === token[0].length &&
+    (!reserved.has(token[1].toLowerCase()) || (allowGoal && token[1] === "goal")) ? token[1] : null
 }
 export function insertSkill(text: string, name: string) {
   const rest = text.replace(/^\s*\/[^\s/\\]*(?=\s|$)\s*/u, "")

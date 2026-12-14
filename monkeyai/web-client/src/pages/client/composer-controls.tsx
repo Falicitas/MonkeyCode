@@ -411,6 +411,8 @@ type Options = {
   running: boolean
   onExpert: (v: string) => void
   pickFiles?: () => void
+  onGoal?: () => void
+  goalChip?: ReactNode
   skillPanel?: (close: () => void) => ReactNode
   skillCount?: number
   fileHint?: string
@@ -425,6 +427,8 @@ export function ComposerTools({
   running,
   onExpert,
   pickFiles,
+  onGoal,
+  goalChip,
   skillPanel,
   skillCount,
   fileHint,
@@ -486,6 +490,7 @@ export function ComposerTools({
     <div className="dc-tools-left">
       <ComposerActionsMenu
         pickFiles={pickFiles}
+        onGoal={onGoal}
         skillPanel={skillPanel}
         skillCount={skillCount}
         fileHint={fileHint}
@@ -516,6 +521,7 @@ export function ComposerTools({
           {roles}
         </DropdownMenuContent>
       </DropdownMenu>
+      {goalChip}
     </div>
   )
 }

@@ -181,7 +181,7 @@ export function DeviceQuestionCard({
         aria-hidden="true"
       />
       <div className="question-card-content">
-        <div key={step} className="question-step flex min-w-0 flex-col gap-2.5">
+        <div key={step} className="flex min-w-0 flex-col gap-2.5">
           <div className="question-heading">
             <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
               {context && (
