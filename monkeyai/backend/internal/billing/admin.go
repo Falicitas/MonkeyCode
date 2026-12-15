@@ -379,17 +379,15 @@ func normalizeResetIDs(ids []string, field string) ([]string, error) {
 
 func (s *Service) resetQuotas(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		GroupIDs       []string `json:"group_ids"`
-		UserIDs        []string `json:"user_ids"`
-		IdempotencyKey string   `json:"idempotency_key"`
+		GroupIDs []string `json:"group_ids"`
+		UserIDs  []string `json:"user_ids"`
 	}
 	if err := resource.Decode(w, r, &in); err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	in.IdempotencyKey = strings.TrimSpace(in.IdempotencyKey)
-	if len(in.GroupIDs)+len(in.UserIDs) == 0 || len(in.GroupIDs)+len(in.UserIDs) > 1000 || in.IdempotencyKey == "" || len(in.IdempotencyKey) > 128 {
-		resource.Fail(r.Context(), w, resource.Invalid("请选择 1 到 1000 个分组或成员，并提供有效的幂等键"))
+	if n := len(in.GroupIDs) + len(in.UserIDs); n == 0 || n > 1000 {
+		resource.Fail(r.Context(), w, resource.Invalid("请选择 1 到 1000 个分组或成员"))
 		return
 	}
 	groupIDs, err := normalizeResetIDs(in.GroupIDs, "group_ids")
@@ -402,24 +400,9 @@ func (s *Service) resetQuotas(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	var idempotencyID pgtype.UUID
-	if err = idempotencyID.Scan(in.IdempotencyKey); err != nil || !idempotencyID.Valid {
-		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "billing", "operation", "resetQuotas", "error", err)
-		}
-		resource.Fail(r.Context(), w, resource.Invalid("idempotency_key 必须是有效的 UUID"))
-		return
-	}
-	in.IdempotencyKey = idempotencyID.String()
 	includeRoot := slices.Contains(groupIDs, rootGroup)
 	databaseGroupIDs := slices.DeleteFunc(slices.Clone(groupIDs), func(id string) bool { return id == rootGroup })
 	actor, _ := identity.UserFromContext(r.Context())
-	requestHash := resource.Hash(struct {
-		Actor  string   `json:"actor_user_id"`
-		Groups []string `json:"group_ids"`
-		Users  []string `json:"user_ids"`
-	}{Actor: actor.ID, Groups: groupIDs, Users: userIDs})
-	eventKey := "admin-quota-reset:" + in.IdempotencyKey
 
 	ctx := r.Context()
 	tx, err := s.pool.Begin(ctx)
@@ -429,30 +412,13 @@ func (s *Service) resetQuotas(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rollback(ctx, tx, "reset_credits", "")
 	queries := sqlc.New(tx)
-	if _, err = queries.LockGroupsForReset(ctx); err != nil {
+	if err = queries.ShareGroupsForReset(ctx); err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	p, err := s.policy(ctx, tx, true)
+	p, err := s.policy(ctx, tx, false)
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
-		return
-	}
-	previous, previousErr := queries.GetImmediateReset(ctx, new(eventKey))
-	if previousErr == nil {
-		if previous.RequestHash != requestHash {
-			resource.Fail(r.Context(), w, fail(409, "idempotency_conflict", "该幂等键已用于不同的额度重置请求"))
-			return
-		}
-		if err = tx.Commit(ctx); err != nil {
-			resource.Fail(r.Context(), w, err)
-			return
-		}
-		resource.JSON(r.Context(), w, http.StatusOK, map[string]any{"reset_count": previous.ResetCount})
-		return
-	}
-	if !errors.Is(previousErr, pgx.ErrNoRows) {
-		resource.Fail(r.Context(), w, previousErr)
 		return
 	}
 	if !p.Enabled || p.Mode != "local" {
@@ -477,13 +443,12 @@ func (s *Service) resetQuotas(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, resource.Invalid("所选分组和成员中没有可重置的成员"))
 		return
 	}
+	eventPrefix := "admin-quota-reset:" + resource.ID() + ":"
 	metadata := map[string]any{
-		"request_hash":    requestHash,
-		"reset_count":     len(users),
-		"idempotency_key": in.IdempotencyKey,
-		"actor_user_id":   actor.ID,
+		"reset_count":   len(users),
+		"actor_user_id": actor.ID,
 	}
-	for index, userID := range users {
+	for _, userID := range users {
 		account, accountErr := s.ensureAccount(ctx, tx, userID, p)
 		if accountErr != nil {
 			resource.Fail(r.Context(), w, accountErr)
@@ -498,11 +463,7 @@ func (s *Service) resetQuotas(w http.ResponseWriter, r *http.Request) {
 			resource.Fail(r.Context(), w, err)
 			return
 		}
-		userEvent := eventKey + ":" + userID
-		if index == 0 {
-			userEvent = eventKey
-		}
-		if err = ledger(ctx, tx, account.ID, "", userEvent, "reset", "other", "管理员立即重置额度", quota-account.Balance, "local", metadata); err != nil {
+		if err = ledger(ctx, tx, account.ID, "", eventPrefix+userID, "reset", "other", "管理员立即重置额度", quota-account.Balance, "local", metadata); err != nil {
 			resource.Fail(r.Context(), w, err)
 			return
 		}

@@ -202,7 +202,7 @@ flowchart TD
 | `PATCH /api/admin/v1/billing/settings/{section}` | 只保存价格、周期、模式或钱包连接中的一个配置块；显式枚举 section，携带修订号，冲突返回 409 |
 | `GET /api/admin/v1/billing/quotas` | 按组展开或搜索真实额度树、分组配置值、成员生效值、继承来源和直接所属分组 `group_ids` |
 | `PUT /api/admin/v1/billing/quotas` | 原子保存本次分组额度变更集合，省略值表示不变，`null` 恢复继承；返回影响人数和生效时间 |
-| `POST /api/admin/v1/billing/quotas/reset` | 按分组（含后代）和成员去重后立即重置当前额度；保留冻结积分，写重置流水与审计，并使用幂等键防止重复提交 |
+| `POST /api/admin/v1/billing/quotas/reset` | 单次请求内按分组（含后代）和成员去重后立即重置当前额度；保留冻结积分，写重置流水与审计。重复提交会再次重置 |
 | `GET /api/admin/v1/billing/accounts/{userID}` | 当期及历史周期、额度、余额、冻结额、下次刷新时间 |
 | `POST /api/admin/v1/billing/accounts/{userID}/adjustments` | 带幂等键、原因和有符号金额的当期积分调整 |
 | `GET /api/admin/v1/billing/entries` | 时间、用户、分组、类型、模式、流水类型筛选，稳定排序和服务端分页 |

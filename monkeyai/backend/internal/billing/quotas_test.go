@@ -14,6 +14,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/member"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type quotaTestGroupWriter struct{ member.GroupWriter }
@@ -239,8 +240,7 @@ func TestImmediateQuotaReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := walletAdmin(t, s, admin)
-	key := resource.ID()
-	input := map[string]any{"group_ids": []string{parent}, "user_ids": []string{explicit}, "idempotency_key": key}
+	input := map[string]any{"group_ids": []string{parent}, "user_ids": []string{explicit, explicit}}
 	var result struct {
 		Count int `json:"reset_count"`
 	}
@@ -263,23 +263,62 @@ func TestImmediateQuotaReset(t *testing.T) {
 	if err = s.pool.QueryRow(ctx, `SELECT count(*) FROM credit_ledger_entries WHERE entry_type='reset'`).Scan(&resets); err != nil || resets != 2 {
 		t.Fatalf("重置流水数量错误: %d %v", resets, err)
 	}
-	if err = json.Unmarshal(call("POST", "/billing/quotas/reset", input, 200), &result); err != nil || result.Count != 2 {
-		t.Fatalf("幂等重放响应错误: %+v %v", result, err)
+	if _, err = s.pool.Exec(ctx, "UPDATE credit_accounts SET balance=1 WHERE id=$1", explicitAccount.ID); err != nil {
+		t.Fatal(err)
 	}
-	if err = s.pool.QueryRow(ctx, `SELECT count(*) FROM credit_ledger_entries WHERE entry_type='reset'`).Scan(&resets); err != nil || resets != 2 {
-		t.Fatalf("幂等重放产生了重复流水: %d %v", resets, err)
+	call("POST", "/billing/quotas/reset", input, 200)
+	resetExplicit, err = s.Account(ctx, explicit)
+	if err != nil || resetExplicit.Balance != amountText("10000") {
+		t.Fatalf("重复提交应再次重置余额: %+v %v", resetExplicit, err)
 	}
-	call("POST", "/billing/quotas/reset", map[string]any{"group_ids": []string{}, "user_ids": []string{unselected}, "idempotency_key": key}, 409)
+	if err = s.pool.QueryRow(ctx, `SELECT count(DISTINCT event_key) FROM credit_ledger_entries WHERE entry_type='reset'`).Scan(&resets); err != nil || resets != 4 {
+		t.Fatalf("两次重置应生成四条独立流水: %d %v", resets, err)
+	}
 
 	rootResult := struct {
 		Count int `json:"reset_count"`
 	}{}
-	if err = json.Unmarshal(call("POST", "/billing/quotas/reset", map[string]any{"group_ids": []string{rootGroup}, "user_ids": []string{}, "idempotency_key": resource.ID()}, 200), &rootResult); err != nil || rootResult.Count != 3 {
+	if err = json.Unmarshal(call("POST", "/billing/quotas/reset", map[string]any{"group_ids": []string{rootGroup}, "user_ids": []string{}}, 200), &rootResult); err != nil || rootResult.Count != 3 {
 		t.Fatalf("根分组应重置全部成员: %+v %v", rootResult, err)
 	}
 	resetUnselected, err := s.Account(ctx, unselected)
 	if err != nil || resetUnselected.Balance != amountText("10000") {
 		t.Fatalf("根分组未重置成员: %+v %v", resetUnselected, err)
+	}
+}
+
+func TestImmediateQuotaResetSharedLocks(t *testing.T) {
+	s, admin, _ := fixture(t)
+	ctx := t.Context()
+	cfg := s.pool.Config()
+	cfg.ConnConfig.RuntimeParams["lock_timeout"] = "1s"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	other := NewService(pool)
+	other.now = s.now
+	call := walletAdmin(t, other, admin)
+
+	// 另一事务持有分组与策略的共享锁时，重置不应等待排他锁。
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err = sqlc.New(tx).ShareGroupsForReset(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.policy(ctx, tx, false); err != nil {
+		t.Fatal(err)
+	}
+	input := map[string]any{"group_ids": []string{}, "user_ids": []string{admin}, "idempotency_key": resource.ID()}
+	call("POST", "/billing/quotas/reset", input, 200)
+	call("POST", "/billing/quotas/reset", input, 200)
+	var count int
+	if err = s.pool.QueryRow(ctx, "SELECT count(*) FROM credit_ledger_entries WHERE entry_type='reset'").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("旧客户端重复使用同一个键也应执行两次重置: %d %v", count, err)
 	}
 }
 

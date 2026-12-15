@@ -648,8 +648,9 @@ FROM root
         LIMIT 1
     ) g ON TRUE;
 
--- name: LockGroupsForReset :execresult
-SELECT pg_advisory_xact_lock(741209);
+-- name: ShareGroupsForReset :exec
+-- 与分组写入互斥，允许不同账户的重置并行。
+SELECT pg_advisory_xact_lock_shared(741209);
 
 -- name: ResetTargetsExist :one
 SELECT
@@ -678,13 +679,6 @@ FROM users u
 JOIN selected_users selected ON selected.id = u.id
 WHERE u.deleted_at IS NULL
 ORDER BY u.id;
-
--- name: GetImmediateReset :one
-SELECT
-    COALESCE(metadata ->> 'request_hash', '')::text AS request_hash,
-    COALESCE((metadata ->> 'reset_count')::bigint, 0)::bigint AS reset_count
-FROM credit_ledger_entries
-WHERE event_key = $1;
 
 -- name: LockUser :one
 SELECT

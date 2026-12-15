@@ -761,26 +761,6 @@ func (q *Queries) GetAdjustment(ctx context.Context, eventKey *string) (GetAdjus
 	return i, err
 }
 
-const getImmediateReset = `-- name: GetImmediateReset :one
-SELECT
-    COALESCE(metadata ->> 'request_hash', '')::text AS request_hash,
-    COALESCE((metadata ->> 'reset_count')::bigint, 0)::bigint AS reset_count
-FROM credit_ledger_entries
-WHERE event_key = $1
-`
-
-type GetImmediateResetRow struct {
-	RequestHash string
-	ResetCount  int64
-}
-
-func (q *Queries) GetImmediateReset(ctx context.Context, eventKey *string) (GetImmediateResetRow, error) {
-	row := q.db.QueryRow(ctx, getImmediateReset, eventKey)
-	var i GetImmediateResetRow
-	err := row.Scan(&i.RequestHash, &i.ResetCount)
-	return i, err
-}
-
 const getPolicy = `-- name: GetPolicy :one
 SELECT
     id, key, value, schema_version, updated_by_user_id, created_at, updated_at, revision
@@ -1551,14 +1531,6 @@ func (q *Queries) LockComputeUser(ctx context.Context, id string) (LockComputeUs
 	return i, err
 }
 
-const lockGroupsForReset = `-- name: LockGroupsForReset :execresult
-SELECT pg_advisory_xact_lock(741209)
-`
-
-func (q *Queries) LockGroupsForReset(ctx context.Context) (pgconn.CommandTag, error) {
-	return q.db.Exec(ctx, lockGroupsForReset)
-}
-
 const lockPolicy = `-- name: LockPolicy :one
 SELECT
     id, key, value, schema_version, updated_by_user_id, created_at, updated_at, revision
@@ -2323,6 +2295,16 @@ func (q *Queries) SettlementStatus(ctx context.Context, id string) (SettlementSt
 	var i SettlementStatusRow
 	err := row.Scan(&i.Mode, &i.Status)
 	return i, err
+}
+
+const shareGroupsForReset = `-- name: ShareGroupsForReset :exec
+SELECT pg_advisory_xact_lock_shared(741209)
+`
+
+// 与分组写入互斥，允许不同账户的重置并行。
+func (q *Queries) ShareGroupsForReset(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, shareGroupsForReset)
+	return err
 }
 
 const sharePolicy = `-- name: SharePolicy :one

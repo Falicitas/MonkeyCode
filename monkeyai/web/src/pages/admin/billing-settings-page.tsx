@@ -129,7 +129,6 @@ export function BillingSettingsPage() {
     groupIds: [],
     userIds: [],
   })
-  const [resetRequestID, setResetRequestID] = useState("")
   const [mode, setMode] = useState("local")
   const [enabled, setEnabled] = useState(true)
   const [busy, setBusy] = useState("")
@@ -383,7 +382,6 @@ export function BillingSettingsPage() {
   const resetCurrentQuotas = async (event: FormEvent) => {
     event.preventDefault()
     if (
-      !resetRequestID ||
       (resetSelection.groupIds.length === 0 &&
         resetSelection.userIds.length === 0) ||
       busy
@@ -398,7 +396,6 @@ export function BillingSettingsPage() {
           body: JSON.stringify({
             group_ids: resetSelection.groupIds,
             user_ids: resetSelection.userIds,
-            idempotency_key: resetRequestID,
           }),
         }
       )
@@ -886,7 +883,6 @@ export function BillingSettingsPage() {
                           disabled={!!busy || !quotas}
                           onClick={() => {
                             setResetSelection({ groupIds: [], userIds: [] })
-                            setResetRequestID(crypto.randomUUID())
                             setResetDialogOpen(true)
                           }}
                         >
@@ -1072,10 +1068,7 @@ export function BillingSettingsPage() {
                 }))}
                 users={resetUsers}
                 value={resetSelection}
-                onValueChange={(value) => {
-                  setResetSelection(value)
-                  setResetRequestID(crypto.randomUUID())
-                }}
+                onValueChange={setResetSelection}
                 label={t("pages.billingSettings.quotaRefresh.resetTargets")}
                 placeholder={t(
                   "pages.billingSettings.quotaRefresh.resetPlaceholder"
