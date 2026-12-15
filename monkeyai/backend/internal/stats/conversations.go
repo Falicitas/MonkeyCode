@@ -3,12 +3,13 @@ package stats
 import (
 	"context"
 	"encoding/json"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/stats/sqlc"
@@ -40,7 +41,7 @@ func parseConversationFilter(r *http.Request) (conversationFilter, error) {
 	if value := strings.TrimSpace(q.Get("user_id")); value != "" {
 		var id pgtype.UUID
 		if err := id.Scan(value); err != nil || !id.Valid {
-			return f, resource.Invalid("用户 ID 无效")
+			return f, resource.Invalid("用户 ID 无效").WithCause(err)
 		}
 		f.params.UserID = &value
 	}
@@ -49,9 +50,9 @@ func parseConversationFilter(r *http.Request) (conversationFilter, error) {
 		var id pgtype.UUID
 		if err := id.Scan(f.params.TaskID); err != nil || !id.Valid {
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "parseConversationFilter", "error", err)
+				slog.With("error", err, "module", "stats").WarnContext(r.Context(), "解析会话筛选条件失败")
 			}
-			return f, resource.Invalid("task_id 无效")
+			return f, resource.Invalid("task_id 无效").WithCause(err)
 		}
 	}
 	for _, field := range []struct {
@@ -64,8 +65,8 @@ func parseConversationFilter(r *http.Request) (conversationFilter, error) {
 		if value := q.Get(field.name); value != "" {
 			at, err := time.Parse(time.RFC3339, value)
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "parseConversationFilter", "error", err)
-				return f, resource.Invalid(field.name + " 需使用带时区的 RFC3339 时间")
+				slog.With("error", err, "module", "stats").WarnContext(r.Context(), "解析会话筛选条件失败")
+				return f, resource.Invalid(field.name + " 需使用带时区的 RFC3339 时间").WithCause(err)
 			}
 			*field.target = &at
 		}
@@ -122,7 +123,7 @@ func (s *Service) taskConversationRows(ctx context.Context, params sqlc.ListConv
 	if err != nil {
 		return nil, err
 	}
-	defer rollbackStats(ctx, tx, "task_conversations")
+	defer rollbackStats(ctx, tx)
 	q := sqlc.New(tx)
 	if err := q.LockConversationTurns(ctx); err != nil {
 		return nil, err

@@ -40,7 +40,7 @@ func (s *Service) validClientRedirect(clientID, raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil || u.Host == "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "identity", "operation", "validClientRedirect", "error", err)
+			slog.With("error", err, "module", "identity").Warn("校验客户端重定向地址失败")
 		}
 		return false
 	}
@@ -54,7 +54,7 @@ func (s *Service) validClientRedirect(clientID, raw string) bool {
 	host, port, err := net.SplitHostPort(u.Host)
 	if err != nil || (host != "127.0.0.1" && host != "::1" && host != "localhost") {
 		if err != nil {
-			slog.Warn("操作失败", "module", "identity", "operation", "validClientRedirect", "error", err)
+			slog.With("error", err, "module", "identity").Warn("校验客户端重定向地址失败")
 		}
 		return false
 	}

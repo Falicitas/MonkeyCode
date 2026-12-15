@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 func newUsageCaptureForTest(path string, stream bool, body string) *usageCapture {
@@ -193,7 +195,7 @@ func TestUsageCapturePipeErrorLogsDetailWithoutResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture := &usageCapture{
-		logger: slog.New(slog.NewTextHandler(&logs, nil)),
+		logger: logging.WithRequestFields(slog.New(slog.NewTextHandler(&logs, nil))),
 		src:    io.NopCloser(strings.NewReader("private-upstream-response")),
 		ctx: usageCaptureContext{ctx: context.Background(), path: "/v1/responses", proxyCtx: &proxyContext{
 			target: Target{ModelID: "model-1"}, reservation: Reservation{ID: "transaction-1"},
@@ -208,7 +210,7 @@ func TestUsageCapturePipeErrorLogsDetailWithoutResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := logs.String()
-	if strings.Count(text, "write_usage_pipe") != 1 || !strings.Contains(text, "error.error_code=internal_error") || !strings.Contains(text, "用量解析器意外失败") || !strings.Contains(text, "transaction-1") || !strings.Contains(text, "model-1") || strings.Contains(text, "private-upstream-response") {
+	if strings.Count(text, "写入模型用量管道失败") != 1 || strings.Contains(text, "operation=") || strings.Contains(text, "error_code=") || !strings.Contains(text, "用量解析器意外失败") || !strings.Contains(text, "transaction-1") || !strings.Contains(text, "model-1") || strings.Contains(text, "private-upstream-response") {
 		t.Fatalf("管道错误日志缺少详情或泄漏响应: %s", text)
 	}
 }
@@ -245,7 +247,7 @@ type closeErrorReader struct {
 
 func (r closeErrorReader) Close() error { return r.err }
 
-func TestUsageCaptureUpstreamCloseDoesNotLogPrivateError(t *testing.T) {
+func TestUsageCapturePreservesUpstreamCloseError(t *testing.T) {
 	var logs bytes.Buffer
 	reader, writer := io.Pipe()
 	defer func() {
@@ -264,7 +266,7 @@ func TestUsageCaptureUpstreamCloseDoesNotLogPrivateError(t *testing.T) {
 		t.Fatalf("上游关闭错误未上抛: %v", err)
 	}
 	text := logs.String()
-	if !strings.Contains(text, "close_upstream_response") || strings.Contains(text, "private-upstream-response") {
-		t.Fatalf("上游关闭日志不安全: %s", text)
+	if !strings.Contains(text, "关闭模型上游响应失败") || !strings.Contains(text, upstreamErr.Error()) {
+		t.Fatalf("上游关闭日志缺少原因: %s", text)
 	}
 }

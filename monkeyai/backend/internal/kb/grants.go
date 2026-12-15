@@ -6,6 +6,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -75,7 +76,7 @@ func (s *Service) registerPersonalGrants(r chi.Router) {
 			err = resource.NotFound
 		}
 		if err == nil && r.Header.Get("If-Match") == "" {
-			err = &resource.Error{Status: 428, Code: "precondition_required", Message: "修改授权需要 If-Match"}
+			err = web.Reject(428, "precondition_required", "修改授权需要 If-Match")
 		}
 		if err == nil && r.Header.Get("If-Match") != fmt.Sprintf(`"%v"`, item["revision"]) {
 			err = resource.Conflict

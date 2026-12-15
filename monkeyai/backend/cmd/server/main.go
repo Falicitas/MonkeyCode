@@ -28,21 +28,21 @@ func mainCode() int {
 		}
 		return 0
 	}
-	level, err := config.ParseLogLevel(os.Args[1:])
+	level, format, err := config.ParseLogging(os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		config.PrintUsage(os.Stdout)
 		return 0
 	}
 	if err != nil {
 		if _, err := os.Stderr.WriteString("启动参数无效，请使用 --help 查看用法\n"); err != nil {
-			slog.Error("写入输出失败", "module", "main", "operation", "mainCode", "error", err)
+			slog.With("error", err, "module", "main").Error("写入输出失败")
 		}
 		return 2
 	}
-	logger := logging.New(os.Stdout, level)
+	logger := logging.NewWithFormat(os.Stdout, level, format)
 	slog.SetDefault(logger)
 	if err := run(logger); err != nil {
-		logger.Error("服务退出失败", "error", err)
+		logger.With("error", err).Error("服务退出失败")
 		return 1
 	}
 	return 0
@@ -59,10 +59,10 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	logger.Info("服务启动", "addr", cfg.Addr, "pprof_addr", cfg.PprofAddr)
+	logger.With("addr", cfg.Addr, "pprof_addr", cfg.PprofAddr).InfoContext(ctx, "服务启动")
 	if err := application.Run(ctx); err != nil {
 		return err
 	}
-	logger.Info("服务已停止")
+	logger.InfoContext(ctx, "服务已停止")
 	return nil
 }

@@ -1,15 +1,19 @@
 package kb
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -244,6 +248,21 @@ func TestKBMCPNotificationReturnsAccepted(t *testing.T) {
 	response := mcpTestRequest(`{"jsonrpc":"2.0","method":"notifications/initialized"}`, "valid-key", true)
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestKBMCPToolFailureLogsCause(t *testing.T) {
+	var logs bytes.Buffer
+	h := web.New(logging.New(&logs, slog.LevelWarn)).Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeMCPToolError(r.Context(), w, json.RawMessage("1"), web.Internal("internal_error").WithCause(errors.New("文档索引离线")))
+	}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/mcp", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "mcp_internal_error") || !strings.Contains(w.Body.String(), `"isError":true`) || strings.Contains(w.Body.String(), "文档索引离线") {
+		t.Fatalf("知识库工具响应异常：%d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(logs.String(), `"event":"kb.mcp.tool.failed"`) || !strings.Contains(logs.String(), "文档索引离线") {
+		t.Fatalf("知识库工具日志丢失底层错误：%s", logs.String())
 	}
 }
 

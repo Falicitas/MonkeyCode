@@ -23,7 +23,7 @@ func (s *Service) membersOverview(w http.ResponseWriter, r *http.Request, scope 
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollbackStats(ctx, tx, "members_overview")
+	defer rollbackStats(ctx, tx)
 	out, err := resource.DecodeObject(sqlc.New(tx).ReportingMembersOverview(ctx, sqlc.ReportingMembersOverviewParams{At: s.now().UTC(), VisibleUsers: scope.IDs()}))
 	if err != nil {
 		resource.Fail(r.Context(), w, err)

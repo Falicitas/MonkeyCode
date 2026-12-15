@@ -77,7 +77,7 @@ func assertControlProbeRecovers(t *testing.T, peer func(net.Conn) net.Conn) {
 	s := &Service{routes: map[target]*route{r.target: r}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	stop := make(chan struct{})
 	defer close(stop)
-	go s.probe(r, stop)
+	go s.probe(t.Context(), r, stop)
 	// 跨过首个 Ping 的超时点，再确认同一路由仍能续期。
 	firstWindowEnd := start.Add(controlSilenceLimit)
 	deadline := time.NewTimer(controlSilenceLimit + controlProbeInterval + 5*time.Second)
@@ -186,7 +186,7 @@ func TestMonitorReclaimsExpiredRouteWithoutWaitingForProbe(t *testing.T) {
 	}
 	stop := make(chan struct{})
 	defer close(stop)
-	go s.monitor(r, stop)
+	go s.monitor(t.Context(), r, stop)
 	select {
 	case <-control.CloseChan():
 	case <-time.After(8 * time.Second):

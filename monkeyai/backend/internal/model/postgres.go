@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"slices"
 
@@ -84,7 +83,7 @@ func (p *Postgres) Create(ctx context.Context, item Model) (Model, error) {
 	}
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "model.operation.error", "回滚创建模型事务失败", "module", "model", "operation", "Create", "model_id", item.ID, "error", err)
+			slog.With("error", err, "module", "model", "model_id", item.ID).ErrorContext(ctx, "回滚创建模型事务失败")
 		}
 	}()
 	advanced, err := json.Marshal(item.AdvancedConfig)
@@ -163,7 +162,7 @@ func (p *Postgres) update(ctx context.Context, item Model, ownership string) (Mo
 	}
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "model.operation.error", "回滚更新模型事务失败", "module", "model", "operation", "update", "model_id", item.ID, "error", err)
+			slog.With("error", err, "module", "model", "model_id", item.ID).ErrorContext(ctx, "回滚更新模型事务失败")
 		}
 	}()
 	advanced, err := json.Marshal(item.AdvancedConfig)
@@ -269,7 +268,7 @@ func (p *Postgres) delete(ctx context.Context, id, ownership, userID string) err
 	}
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "model.operation.error", "回滚删除模型事务失败", "module", "model", "operation", "delete", "model_id", id, "error", err)
+			slog.With("error", err, "module", "model", "model_id", id).ErrorContext(ctx, "回滚删除模型事务失败")
 		}
 	}()
 	if ownership == "user" {

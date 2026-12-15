@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"io"
 	"log/slog"
 	"regexp"
@@ -14,6 +13,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 	"uuid"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 )
 
 const maxMessage = 256 << 10
@@ -75,7 +76,7 @@ func object(data []byte) (map[string]json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err := value(decoder, 0); err != nil {
-		slog.Warn("操作失败", "module", "endpoint", "operation", "object", "error", err)
+		slog.With("error", err, "module", "endpoint").Warn("解析端点对象失败")
 		return nil, errInvalid
 	}
 	if _, err := decoder.Token(); err != io.EOF {
@@ -129,7 +130,7 @@ func value(d *json.Decoder, depth int) error {
 	end, err := d.Token()
 	if err != nil || (delim == '{' && end != json.Delim('}')) || (delim == '[' && end != json.Delim(']')) {
 		if err != nil {
-			slog.Warn("操作失败", "module", "endpoint", "operation", "value", "error", err)
+			slog.With("error", err, "module", "endpoint").Warn("解析端点字段失败")
 		}
 		return errInvalid
 	}
@@ -165,7 +166,7 @@ func hello(data []byte) (Hello, error) {
 	fields, err := object(data)
 	if err != nil || len(data) > 4096 || reserved(fields) || decode(fields, &h, "type", "protocol_versions", "machine_id") != nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "endpoint", "operation", "hello", "error", err)
+			slog.With("error", err, "module", "endpoint").Warn("解析端点握手消息失败")
 		}
 		return h, errInvalid
 	}
@@ -187,7 +188,7 @@ func hello(data []byte) (Hello, error) {
 	profile, err := object(fields["profile"])
 	if err != nil || decode(profile, &h.Profile, "device_name", "platform", "os_version", "arch", "client_version") != nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "endpoint", "operation", "hello", "error", err)
+			slog.With("error", err, "module", "endpoint").Warn("解析端点握手消息失败")
 		}
 		return h, errInvalid
 	}
@@ -206,7 +207,7 @@ func message(data []byte) (Message, error) {
 	fields, err := object(data)
 	if err != nil || reserved(fields) || decode(fields, &m, "type", "message_id", "target", "method", "reply_to", "payload") != nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "endpoint", "operation", "message", "error", err)
+			slog.With("error", err, "module", "endpoint").Warn("解析端点消息失败")
 		}
 		return m, errInvalid
 	}
@@ -219,7 +220,7 @@ func message(data []byte) (Message, error) {
 		return m, errInvalid
 	}
 	if _, err := object(m.Payload); err != nil {
-		slog.Warn("操作失败", "module", "endpoint", "operation", "message", "error", err)
+		slog.With("error", err, "module", "endpoint").Warn("解析端点消息失败")
 		return m, errInvalid
 	}
 	switch m.Type {

@@ -18,16 +18,16 @@ func decodeDocumentRequest(w http.ResponseWriter, r *http.Request, input *Docume
 	if err != nil {
 		var oversized *http.MaxBytesError
 		if errors.As(err, &oversized) {
-			return &resource.Error{Status: http.StatusRequestEntityTooLarge, Code: "payload_too_large", Message: "文档请求体不能超过 100 MiB"}
+			return resource.Error{Status: http.StatusRequestEntityTooLarge, Code: "payload_too_large", Message: "文档请求体不能超过 100 MiB"}.WithCause(err)
 		}
-		return resource.InvalidCode("invalid_json", "请求格式无效")
+		return resource.InvalidCode("invalid_json", "请求格式无效").WithCause(err)
 	}
 	body = bytes.TrimSpace(body)
 	if len(body) == 0 || body[0] != '{' {
 		return resource.InvalidCode("invalid_json", "请求必须为 JSON 对象")
 	}
 	if err := json.Unmarshal(body, input); err != nil {
-		return resource.InvalidCode("invalid_json", "请求格式无效")
+		return resource.InvalidCode("invalid_json", "请求格式无效").WithCause(err)
 	}
 	return nil
 }

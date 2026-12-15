@@ -8,8 +8,6 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp/sqlc"
@@ -110,8 +108,8 @@ func (s *Service) validateConnector(ctx context.Context, tx pgx.Tx, in, old reso
 			return resource.InvalidCode("mcp_proxy_unavailable", "系统代理不可用")
 		}
 		if _, err := s.proxies.ProxyURL(ctx, id); err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "validateConnector", "error", err)
-			return resource.InvalidCode("mcp_proxy_unavailable", "系统代理不存在")
+			slog.With("error", err, "module", "mcp").WarnContext(ctx, "校验连接器失败")
+			return resource.InvalidCode("mcp_proxy_unavailable", "系统代理不存在").WithCause(err)
 		}
 	}
 	mode, method := in.String("authorization_mode"), in.String("authorization_method")
@@ -317,9 +315,9 @@ func (s *Service) updateTool(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := resource.Decode(w, r, &in); err != nil || in.Enabled == nil || in.Credits < 0 || len(in.Name) > 256 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "mcp", "operation", "updateTool", "error", err)
+			slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "更新工具失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("工具配置无效"))
+		resource.Fail(r.Context(), w, resource.Invalid("工具配置无效").WithCause(err))
 		return
 	}
 	tx, err := s.Store.Pool.Begin(r.Context())
@@ -327,7 +325,7 @@ func (s *Service) updateTool(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollbackMCP(r.Context(), tx, chi.URLParam(r, "id"), "", "update_tool")
+	defer rollbackMCP(r.Context(), tx, chi.URLParam(r, "id"), "")
 	var mode string
 	mode, err = sqlc.New(tx).GetAuthorizationMode(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
@@ -387,8 +385,8 @@ func (s *Service) updateTool(w http.ResponseWriter, r *http.Request) {
 	resource.JSON(r.Context(), w, 200, o)
 }
 
-func rollbackMCP(ctx context.Context, tx pgx.Tx, connectorID, credentialID, operation string) {
+func rollbackMCP(ctx context.Context, tx pgx.Tx, connectorID, credentialID string) {
 	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "回滚 MCP 事务失败", "module", "mcp", "operation", "rollbackMCP", "operation", operation, "connector_id", connectorID, "credential_id", credentialID, "failure", err)
+		slog.With("error", err, "module", "mcp", "connector_id", connectorID, "credential_id", credentialID).WarnContext(ctx, "回滚 MCP 事务失败")
 	}
 }

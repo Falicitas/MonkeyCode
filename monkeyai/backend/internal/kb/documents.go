@@ -331,7 +331,7 @@ func (s *Service) createDocument(ctx context.Context, actor string, input Docume
 			return nil, existingErr
 		}
 		if _, _, _, err = s.storage.(ImportStorage).OriginalInfo(ctx, c.Key); err != nil {
-			return nil, resource.Invalid("原文件不存在，请重新上传")
+			return nil, resource.Invalid("原文件不存在，请重新上传").WithCause(err)
 		}
 		if _, err = validateImportText([]byte(input.Content)); err != nil {
 			return nil, err

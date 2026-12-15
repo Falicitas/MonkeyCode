@@ -46,7 +46,7 @@ func transformDocumentImages(content, kind string, describe func([]byte, string)
 		}
 		data, err := base64.StdEncoding.Strict().DecodeString(encoded)
 		if err != nil {
-			return "", resource.Invalid("内嵌图片 Base64 无效")
+			return "", resource.Invalid("内嵌图片 Base64 无效").WithCause(err)
 		}
 		_, mime, err := readContentImage(data)
 		if err != nil {
@@ -147,7 +147,7 @@ func replaceSVGImages(content string, describe func(string) (string, error)) (st
 			break
 		}
 		if err != nil {
-			return "", resource.Invalid("SVG 文档格式无效")
+			return "", resource.Invalid("SVG 文档格式无效").WithCause(err)
 		}
 		element, ok := token.(xml.StartElement)
 		if !ok || element.Name.Local != "image" {
@@ -162,7 +162,7 @@ func replaceSVGImages(content string, describe func(string) (string, error)) (st
 				return "", err
 			}
 			if err = decoder.Skip(); err != nil {
-				return "", resource.Invalid("SVG 图片元素格式无效")
+				return "", resource.Invalid("SVG 图片元素格式无效").WithCause(err)
 			}
 			out.WriteString(content[last:start])
 			out.WriteString("<text>" + html.EscapeString("[图片描述："+value+"]") + "</text>")

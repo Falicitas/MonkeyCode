@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 func TestBaizhiyunOIDC(t *testing.T) {
@@ -280,10 +282,37 @@ func TestBaizhiyunEmailBinding(t *testing.T) {
 	}
 }
 
+func TestExchangeIgnoresNonStringDiagnosticsWithValidToken(t *testing.T) {
+	for _, extra := range []string{`"error":false`, `"error":0`, `"error":{"code":0},"error_description":[]`} {
+		t.Run(extra, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/token" {
+					fmt.Fprintf(w, `{"access_token":"valid-token",%s}`, extra)
+					return
+				}
+				if r.Header.Get("Authorization") != "Bearer valid-token" {
+					t.Error("未携带上游令牌")
+				}
+				fmt.Fprint(w, `{"sub":"user-1","email":"test@example.test"}`)
+			}))
+			defer upstream.Close()
+			s := NewService(nil, nil, "https://monkeyai.example")
+			profile, err := s.exchangeUpstream(t.Context(), OAuthConnection{Provider: "oidc", AuthorizationURL: upstream.URL, TokenURL: upstream.URL + "/token", UserInfoURL: upstream.URL + "/profile"}, "code")
+			if err != nil || profile.Subject != "user-1" {
+				t.Fatalf("令牌有效时应继续读取用户信息: %v", err)
+			}
+		})
+	}
+}
+
 func TestExchangeUpstreamDoesNotExposeTokenResponse(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
-		if _, err := w.Write([]byte(`{"access_token":"private-token","password":"private-password"}`)); err != nil {
+		if _, err := w.Write([]byte(`{"error":"invalid_grant","error_description":"授权过期","access_token":"private-token","password":"private-password"}`)); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -291,6 +320,9 @@ func TestExchangeUpstreamDoesNotExposeTokenResponse(t *testing.T) {
 	s := NewService(nil, nil, "https://monkeyai.example")
 	connection := OAuthConnection{Provider: "oidc", AuthorizationURL: upstream.URL, TokenURL: upstream.URL, UserInfoURL: upstream.URL}
 	_, err := s.exchangeUpstream(t.Context(), connection, "code")
+	if !strings.Contains(logs.String(), "授权过期") || strings.Contains(logs.String(), "private-") {
+		t.Fatal(logs.String())
+	}
 	if err == nil || !strings.Contains(err.Error(), "HTTP 401") || strings.Contains(err.Error(), "private-") {
 		t.Fatalf("上游敏感响应不得出现在错误中: %v", err)
 	}
@@ -302,9 +334,7 @@ func (f upstreamTransport) RoundTrip(r *http.Request) (*http.Response, error) { 
 
 func TestUpstreamFailureLogPreservesOriginalError(t *testing.T) {
 	var output bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logger := slog.New(slog.NewTextHandler(&output, nil))
 
 	s := NewService(nil, nil, "https://monkeyai.example")
 	connection := OAuthConnection{
@@ -315,9 +345,9 @@ func TestUpstreamFailureLogPreservesOriginalError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "private-authorize") {
 		t.Fatalf("测试应覆盖包含凭据 URL 的解析错误: %v", err)
 	}
-	logUpstreamFailure(t.Context(), "构造上游授权地址", "connection-1", err)
-	if !strings.Contains(output.String(), "invalid_upstream_url") || !strings.Contains(output.String(), "private-authorize") {
-		t.Fatalf("授权地址错误日志泄露凭据: %s", output.String())
+	logger.ErrorContext(t.Context(), "构造上游授权地址失败", upstreamFailureAttrs(err))
+	if !strings.Contains(output.String(), "invalid_upstream_url") || !strings.Contains(output.String(), "invalid URL escape") || strings.Contains(output.String(), "private-authorize") {
+		t.Fatalf("授权地址错误缺少分类或原始原因: %s", output.String())
 	}
 
 	for _, stage := range []string{"token", "userinfo"} {
@@ -333,15 +363,16 @@ func TestUpstreamFailureLogPreservesOriginalError(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "private-") {
 				t.Fatalf("测试应覆盖包含凭据的外部传输错误: %v", err)
 			}
-			logUpstreamFailure(t.Context(), "交换上游身份", "connection-1", err)
-			if !strings.Contains(output.String(), "reason=request_failed") || !strings.Contains(output.String(), "private-") {
-				t.Fatalf("上游传输错误日志泄露凭据: %s", output.String())
+			logger.ErrorContext(t.Context(), "交换上游身份失败", upstreamFailureAttrs(err, "private-code"))
+			if !strings.Contains(output.String(), "reason=request_failed") || !strings.Contains(output.String(), "transport failure") || strings.Contains(output.String(), "private-") {
+				t.Fatalf("上游传输错误缺少分类或原始原因: %s", output.String())
 			}
 		})
 	}
 
 	output.Reset()
-	logUpstreamFailure(t.Context(), "交换上游身份", "connection-1", &upstreamHTTPError{operation: "交换上游令牌", status: http.StatusUnauthorized})
+	err = &upstreamHTTPError{operation: "交换上游令牌", status: http.StatusUnauthorized}
+	logger.ErrorContext(t.Context(), "交换上游身份失败", upstreamFailureAttrs(err))
 	if !strings.Contains(output.String(), "status=401") || strings.Contains(output.String(), "private-") {
 		t.Fatalf("上游状态码日志不安全: %s", output.String())
 	}
@@ -384,12 +415,12 @@ func TestUpstreamResponseCloseLogsOriginalError(t *testing.T) {
 	if _, err := s.exchangeUpstream(t.Context(), connection, "code"); err != nil {
 		t.Fatal(err)
 	}
-	for _, operation := range []string{"read_oidc_metadata", "exchange_token", "read_userinfo"} {
-		if !strings.Contains(output.String(), operation) {
-			t.Errorf("缺少 %s 的关闭失败日志: %s", operation, output.String())
+	for _, stage := range []string{"读取 OIDC 元数据", "交换上游令牌", "读取上游用户"} {
+		if !strings.Contains(output.String(), "关闭上游响应失败："+stage) {
+			t.Errorf("缺少 %s 的关闭失败日志: %s", stage, output.String())
 		}
 	}
-	if strings.Count(output.String(), "关闭上游响应失败") != 3 || !strings.Contains(output.String(), "private-close-token") {
+	if strings.Count(output.String(), "关闭上游响应失败") != 3 || strings.Contains(output.String(), "private-close-token") || !strings.Contains(output.String(), "access_token=[REDACTED]") {
 		t.Fatalf("关闭失败日志缺失或泄露凭据: %s", output.String())
 	}
 

@@ -5,31 +5,34 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
-	"runtime"
 	"sync"
-	"time"
 
-	"github.com/go-chi/chi/v5"
 	"go.opentelemetry.io/otel/trace"
 )
 
 type contextKey struct{}
 
 type observation struct {
-	mu                           sync.Mutex
-	id                           string
-	fields                       map[string]slog.Attr
-	diagnosed, expected, aborted bool
-	finished                     bool
-	responseCode                 string
-	logger                       *slog.Logger
+	mu       sync.Mutex
+	id       string
+	fields   []slog.Attr
+	expected bool
+	response responseLog
+	logger   *slog.Logger
 }
 
 func newObservation() *observation {
 	var id [16]byte
 	// crypto/rand.Read terminates the process if the system RNG fails.
 	_, _ = rand.Read(id[:])
-	return &observation{id: hex.EncodeToString(id[:]), fields: make(map[string]slog.Attr)}
+	return &observation{id: hex.EncodeToString(id[:])}
+}
+
+// JobContext 为每次后台轮询单独绑定标识，不污染并发任务的父上下文。
+func JobContext(ctx context.Context, jobID, modelID, transactionID string) context.Context {
+	ctx = context.WithValue(ctx, contextKey{}, newObservation())
+	Bind(ctx, slog.String("job_id", jobID), slog.String("model_id", modelID), slog.String("transaction_id", transactionID))
+	return ctx
 }
 
 func RequestID(ctx context.Context) string {
@@ -39,29 +42,41 @@ func RequestID(ctx context.Context) string {
 	return ""
 }
 
-// Bind adds safe association fields to the current request, including work that
-// continues with context.WithoutCancel. It never retains request or body data.
+// Bind 绑定请求和异步任务的关联字段，不允许覆盖入口路径和链路标识。
 func Bind(ctx context.Context, attrs ...slog.Attr) {
 	if state, ok := ctx.Value(contextKey{}).(*observation); ok {
 		state.mu.Lock()
 		defer state.mu.Unlock()
 		for _, a := range attrs {
-			if a.Key == "request_id" || a.Key == "trace_id" || a.Key == "span_id" {
+			switch a.Key {
+			case "request_id", "trace_id", "span_id", "path", "route":
 				continue
 			}
-			if a = safeAttr(a); !a.Equal(slog.Attr{}) {
-				state.fields[a.Key] = a
+			if i := state.fieldIndex(a.Key); i >= 0 {
+				state.fields[i] = a
+			} else {
+				state.fields = append(state.fields, a)
 			}
 		}
 	}
+}
+
+func (state *observation) fieldIndex(key string) int {
+	for i, a := range state.fields {
+		if a.Key == key {
+			return i
+		}
+	}
+	return -1
 }
 
 func ContextField(ctx context.Context, key string) (slog.Attr, bool) {
 	if state, ok := ctx.Value(contextKey{}).(*observation); ok {
 		state.mu.Lock()
 		defer state.mu.Unlock()
-		a, found := state.fields[key]
-		return a, found
+		if i := state.fieldIndex(key); i >= 0 {
+			return state.fields[i], true
+		}
 	}
 	return slog.Attr{}, false
 }
@@ -83,102 +98,24 @@ func IsExpected(ctx context.Context) bool {
 	return false
 }
 
-func OwnDiagnostic(ctx context.Context) {
-	if state, ok := ctx.Value(contextKey{}).(*observation); ok {
-		state.mu.Lock()
-		state.diagnosed = true
-		state.mu.Unlock()
+func FromContext(ctx context.Context) *slog.Logger {
+	if state, ok := ctx.Value(contextKey{}).(*observation); ok && state.logger != nil {
+		return state.logger
 	}
-}
-
-func Diagnosed(ctx context.Context) bool {
-	if state, ok := ctx.Value(contextKey{}).(*observation); ok {
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		return state.diagnosed
-	}
-	return false
-}
-
-// Event keeps existing fixed messages while normalizing attributes even for
-// caller-supplied handlers that do not use the shared safety layer.
-func Event(ctx context.Context, logger *slog.Logger, level slog.Level, event, message string, args ...any) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if event == "identity.request.failed" || event == "apikey.request.failed" || event == "mcp.request.failed" {
-		OwnDiagnostic(ctx)
-	}
-	if !logger.Enabled(ctx, level) {
-		return
-	}
-	record := slog.NewRecord(time.Now(), level, message, 0)
-	record.Add(args...)
-	attrs := []slog.Attr{slog.String("event", event)}
-	record.Attrs(func(a slog.Attr) bool {
-		if a = safeAttr(a); !a.Equal(slog.Attr{}) {
-			attrs = append(attrs, a)
-		}
-		return true
-	})
-	var pc [1]uintptr
-	runtime.Callers(2, pc[:])
-	clean := slog.NewRecord(record.Time, level, message, pc[0])
-	clean.AddAttrs(mergeAttrs(attrs)...)
-	handle(ctx, logger, clean)
-}
-
-func syncRoute(ctx context.Context) {
-	if state, ok := ctx.Value(contextKey{}).(*observation); ok {
-		state.mu.Lock()
-		defer state.mu.Unlock()
-		if !state.finished {
-			if rc := chi.RouteContext(ctx); rc != nil && rc.RoutePattern() != "" {
-				state.fields["route"] = safeAttr(slog.String("route", rc.RoutePattern()))
-			}
-		}
-	}
-}
-
-func Diagnostic(ctx context.Context, logger *slog.Logger, level slog.Level, event string, err error, attrs ...slog.Attr) {
-	syncRoute(ctx)
-	if state, ok := ctx.Value(contextKey{}).(*observation); ok {
-		state.mu.Lock()
-		state.diagnosed = true
-		state.mu.Unlock()
-	}
-	attrs = append(attrs, slog.String("event", event))
-	attrs = append(attrs, ErrorAttrs(err)...)
-	if !logger.Enabled(ctx, level) {
-		return
-	}
-	var pc [1]uintptr
-	runtime.Callers(2, pc[:])
-	record := slog.NewRecord(time.Now(), level, "操作诊断", pc[0])
-	clean := make([]slog.Attr, 0, len(attrs))
-	for _, a := range attrs {
-		if a = safeAttr(a); !a.Equal(slog.Attr{}) {
-			clean = append(clean, a)
-		}
-	}
-	record.AddAttrs(mergeAttrs(clean)...)
-	handle(ctx, logger, record)
+	return slog.Default()
 }
 
 func contextAttrs(ctx context.Context) []slog.Attr {
-	state, ok := ctx.Value(contextKey{}).(*observation)
-	if !ok {
-		return nil
+	var attrs []slog.Attr
+	if state, ok := ctx.Value(contextKey{}).(*observation); ok {
+		state.mu.Lock()
+		attrs = make([]slog.Attr, 0, len(state.fields)+2)
+		attrs = append(attrs, state.fields...)
+		attrs = append(attrs, slog.String("request_id", state.id))
+		state.mu.Unlock()
 	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	attrs := make([]slog.Attr, 0, len(state.fields)+1)
-	for _, a := range state.fields {
-		attrs = append(attrs, a)
-	}
-	attrs = append(attrs, slog.String("request_id", state.id))
 	if span := trace.SpanContextFromContext(ctx); span.IsValid() {
-		attrs = append(attrs, slog.String("trace_id", span.TraceID().String()), slog.String("span_id", span.SpanID().String()))
+		attrs = append(attrs, slog.String("trace_id", span.TraceID().String()))
 	}
 	return attrs
 }

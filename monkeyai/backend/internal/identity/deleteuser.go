@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -38,7 +37,7 @@ func (s *Service) deleteUser(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, pgx.ErrNoRows):
 		writeError(ctx, w, http.StatusNotFound, "user_not_found", "用户不存在")
 	default:
-		logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "删除用户失败", "module", "identity", "operation", "deleteUser", "user_id", userID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", userID).ErrorContext(ctx, "删除用户失败")
 		writeError(ctx, w, http.StatusInternalServerError, "server_error", "删除用户失败")
 	}
 }

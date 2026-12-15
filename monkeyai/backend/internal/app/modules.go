@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"sync"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/extension"
@@ -42,9 +41,4 @@ func runModules(ctx context.Context, modules []extension.Module) <-chan struct{}
 	}
 	go func() { group.Wait(); close(done) }()
 	return done
-}
-func logModuleClose(modules []extension.Module) {
-	if err := closeModules(modules); err != nil {
-		slog.Error("关闭宿主扩展失败", "error", err)
-	}
 }

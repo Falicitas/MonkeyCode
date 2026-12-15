@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -12,6 +13,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
@@ -50,28 +54,28 @@ func (s *Service) RegisterGateway(router chi.Router, keys KeyAuthenticator, bill
 			provided, err := url.Parse(origin)
 			public, publicErr := url.Parse(s.PublicURL)
 			if publicErr != nil {
-				slog.Warn("操作失败", "module", "mcp", "operation", "RegisterGateway", "error", publicErr)
-				logging.Event(r.Context(), slog.Default(), slog.LevelError, "mcp.operation.error", "MCP 公共地址配置无效", "module", "mcp", "operation", "RegisterGateway", "operation", "origin_check", "failure_reason", "invalid_public_url")
+				slog.With("error", publicErr, "module", "mcp").WarnContext(r.Context(), "处理网关请求失败")
+				slog.With("module", "mcp", "failure_reason", "invalid_public_url").ErrorContext(r.Context(), "MCP 公共地址配置无效")
 			}
 			if err != nil || publicErr != nil || public == nil || provided.User != nil || provided.Path != "" || provided.RawQuery != "" || provided.Fragment != "" || !strings.EqualFold(provided.Scheme, public.Scheme) || !strings.EqualFold(provided.Host, public.Host) {
 				if publicErr != nil {
-					slog.Warn("操作失败", "module", "mcp", "operation", "RegisterGateway", "error", publicErr)
+					slog.With("error", publicErr, "module", "mcp").WarnContext(r.Context(), "处理网关请求失败")
 				}
-				rpcFail(r.Context(), w, nil, &resource.Error{Status: 403, Code: "invalid_origin", Message: "请求来源不被允许"})
+				rpcFail(r.Context(), w, nil, web.Reject(403, "invalid_origin", "请求来源不被允许").WithCause(errors.Join(err, publicErr)))
 				return
 			}
 		}
 		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="mcp"`)
-			rpcFail(r.Context(), w, nil, &resource.Error{Status: 401, Code: "invalid_key", Message: "缺少 MCP 调用密钥"})
+			rpcFail(r.Context(), w, nil, web.Reject(401, "invalid_key", "缺少 MCP 调用密钥"))
 			return
 		}
 		user, err := keys.Authenticate(r.Context(), strings.TrimSpace(token), "mcp:invoke")
 		if err != nil {
-			slog.Warn("操作失败", "module", "mcp", "operation", "RegisterGateway", "error", err)
+			slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "处理网关请求失败")
 			w.Header().Set("WWW-Authenticate", `Bearer realm="mcp", error="invalid_token"`)
-			rpcFail(r.Context(), w, nil, &resource.Error{Status: 401, Code: "invalid_key", Message: "MCP 调用密钥无效或权限不足"})
+			rpcFail(r.Context(), w, nil, resource.Error{Status: 401, Code: "invalid_key", Message: "MCP 调用密钥无效或权限不足"}.WithCause(err))
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -82,13 +86,13 @@ func (s *Service) RegisterGateway(router chi.Router, keys KeyAuthenticator, bill
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || media != "application/json" {
 			if err != nil {
-				slog.Warn("操作失败", "module", "mcp", "operation", "RegisterGateway", "error", err)
+				slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "处理网关请求失败")
 			}
-			rpcFail(r.Context(), w, nil, &resource.Error{Status: 415, Code: "invalid_content_type", Message: "请求须使用 application/json"})
+			rpcFail(r.Context(), w, nil, web.Reject(415, "invalid_content_type", "请求须使用 application/json").WithCause(err))
 			return
 		}
 		if version := r.Header.Get("MCP-Protocol-Version"); version != "" && !supportedVersion(version) {
-			rpcFail(r.Context(), w, nil, &resource.Error{Status: 400, Code: "unsupported_protocol", Message: "MCP 协议版本不支持"})
+			rpcFail(r.Context(), w, nil, web.Reject(400, "unsupported_protocol", "MCP 协议版本不支持"))
 			return
 		}
 		in, ok := readRequest(w, r)
@@ -198,7 +202,7 @@ func (s *Service) setCallDuration(ctx context.Context, id string, duration int64
 		return
 	}
 	if err := sqlc.New(s.Store.Pool).UpdateToolCallDuration(ctx, sqlc.UpdateToolCallDurationParams{DurationMs: int32(duration), ID: id}); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "记录 MCP 工具调用耗时失败", "module", "mcp", "operation", "setCallDuration", "transaction_id", id, "error", err)
+		slog.With("error", err, "module", "mcp", "transaction_id", id).WarnContext(ctx, "记录 MCP 工具调用耗时失败")
 	}
 }
 
@@ -241,7 +245,7 @@ func (s *Service) invoke(w http.ResponseWriter, r *http.Request, in request, con
 	_, objectArguments := arguments.(map[string]any)
 	if err != nil || name == "" || (hasArguments && !objectArguments) {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "mcp", "operation", "invoke", "error", err)
+			slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "调用连接器工具失败")
 		}
 		rpcReply(r.Context(), w, 200, in.ID, nil, &rpcError{Code: -32602, Message: "工具参数无效"})
 		return
@@ -277,15 +281,16 @@ func (s *Service) invoke(w http.ResponseWriter, r *http.Request, in request, con
 	}
 	h, err := s.clientFor(r.Context(), connector)
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "mcp", "operation", "invoke", "error", err)
-		rpcFail(r.Context(), w, in.ID, &resource.Error{Status: 502, Code: "mcp_connect_failed", Message: "系统代理不可用"})
+		slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "调用连接器工具失败")
+		rpcFail(r.Context(), w, in.ID, resource.Error{Status: 502, Code: "mcp_connect_failed", Message: "系统代理不可用"}.WithCause(err))
 		return
 	}
 	setConnectorTimeout(h, connector.Int("timeout_ms"))
+	logging.Bind(r.Context(), slog.String("connector_id", connector.String("id")))
 	remote, err := openRemoteWithClient(r.Context(), connector.String("url"), headers, h)
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "mcp.operation.warn", "连接 MCP 上游失败", "module", "mcp", "operation", "invoke", "connector_id", connector.String("id"), "credential_id", credential.String("id"), "operation", "connect", "failure", err)
-		rpcFail(r.Context(), w, in.ID, &resource.Error{Status: 502, Code: "mcp_connect_failed", Message: "工具上游连接失败"})
+		slog.With("error", err, "module", "mcp", "connector_id", connector.String("id"), "credential_id", credential.String("id")).WarnContext(r.Context(), "连接 MCP 上游失败")
+		rpcFail(r.Context(), w, in.ID, resource.Error{Status: 502, Code: "mcp_connect_failed", Message: "工具上游连接失败"}.WithCause(err))
 		return
 	}
 	defer remote.close()
@@ -294,12 +299,13 @@ func (s *Service) invoke(w http.ResponseWriter, r *http.Request, in request, con
 		rpcFail(r.Context(), w, in.ID, err)
 		return
 	}
+	logging.Bind(r.Context(), slog.String("transaction_id", id))
 	w.Header().Set("X-Billing-Transaction-ID", id)
 	if err = billing.Start(r.Context(), id); err != nil {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
 		defer cancel()
 		if finishErr := billing.Finish(ctx, id, InvocationResult{Known: true, Result: "failed", ErrorCode: "mcp_not_started"}); finishErr != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "mcp.operation.error", "MCP 调用开始失败后结算失败", "module", "mcp", "operation", "invoke", "connector_id", connector.String("id"), "operation", "finish", "failure", finishErr)
+			slog.With("error", finishErr, "module", "mcp", "connector_id", connector.String("id")).ErrorContext(ctx, "MCP 调用开始失败后结算失败")
 			w.Header().Set("X-Billing-Status", "pending")
 		}
 		rpcFail(r.Context(), w, in.ID, err)
@@ -322,12 +328,28 @@ func (s *Service) invoke(w http.ResponseWriter, r *http.Request, in request, con
 			Content []json.RawMessage `json:"content"`
 			IsError bool              `json:"isError"`
 		}
-		if json.Unmarshal(result, &body) != nil || body.Content == nil {
+		if err := json.Unmarshal(result, &body); err != nil || body.Content == nil {
 			outcome.Known = false
 			outcome.Result = "failed"
 			outcome.ErrorCode = "mcp_invalid_result"
 			callErr = errors.New("MCP 工具结果无效")
+			if err != nil {
+				callErr = fmt.Errorf("MCP 工具结果无效: %w", err)
+			}
 		} else if body.IsError {
+			for _, item := range body.Content {
+				var part struct {
+					Type string
+					Text string
+				}
+				if err := json.Unmarshal(item, &part); err != nil {
+					slog.With("error", err).WarnContext(r.Context(), "解析工具错误失败")
+					continue
+				}
+				if part.Type == "text" {
+					slog.With("event", "upstream.failed", "module", "mcp", slog.GroupAttrs("", upstream.BodyAttrs([]byte(part.Text), remote.secrets()...)...)).WarnContext(r.Context(), "MCP 工具执行失败")
+				}
+			}
 			outcome.Result = "failed"
 			outcome.ErrorCode = "mcp_tool_error"
 		}
@@ -335,13 +357,13 @@ func (s *Service) invoke(w http.ResponseWriter, r *http.Request, in request, con
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
 	defer cancel()
 	if err = billing.Finish(ctx, id, outcome); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "mcp.operation.error", "MCP 调用结算失败", "module", "mcp", "operation", "invoke", "connector_id", connector.String("id"), "operation", "finish", "failure", err)
+		slog.With("error", err, "module", "mcp", "connector_id", connector.String("id")).ErrorContext(ctx, "MCP 调用结算失败")
 		w.Header().Set("X-Billing-Status", "pending")
 	}
 	s.setCallDuration(ctx, id, outcome.DurationMS)
 	if callErr != nil {
 		if rpc == nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "mcp.operation.warn", "MCP 工具调用失败", "module", "mcp", "operation", "invoke", "connector_id", connector.String("id"), "credential_id", credential.String("id"), "operation", "tools/call", "failure", callErr)
+			slog.With("error", callErr, "module", "mcp", "connector_id", connector.String("id"), "credential_id", credential.String("id")).WarnContext(r.Context(), "MCP 工具调用失败")
 		}
 		code := -32603
 		if rpc != nil {

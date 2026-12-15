@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/llmurl"
@@ -179,9 +180,10 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request, bodyLimit int6
 		web.NotFound(w, r)
 		return
 	}
-	logging.Bind(r.Context(), slog.String("route", r.URL.Path))
 	if ua := r.UserAgent(); !strings.Contains(ua, "ohmyagent") {
-		p.logRejectedUserAgent(r, ua)
+		if p.logger.Enabled(r.Context(), slog.LevelWarn) {
+			p.logger.With("event", "proxy.user_agent.rejected", "status", http.StatusUnauthorized, "user_agent", ua, "user_agent_missing", ua == "", "user_id", p.rejectedUserID(r), "client_ip", audit.ClientIP(r)).WarnContext(r.Context(), "模型代理拒绝请求：User-Agent 不含 ohmyagent")
+		}
 		web.HTTPError(w, r, http.StatusUnauthorized)
 		return
 	}
@@ -192,13 +194,13 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request, bodyLimit int6
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodyLimit))
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "proxy", "operation", "ServeHTTP", "error", err)
+		slog.With("error", err, "module", "proxy").WarnContext(r.Context(), "处理模型代理请求失败")
 		web.HTTPError(w, r, http.StatusBadRequest)
 		return
 	}
 	meta, err := readRequestMeta(body)
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "proxy", "operation", "ServeHTTP", "error", err)
+		slog.With("error", err, "module", "proxy").WarnContext(r.Context(), "处理模型代理请求失败")
 		web.HTTPError(w, r, http.StatusBadRequest)
 		return
 	}
@@ -211,7 +213,7 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request, bodyLimit int6
 		r.Header.Set("Accept-Encoding", encoding)
 	}
 	if p.resolver == nil {
-		logging.Event(r.Context(), p.logger, slog.LevelError, "proxy.operation.error", "模型代理未配置凭据解析器", "module", "proxy", "operation", "ServeHTTP")
+		p.logger.ErrorContext(r.Context(), "模型代理未配置凭据解析器")
 		web.HTTPError(w, r, http.StatusServiceUnavailable)
 		return
 	}
@@ -222,7 +224,7 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request, bodyLimit int6
 			resource.Fail(r.Context(), w, err)
 			return
 		}
-		logging.Event(r.Context(), p.logger, slog.LevelWarn, "proxy.operation.warn", "解析模型失败", "module", "proxy", "operation", "ServeHTTP", "error", err)
+		p.logger.With("error", err).WarnContext(r.Context(), "解析模型失败")
 		web.HTTPError(w, r, http.StatusUnauthorized)
 		return
 	}
@@ -230,17 +232,17 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request, bodyLimit int6
 		http.Error(w, web.Message(r.Context(), "model_protocol_mismatch", "模型协议与请求端点不匹配"), http.StatusBadRequest)
 		return
 	}
-	logging.Bind(r.Context(), slog.String("model_id", target.ModelID), slog.String("user_id", target.UserID), slog.String("operation", "proxy_request"))
+	logging.Bind(r.Context(), slog.String("model_id", target.ModelID), slog.String("user_id", target.UserID))
 	upstream, err := parseBaseURL(target.BaseURL)
 	if err != nil {
-		logging.Diagnostic(r.Context(), p.logger, slog.LevelError, "model.configuration.failed", err, slog.String("model_id", target.ModelID), slog.String("operation", "parse_base_url"))
+		p.logger.With("error", err, "event", "model.configuration.failed", slog.String("model_id", target.ModelID)).ErrorContext(r.Context(), "解析模型配置失败")
 		p.writeUpstreamFailure(w, r, target.ModelID, "")
 		return
 	}
 	if target.UpstreamModel != "" && target.UpstreamModel != meta.Model {
 		body, err = rewriteModel(body, target.UpstreamModel)
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "proxy", "operation", "ServeHTTP", "error", err)
+			slog.With("error", err, "module", "proxy").WarnContext(r.Context(), "处理模型代理请求失败")
 			web.HTTPError(w, r, http.StatusBadRequest)
 			return
 		}
@@ -293,22 +295,19 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request, bodyLimit int6
 	p.reverse.ServeHTTP(w, r.WithContext(netpolicy.WithModelOwner(ctx, target.OwnershipType)))
 }
 
-func (p *Proxy) logRejectedUserAgent(r *http.Request, ua string) {
-	if !p.logger.Enabled(r.Context(), slog.LevelWarn) {
-		return
+func (p *Proxy) rejectedUserID(r *http.Request) string {
+	key, ok := Credential(r)
+	if !ok || p.lookupRejectedUser == nil {
+		return ""
 	}
-	var userID string
-	if key, ok := Credential(r); ok && p.lookupRejectedUser != nil {
-		// 归属查询失败或超时不改变 401，也不触发模型解析和计费。
-		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-		defer cancel()
-		if id, err := p.lookupRejectedUser(ctx, key); err == nil {
-			userID = id
-		}
+	// 归属查询失败或超时不改变 401，也不触发模型解析和计费。
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	id, err := p.lookupRejectedUser(ctx, key)
+	if err != nil {
+		return ""
 	}
-	logging.Event(r.Context(), p.logger, slog.LevelWarn, "proxy.user_agent.rejected", "模型代理拒绝请求：User-Agent 不含 ohmyagent",
-		"route", r.URL.Path, "status", http.StatusUnauthorized, "user_agent", ua, "user_agent_missing", ua == "",
-		"user_id", userID, "client_ip", audit.ClientIP(r))
+	return id
 }
 
 func protocolForPath(requestPath string) string {
@@ -328,7 +327,7 @@ func rewriteModel(body []byte, upstreamModel string) ([]byte, error) {
 	request, _, err := rawObject(body)
 	if err != nil || request == nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "proxy", "operation", "rewriteModel", "error", err)
+			slog.With("error", err, "module", "proxy").Warn("改写模型名称失败")
 		}
 		return nil, errors.New("请求体必须是 JSON 对象")
 	}
@@ -343,7 +342,7 @@ func rewriteModel(body []byte, upstreamModel string) ([]byte, error) {
 func (p *Proxy) rewrite(r *httputil.ProxyRequest) {
 	ctx, ok := r.In.Context().Value(proxyContextKey{}).(*proxyContext)
 	if !ok || ctx == nil || ctx.upstream == nil {
-		logging.Event(r.In.Context(), p.logger, slog.LevelError, "proxy.operation.error", "模型代理上下文缺失", "module", "proxy", "operation", "rewrite")
+		p.logger.ErrorContext(r.In.Context(), "模型代理上下文缺失")
 		return
 	}
 	r.Out.URL.Scheme = ctx.upstream.Scheme
@@ -385,7 +384,10 @@ func (p *Proxy) errorHandler(w http.ResponseWriter, r *http.Request, err error) 
 		}
 		// 拒绝发生在发送请求前，零用量是已知的，不应保留待核对的冻结额度。
 		call := Call{Stream: pc.stream, Known: policyCode != "", Result: "failed", ErrorCode: code}
-		p.logCall(r.Context(), pc, call, err)
+		pc.logged.Do(func() {
+			level, attrs := pc.completionAttrs(r.Context(), call, err)
+			p.logger.With(slog.GroupAttrs("", attrs...)).Log(r.Context(), level, "模型调用完成")
+		})
 		p.finish(r.Context(), pc, call)
 	}
 	if errors.Is(err, netpolicy.ErrDenied) {
@@ -399,7 +401,7 @@ func (p *Proxy) writeUpstreamFailure(w http.ResponseWriter, r *http.Request, mod
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusBadGateway)
 	if _, writeErr := io.WriteString(w, web.Message(r.Context(), "upstream_connection_failed", upstreamFailureMessage)); writeErr != nil && r.Context().Err() == nil && !errors.Is(writeErr, io.ErrClosedPipe) {
-		logging.Event(r.Context(), p.logger, slog.LevelWarn, "proxy.operation.warn", "写入代理错误响应失败", "module", "proxy", "operation", "writeUpstreamFailure", "model_id", modelID, "transaction_id", transactionID, "operation", "write_error_response", "error", writeErr)
+		p.logger.With("error", writeErr, "model_id", modelID, "transaction_id", transactionID).WarnContext(r.Context(), "写入代理错误响应失败")
 	}
 }
 

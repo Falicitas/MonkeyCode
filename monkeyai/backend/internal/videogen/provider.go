@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 )
@@ -91,7 +93,7 @@ func submitProvider(ctx context.Context, client *http.Client, target proxy.Targe
 			endpoint = "/contents/generations/tasks"
 			var audio bool
 			if err := json.Unmarshal(input.Params["generate_audio"], &audio); err != nil {
-				slog.WarnContext(ctx, "操作失败", "module", "videogen", "operation", "submitProvider", "error", err)
+				slog.With("error", err, "module", "videogen").WarnContext(ctx, "提交上游视频任务失败")
 				return "", errors.New("视频音频开关无效")
 			}
 			request["generate_audio"] = audio
@@ -153,7 +155,11 @@ func submitProvider(ctx context.Context, client *http.Client, target proxy.Targe
 			StatusCode int `json:"status_code"`
 		} `json:"base_resp"`
 	}
-	if json.Unmarshal(content, &response) != nil || response.BaseResp.StatusCode != 0 {
+	if err := json.Unmarshal(content, &response); err != nil {
+		return "", fmt.Errorf("视频供应商受理响应无效: %w", err)
+	}
+	if response.BaseResp.StatusCode != 0 {
+		slog.With("event", "upstream.failed", "module", "videogen", "upstream_status", status, slog.GroupAttrs("", upstream.BusinessAttrs(content, target.APIKey)...)).WarnContext(ctx, "视频任务受理失败")
 		return "", errors.New("视频供应商受理响应无效")
 	}
 	id := response.ID
@@ -170,6 +176,7 @@ func submitProvider(ctx context.Context, client *http.Client, target proxy.Targe
 		}
 	}
 	if _, err := providerTaskPath(id); err != nil {
+		slog.With("event", "upstream.failed", "module", "videogen", "upstream_status", status, slog.GroupAttrs("", upstream.BusinessAttrs(content, target.APIKey)...)).WarnContext(ctx, "视频任务受理失败")
 		return "", err
 	}
 	return id, nil
@@ -231,7 +238,11 @@ func queryProvider(ctx context.Context, client *http.Client, target proxy.Target
 			StatusCode int `json:"status_code"`
 		} `json:"base_resp"`
 	}
-	if json.Unmarshal(content, &response) != nil || response.BaseResp.StatusCode != 0 {
+	if err := json.Unmarshal(content, &response); err != nil {
+		return providerResult{}, fmt.Errorf("视频供应商查询响应无效: %w", err)
+	}
+	if response.BaseResp.StatusCode != 0 {
+		slog.With("event", "upstream.failed", "module", "videogen", "upstream_status", code, slog.GroupAttrs("", upstream.BusinessAttrs(content, target.APIKey)...)).WarnContext(ctx, "查询视频任务失败")
 		return providerResult{}, errors.New("视频供应商查询响应无效")
 	}
 	result := providerResult{JobID: id, Status: strings.ToLower(response.Status), URL: response.Video.URL}
@@ -257,15 +268,17 @@ func queryProvider(ctx context.Context, client *http.Client, target proxy.Target
 		result.DurationMs, err = durationMillis(value, maxSeconds)
 		if err != nil || result.URL == "" {
 			if err != nil {
-				slog.WarnContext(ctx, "操作失败", "module", "videogen", "operation", "queryProvider", "error", err)
+				slog.With("error", err, "module", "videogen").WarnContext(ctx, "查询视频任务失败")
 			}
 			return providerResult{}, errors.New("视频供应商未提供可验证的结果")
 		}
 	case "failed", "expired", "cancelled":
+		slog.With("event", "upstream.failed", "module", "videogen", "upstream_status", code, slog.GroupAttrs("", upstream.BusinessAttrs(content, target.APIKey)...)).WarnContext(ctx, "查询视频任务失败")
 		result.Status = "failed"
 	case "pending", "queued", "processing", "in_progress", "running", "created":
 		result.Status = "running"
 	default:
+		slog.With("event", "upstream.failed", "module", "videogen", "upstream_status", code, slog.GroupAttrs("", upstream.BusinessAttrs(content, target.APIKey)...)).WarnContext(ctx, "查询视频任务失败")
 		return providerResult{}, errors.New("视频供应商状态未知")
 	}
 	return result, nil

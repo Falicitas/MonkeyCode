@@ -60,7 +60,7 @@ func (s *Service) probeModel(w http.ResponseWriter, r *http.Request) {
 			modelError(r.Context(), w, status, err.Error())
 			return
 		}
-		modelJSON(w, http.StatusOK, result)
+		modelJSON(r.Context(), w, http.StatusOK, result)
 		return
 	}
 	upstream, err := probeRequest(item, input.Message)
@@ -123,7 +123,7 @@ func (s *Service) probeModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	content, valid := probeContent(item.Protocol, data)
-	modelJSON(w, http.StatusOK, map[string]any{
+	modelJSON(r.Context(), w, http.StatusOK, map[string]any{
 		"content":         content,
 		"valid":           valid,
 		"upstream_status": response.StatusCode,

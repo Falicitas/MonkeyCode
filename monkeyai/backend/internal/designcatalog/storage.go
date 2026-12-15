@@ -35,7 +35,7 @@ func (s *Service) Prepare(ctx context.Context, p *Package) error {
 			}
 			err = s.storage.PutImmutable(ctx, ObjectKey(ref.SHA256), f, ref.Size, ref.MIME, ref.SHA256)
 			if err := f.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "designcatalog", "operation", "Prepare", "error", err)
+				slog.With("error", err, "module", "designcatalog").ErrorContext(ctx, "关闭资源失败")
 			}
 			if err != nil {
 				return err
@@ -59,7 +59,7 @@ func (s *Service) Prepare(ctx context.Context, p *Package) error {
 		}
 		err = s.storage.PutImmutable(ctx, ObjectKey(native.SHA256), f, native.Size, "application/zip", native.SHA256)
 		if err := f.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "designcatalog", "operation", "Prepare", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(ctx, "关闭资源失败")
 		}
 		if err != nil {
 			return err
@@ -76,13 +76,13 @@ func (p *Package) native(ctx context.Context, e *Entry) (_ *Object, err error) {
 	}
 	defer func() {
 		if err := f.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "designcatalog", "operation", "native", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(ctx, "关闭资源失败")
 		}
 	}()
 	defer func() {
 		if err != nil {
 			if err := os.Remove(f.Name()); err != nil && !os.IsNotExist(err) {
-				slog.Error("清理临时文件失败", "module", "designcatalog", "operation", "native", "error", err)
+				slog.With("error", err, "module", "designcatalog").ErrorContext(ctx, "清理临时文件失败")
 			}
 		}
 	}()
@@ -108,7 +108,7 @@ func (p *Package) native(ctx context.Context, e *Entry) (_ *Object, err error) {
 		}
 		n, copyErr := io.Copy(out, src)
 		if err := src.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "designcatalog", "operation", "native", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(ctx, "关闭资源失败")
 		}
 		if copyErr != nil {
 			return nil, copyErr

@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"io"
 	"log/slog"
 	"net"
@@ -16,6 +15,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
@@ -54,7 +55,7 @@ func (a *access) closeReason(reason string) {
 	}
 	if conn != nil {
 		if err := conn.Close(); err != nil && !closedConnection(err) {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "closeReason", "error", err)
+			slog.With("error", err, "module", "relay").Error("关闭资源失败")
 		}
 	}
 }
@@ -75,7 +76,7 @@ func (a *access) renew(verified, expires time.Time) {
 	a.verifiedAt, a.expiresAt = verified, expires
 	if a.stream != nil {
 		if err := a.stream.SetDeadline(minTime(expires, verified.Add(180*time.Second))); err != nil {
-			slog.Error("设置连接截止时间失败", "module", "relay", "operation", "renew", "error", err)
+			slog.With("error", err, "module", "relay").Error("设置连接截止时间失败")
 		}
 	}
 }
@@ -136,7 +137,7 @@ func (s *Service) revocation(r *route, connection string, version int64) string 
 	}
 	wire, err := signWire(s.key, s.kid, payload)
 	if err != nil {
-		s.logger.Error("签发中转凭据失败", "error", err)
+		s.logger.With("error", err).Error("签发中转凭据失败")
 		return ""
 	}
 	return wire
@@ -265,13 +266,13 @@ func (s *Service) lease(ctx context.Context, r *route, in LeaseRequest) (leaseRe
 	}
 	state := "fresh"
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "relay", "operation", "lease", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(ctx, "处理访问租约失败")
 		state = "grace"
 	}
 	wire, err := signWire(s.key, s.kid, map[string]any{"type": "monkeyai.access.lease.v1", "issuer": s.config.PublicURL, "audience": "monkeyai-runtime", "kid": s.kid,
 		"authorization": auth, "nonce": in.Nonce, "lease_seq": in.LeaseSeq, "boot_id": in.BootID, "ttl_ms": ttl.Milliseconds(), "ticket_remaining_ms": min(int64(900000), max(0, time.Until(expires).Milliseconds())), "auth_age_ms": age, "server_time": now.UTC().Format(time.RFC3339Nano), "verification_state": state})
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "relay", "operation", "lease", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(ctx, "处理访问租约失败")
 		return leaseResponse{Code: "authorization_state_unavailable"}, 503
 	}
 	return leaseResponse{Signed: wire}, 200
@@ -303,7 +304,7 @@ func (l *controlListener) Accept() (net.Conn, error) {
 			return &controlConn{Conn: c, slots: l.slots}, nil
 		default:
 			if err := c.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "relay", "operation", "Accept", "error", err)
+				slog.With("error", err, "module", "relay").Error("关闭资源失败")
 			}
 		}
 	}
@@ -321,23 +322,23 @@ func (s *Service) control(ctx context.Context, r *route) {
 	r.finishPublish()
 	r.seen = time.Now()
 	s.mu.Unlock()
-	logging.Event(ctx, s.logger, slog.LevelInfo, "relay.bridge.ready", "设备控制通道已就绪", "channel_kind", "control")
+	s.logger.With("event", "relay.bridge.ready", "channel_kind", "control").InfoContext(ctx, "设备控制通道已就绪")
 	stop := make(chan struct{})
 	defer close(stop)
-	go s.monitor(r, stop)
-	go s.probe(r, stop)
+	go s.monitor(ctx, r, stop)
+	go s.probe(ctx, r, stop)
 	server := &http.Server{ErrorLog: logging.ErrorLog(s.logger), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10,
 		BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { s.controlHTTP(w, req, r) })}
 	defer func() {
 		if err := server.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "control", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(ctx, "关闭资源失败")
 		}
 	}()
 	if err := server.Serve(&controlListener{session: r.control, slots: make(chan struct{}, 16)}); err != nil && !errors.Is(err, http.ErrServerClosed) && !closedConnection(err) {
-		logging.Event(ctx, s.logger, slog.LevelError, "relay.control.failed", "设备控制通道失败", "module", "relay", "operation", "control", "machine_id", r.target.machine, "user_id", r.target.user, "boot_id", r.hello.BootID, "error", err)
+		s.logger.With("error", err, "event", "relay.control.failed", "module", "relay", "machine_id", r.target.machine, "user_id", r.target.user, "boot_id", r.hello.BootID).ErrorContext(ctx, "设备控制通道失败")
 	}
 }
-func (s *Service) probe(r *route, stop <-chan struct{}) {
+func (s *Service) probe(ctx context.Context, r *route, stop <-chan struct{}) {
 	ticker := time.NewTicker(controlProbeInterval)
 	defer ticker.Stop()
 	// 容许上一次 Ping 仍在等应答。每个在途探测都留有结果槽，退出时也能收尾。
@@ -362,7 +363,7 @@ func (s *Service) probe(r *route, stop <-chan struct{}) {
 			pending--
 			if err != nil {
 				if !closedConnection(err) {
-					logging.Event(context.Background(), s.logger, slog.LevelWarn, "relay.probe.failed", "设备控制通道探测失败", "module", "relay", "operation", "probe", "lease_epoch", r.state.LeaseEpoch, "machine_id", r.target.machine, "user_id", r.target.user, "boot_id", r.hello.BootID, "error", err)
+					s.logger.With("error", err, "event", "relay.probe.failed", "module", "relay", "lease_epoch", r.state.LeaseEpoch, "machine_id", r.target.machine, "user_id", r.target.user, "boot_id", r.hello.BootID).WarnContext(ctx, "设备控制通道探测失败")
 				}
 				if r.control.IsClosed() || !(errors.Is(err, yamux.ErrTimeout) || errors.Is(err, yamux.ErrConnectionWriteTimeout)) {
 					s.closeRoute(r, "control_transport_closed")
@@ -402,7 +403,7 @@ func (s *Service) controlHTTP(w http.ResponseWriter, req *http.Request, r *route
 	}
 	rc := http.NewResponseController(w)
 	if err := rc.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		slog.Error("设置连接截止时间失败", "module", "relay", "operation", "controlHTTP", "error", err)
+		slog.With("error", err, "module", "relay").ErrorContext(req.Context(), "设置连接截止时间失败")
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -412,7 +413,7 @@ func (s *Service) controlHTTP(w http.ResponseWriter, req *http.Request, r *route
 		online := r.data != nil && !r.data.IsClosed()
 		s.mu.Unlock()
 		if err := json.NewEncoder(w).Encode(map[string]any{"lease_epoch": r.state.LeaseEpoch, "data_online": online}); err != nil {
-			slog.Error("写入输出失败", "module", "relay", "operation", "controlHTTP", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(req.Context(), "写入输出失败")
 		}
 	case req.Method == "POST" && req.URL.Path == "/_control/access-lease":
 		raw, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxControlMessage))
@@ -420,17 +421,17 @@ func (s *Service) controlHTTP(w http.ResponseWriter, req *http.Request, r *route
 		if err != nil || decodeMessage(raw, &in) != nil {
 			w.WriteHeader(400)
 			if err := json.NewEncoder(w).Encode(leaseResponse{Code: "invalid_tunnel_message"}); err != nil {
-				slog.Error("写入输出失败", "module", "relay", "operation", "controlHTTP", "error", err)
+				slog.With("error", err, "module", "relay").ErrorContext(req.Context(), "写入输出失败")
 			}
 			return
 		}
 		result, status := s.lease(req.Context(), r, in)
 		if err := rc.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
-			slog.Error("设置连接截止时间失败", "module", "relay", "operation", "controlHTTP", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(req.Context(), "设置连接截止时间失败")
 		}
 		w.WriteHeader(status)
 		if err := json.NewEncoder(w).Encode(result); err != nil {
-			slog.Error("写入输出失败", "module", "relay", "operation", "controlHTTP", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(req.Context(), "写入输出失败")
 		}
 	case req.Method == "GET" && req.URL.Path == "/_control/events":
 		s.mu.Lock()
@@ -451,22 +452,22 @@ func (s *Service) controlHTTP(w http.ResponseWriter, req *http.Request, r *route
 			s.closeRoute(r, closeReason)
 		}()
 		if err := rc.SetReadDeadline(time.Time{}); err != nil {
-			slog.Error("设置连接截止时间失败", "module", "relay", "operation", "controlHTTP", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(req.Context(), "设置连接截止时间失败")
 		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		send := func(value any) bool {
 			if err := rc.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
-				slog.Error("设置连接截止时间失败", "module", "relay", "operation", "controlHTTP", "error", err)
+				slog.With("error", err, "module", "relay").ErrorContext(req.Context(), "设置连接截止时间失败")
 			}
 			raw, err := json.Marshal(value)
 			if err != nil || len(raw) > maxControlMessage {
 				if err != nil {
-					slog.WarnContext(req.Context(), "操作失败", "module", "relay", "operation", "controlHTTP", "error", err)
+					slog.With("error", err, "module", "relay").WarnContext(req.Context(), "处理控制通道请求失败")
 				}
 				return false
 			}
 			if _, err = w.Write(append(raw, '\n')); err != nil {
-				slog.WarnContext(req.Context(), "操作失败", "module", "relay", "operation", "controlHTTP", "error", err)
+				slog.With("error", err, "module", "relay").WarnContext(req.Context(), "处理控制通道请求失败")
 				return false
 			}
 			return rc.Flush() == nil
@@ -494,12 +495,12 @@ func (s *Service) controlHTTP(w http.ResponseWriter, req *http.Request, r *route
 	default:
 		w.WriteHeader(404)
 		if err := json.NewEncoder(w).Encode(map[string]string{"code": "not_found"}); err != nil {
-			slog.Error("写入输出失败", "module", "relay", "operation", "controlHTTP", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(req.Context(), "写入输出失败")
 		}
 	}
 }
 
-func (s *Service) monitor(r *route, stop <-chan struct{}) {
+func (s *Service) monitor(controlCtx context.Context, r *route, stop <-chan struct{}) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	lastHostVerification := time.Now()
@@ -567,7 +568,7 @@ func (s *Service) monitor(r *route, stop <-chan struct{}) {
 				}
 				if a.id == "" || verifyErr != nil {
 					if verifyErr != nil {
-						slog.Warn("操作失败", "module", "relay", "operation", "monitor", "error", verifyErr)
+						slog.With("error", verifyErr, "module", "relay").WarnContext(controlCtx, "复核中转连接失败")
 					}
 					continue
 				}

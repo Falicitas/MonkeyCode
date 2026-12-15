@@ -2,6 +2,7 @@ package designcatalog
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -39,7 +40,7 @@ func pathParam(r *http.Request, name string) string {
 	if r.URL.RawPath != "" {
 		decoded, err := url.PathUnescape(value)
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "designcatalog", "operation", "pathParam", "error", err)
+			slog.With("error", err, "module", "designcatalog").WarnContext(r.Context(), "解析路径参数失败")
 			return ""
 		}
 		return decoded
@@ -104,7 +105,7 @@ func catalogAuth(require func(http.Handler) http.Handler) func(http.Handler) htt
 	}
 }
 func writeAPIError(w http.ResponseWriter, r *http.Request, err error) {
-	slog.ErrorContext(r.Context(), "设计资源请求失败", "error", err)
+	slog.With("error", err).ErrorContext(r.Context(), "设计资源请求失败")
 	var f *Fault
 	if !errors.As(err, &f) {
 		f = &Fault{503, "unavailable", "设计目录或存储暂不可用"}
@@ -120,24 +121,24 @@ func writeAPIError(w http.ResponseWriter, r *http.Request, err error) {
 		body := web.Body(r.Context(), f.Code, f.Message)
 		body["data"] = nil
 		if err := json.NewEncoder(w).Encode(body); err != nil {
-			slog.Error("写入输出失败", "module", "designcatalog", "operation", "writeAPIError", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(r.Context(), "写入输出失败")
 		}
 	}
 }
-func apiJSON(w http.ResponseWriter, data any) {
+func apiJSON(ctx context.Context, w http.ResponseWriter, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
 	w.Header().Add("Vary", "Authorization")
 	w.WriteHeader(200)
 	if err := json.NewEncoder(w).Encode(map[string]any{"code": 0, "message": "", "data": data}); err != nil {
-		slog.Error("写入输出失败", "module", "designcatalog", "operation", "apiJSON", "error", err)
+		slog.With("error", err, "module", "designcatalog").ErrorContext(ctx, "写入输出失败")
 	}
 }
 func query(r *http.Request) (url.Values, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(r.URL.RawQuery) > 16384 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "designcatalog", "operation", "query", "error", err)
+			slog.With("error", err, "module", "designcatalog").WarnContext(r.Context(), "解析查询参数失败")
 		}
 		return nil, fault(400, "invalid_argument", "查询编码无效")
 	}
@@ -180,7 +181,7 @@ func (s *Service) snapshotAPI(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, err)
 		return
 	}
-	apiJSON(w, snap.SnapshotRef)
+	apiJSON(r.Context(), w, snap.SnapshotRef)
 }
 func (s *Service) taxonomyAPI(w http.ResponseWriter, r *http.Request) {
 	snap, _, err := s.selected(r)
@@ -188,7 +189,7 @@ func (s *Service) taxonomyAPI(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, err)
 		return
 	}
-	apiJSON(w, snap.Taxonomy)
+	apiJSON(r.Context(), w, snap.Taxonomy)
 }
 func (s *Service) base() string {
 	return strings.TrimRight(s.access.PublicURL, "/") + "/api/v1/design-resources"
@@ -224,7 +225,7 @@ func (s *Service) token(w http.ResponseWriter, r *http.Request) {
 		Target    string `json:"target"`
 	}
 	if err := resource.Decode(w, r, &input); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "designcatalog", "operation", "token", "error", err)
+		slog.With("error", err, "module", "designcatalog").WarnContext(r.Context(), "处理资源令牌失败")
 		controlError(w, r, fault(400, "invalid_argument", "Token 请求无效"))
 		return
 	}

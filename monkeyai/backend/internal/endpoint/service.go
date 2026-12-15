@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 type Credential struct {
@@ -154,7 +153,7 @@ func (s *Service) view(u *userState, e Endpoint) Endpoint {
 	}
 	return e
 }
-func (s *Service) broadcast(userID string, u *userState) {
+func (s *Service) broadcast(ctx context.Context, userID string, u *userState) {
 	rows := make([]View, 0, len(u.endpoints))
 	for _, e := range u.endpoints {
 		rows = append(rows, s.view(u, e).View)
@@ -165,7 +164,7 @@ func (s *Service) broadcast(userID string, u *userState) {
 		Endpoints []View `json:"endpoints"`
 	}{"directory.snapshot", rows})
 	if err != nil {
-		logging.Event(context.Background(), s.logger, slog.LevelError, "endpoint.operation.error", "序列化端点目录失败", "module", "endpoint", "operation", "broadcast", "user_id", userID, "operation", "broadcast", "error", err)
+		s.logger.With("error", err, "module", "endpoint", "user_id", userID).ErrorContext(ctx, "序列化端点目录失败")
 		return
 	}
 	for _, c := range u.connections {
@@ -178,7 +177,7 @@ func (s *Service) route(c *connection, m Message, size int) {
 	defer cancel()
 	if err := u.enter(ctx); err != nil {
 		if !c.dead.Load() && !c.expected(err) {
-			logging.Event(context.Background(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "端点路由获取锁失败", "module", "endpoint", "operation", "route", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "route", "error", err)
+			s.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine).WarnContext(ctx, "端点路由获取锁失败")
 		}
 		c.stop(1013)
 		return
@@ -221,7 +220,7 @@ func (s *Service) route(c *connection, m Message, size int) {
 	m.RoutedAt = now.UnixMilli()
 	data, err := json.Marshal(m)
 	if err != nil {
-		logging.Event(context.Background(), s.logger, slog.LevelError, "endpoint.operation.error", "序列化端点转发消息失败", "module", "endpoint", "operation", "route", "user_id", c.credential.UserID, "machine_id", c.machine, "message_id", m.ID, "operation", "route", "error", err)
+		s.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine, "message_id", m.ID).ErrorContext(ctx, "序列化端点转发消息失败")
 		c.reject("invalid_message", m.ID)
 		return
 	}
@@ -257,14 +256,14 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		case <-ctx.Done():
 			for _, pending := range all {
 				if err := pending.ws.CloseNow(); err != nil {
-					slog.Error("关闭资源失败", "module", "endpoint", "operation", "Shutdown", "error", err)
+					slog.With("error", err, "module", "endpoint").ErrorContext(ctx, "关闭资源失败")
 				}
 				pending.cancel()
 			}
 			return ctx.Err()
 		}
 	}
-	logging.Event(ctx, s.logger, slog.LevelInfo, "endpoint.operation.info", "端点桥接已停止", "module", "endpoint", "operation", "Shutdown", "messages", s.stats.messages.Load(), "bytes", s.stats.bytes.Load(), "rejected", s.stats.rejected.Load(), "handshake_failures", s.stats.handshakes.Load())
+	s.logger.With("module", "endpoint", "messages", s.stats.messages.Load(), "bytes", s.stats.bytes.Load(), "rejected", s.stats.rejected.Load(), "handshake_failures", s.stats.handshakes.Load()).InfoContext(ctx, "端点桥接已停止")
 	return nil
 }
 

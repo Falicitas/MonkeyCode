@@ -47,7 +47,7 @@ func (s *Service) runImportCleanup(ctx context.Context) {
 		err := s.cleanupImports(run, &after)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "知识库过期原件清理失败", "error", err)
+			slog.With("error", err).WarnContext(ctx, "知识库过期原件清理失败")
 		}
 		select {
 		case <-ctx.Done():

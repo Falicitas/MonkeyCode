@@ -16,6 +16,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	_ "golang.org/x/image/webp"
 )
@@ -51,10 +52,10 @@ func readAvatar(data []byte) (*avatarChange, error) {
 	_, format, err := image.DecodeConfig(bytes.NewReader(data))
 	contentType := map[string]string{"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp"}[format]
 	if err != nil || contentType == "" {
-		return nil, resource.InvalidCode("kb_avatar_invalid", "请选择有效的 PNG、JPG/JPEG 或 WebP 图片")
+		return nil, resource.InvalidCode("kb_avatar_invalid", "请选择有效的 PNG、JPG/JPEG 或 WebP 图片").WithCause(err)
 	}
 	if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
-		return nil, resource.InvalidCode("kb_avatar_invalid", "图标图片损坏")
+		return nil, resource.InvalidCode("kb_avatar_invalid", "图标图片损坏").WithCause(err)
 	}
 	return &avatarChange{data: data, mime: contentType}, nil
 }
@@ -69,12 +70,15 @@ func parseKbForm(w http.ResponseWriter, r *http.Request) (resource.Object, *avat
 	// Keep the existing 1 MiB metadata allowance, plus one 1 MiB image and framing.
 	r.Body = http.MaxBytesReader(w, r.Body, 2*avatarUploadLimit+16384)
 	if err := r.ParseMultipartForm(2 * avatarUploadLimit); err != nil {
-		return nil, nil, resource.InvalidCode("kb_form_invalid", "知识库表单无效或图标大小超过 1 MiB")
+		return nil, nil, resource.InvalidCode("kb_form_invalid", "知识库表单无效或图标大小超过 1 MiB").WithCause(err)
 	}
 	defer r.MultipartForm.RemoveAll()
 	metadata := r.MultipartForm.Value["metadata"]
-	if len(metadata) != 1 || len(metadata[0]) > 1<<20 || json.Unmarshal([]byte(metadata[0]), &in) != nil || in == nil {
+	if len(metadata) != 1 || len(metadata[0]) > 1<<20 {
 		return nil, nil, resource.InvalidCode("kb_form_invalid", "知识库 metadata 必须为 JSON 对象")
+	}
+	if err := json.Unmarshal([]byte(metadata[0]), &in); err != nil || in == nil {
+		return nil, nil, resource.InvalidCode("kb_form_invalid", "知识库 metadata 必须为 JSON 对象").WithCause(err)
 	}
 	files := r.MultipartForm.File["avatar"]
 	if len(files) != 1 {
@@ -135,9 +139,9 @@ func (s *Service) saveAvatar(ctx context.Context, actor, id, match string, in re
 		}
 		if s.storage == nil {
 			if personal {
-				return nil, &resource.Error{Status: 503, Code: "kb_avatar_unavailable", Message: "图标存储不可用"}
+				return nil, web.Reject(503, "kb_avatar_unavailable", "图标存储不可用")
 			}
-			return nil, &resource.Error{Status: 503, Code: "storage_unavailable", Message: "图标存储不可用"}
+			return nil, web.Reject(503, "storage_unavailable", "图标存储不可用")
 		}
 		if len(avatar.data) > 0 {
 			avatar.key = "knowledge-bases/avatars/" + resource.ID()
@@ -175,12 +179,12 @@ func (s *Service) discardUnusedAvatar(ctx context.Context, key string) {
 	// object, including an image shared by another (or soft-deleted) kb.
 	referenced, err := sqlc.New(s.store.Pool).AvatarReferenced(cleanup, key)
 	if err != nil {
-		slog.WarnContext(cleanup, "检查知识库图标引用失败", "module", "kb", "error", err)
+		slog.With("error", err, "module", "kb").WarnContext(cleanup, "检查知识库图标引用失败")
 		return
 	}
 	if !referenced {
 		if err := s.storage.Delete(cleanup, key); err != nil {
-			slog.WarnContext(cleanup, "清理知识库图标失败", "module", "kb", "error", err)
+			slog.With("error", err, "module", "kb").WarnContext(cleanup, "清理知识库图标失败")
 		}
 	}
 }

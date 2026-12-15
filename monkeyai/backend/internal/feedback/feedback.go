@@ -13,10 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/feedback/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -123,13 +122,13 @@ func (s *Service) Submit(ctx context.Context, userID string, in Request) (Feedba
 			return Feedback{}, false, err
 		}
 		if row.RequestHash != hash {
-			return Feedback{}, false, &resource.Error{Status: 409, Code: "idempotency_conflict", Message: "幂等键已用于其他反馈请求"}
+			return Feedback{}, false, web.Reject(409, "idempotency_conflict", "幂等键已用于其他反馈请求")
 		}
 		switch row.State {
 		case "uploading":
-			return Feedback{}, false, &resource.Error{Status: 409, Code: "feedback_in_progress", Message: "反馈仍在处理中，请稍后重试"}
+			return Feedback{}, false, web.Reject(409, "feedback_in_progress", "反馈仍在处理中，请稍后重试")
 		case "failed":
-			return Feedback{}, false, &resource.Error{Status: 500, Code: "feedback_failed", Message: "反馈处理失败，请稍后重试"}
+			return Feedback{}, false, resource.Error{Status: 500, Code: "feedback_failed", Message: "反馈处理失败，请稍后重试"}.WithCause(errors.New("同一幂等键对应的反馈已处理失败"))
 		}
 		out, err := s.read(ctx, row)
 		return out, false, err
@@ -152,7 +151,7 @@ func (s *Service) Submit(ctx context.Context, userID string, in Request) (Feedba
 		attachmentIDs = append(attachmentIDs, attachmentID)
 		objectKeys = append(objectKeys, key)
 		if err := s.storage.Put(ctx, key, image.Data, image.MIMEType); err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "feedback", "operation", "Submit", "error", err)
+			slog.With("error", err, "module", "feedback").WarnContext(ctx, "提交反馈失败")
 			return Feedback{}, true, s.fail(ctx, row.ID, attachmentIDs, objectKeys, storageFailure())
 		}
 		count, err := sqlc.New(s.pool).SetAttachmentReady(ctx, sqlc.SetAttachmentReadyParams{ID: attachmentID, FeedbackID: row.ID})
@@ -202,17 +201,17 @@ func publicAttachment(row sqlc.FeedbackAttachment, feedbackState string) Attachm
 func (s *Service) fail(ctx context.Context, feedbackID string, attachmentIDs []string, objectKeys []string, cause error) error {
 	for _, attachmentID := range attachmentIDs {
 		if _, err := sqlc.New(s.pool).SetAttachmentFailed(ctx, sqlc.SetAttachmentFailedParams{ID: attachmentID, FeedbackID: feedbackID}); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "feedback.operation.error", "标记反馈附件失败", "module", "feedback", "operation", "fail", "feedback_id", feedbackID, "attachment_id", attachmentID, "error", err)
+			slog.With("error", err, "module", "feedback", "feedback_id", feedbackID, "attachment_id", attachmentID).ErrorContext(ctx, "标记反馈附件失败")
 		}
 	}
 	if _, err := sqlc.New(s.pool).SetFeedbackState(ctx, sqlc.SetFeedbackStateParams{ID: feedbackID, State: "failed"}); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "feedback.operation.error", "标记反馈失败", "module", "feedback", "operation", "fail", "feedback_id", feedbackID, "error", err)
+		slog.With("error", err, "module", "feedback", "feedback_id", feedbackID).ErrorContext(ctx, "标记反馈失败")
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	for _, key := range objectKeys {
 		if err := s.storage.Delete(cleanupCtx, key); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "feedback.operation.warn", "补偿删除反馈附件失败", "module", "feedback", "operation", "fail", "feedback_id", feedbackID, "error_type", fmt.Sprintf("%T", err), "error", err)
+			slog.With("error", err, "module", "feedback", "feedback_id", feedbackID).WarnContext(ctx, "补偿删除反馈附件失败")
 		}
 	}
 	return cause
@@ -265,10 +264,6 @@ func validateRequest(userID string, in Request) error {
 
 func storageFailure() error {
 	return errors.New("对象存储操作失败")
-}
-
-func errorType(err error) string {
-	return fmt.Sprintf("%T", err)
 }
 
 func sha256Hex(data []byte) string {

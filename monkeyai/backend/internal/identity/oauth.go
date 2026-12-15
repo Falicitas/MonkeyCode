@@ -1,14 +1,16 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
@@ -122,7 +124,7 @@ func (s *Service) OAuthMetadata(w http.ResponseWriter, r *http.Request) {
 			}
 			current, err := s.runtimeFeatures(r.Context())
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "OAuthMetadata", "error", err)
+				slog.With("error", err, "module", "identity").WarnContext(r.Context(), "读取授权元数据失败")
 				writeError(r.Context(), w, 503, "capabilities_unavailable", "功能策略暂不可用")
 				return
 			}
@@ -156,7 +158,7 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 func (s *Service) token(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "token", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "处理令牌请求失败")
 		s.writeOAuthError(r.Context(), w, oauthError("invalid_request", "请求格式无效"))
 		return
 	}
@@ -180,7 +182,27 @@ func (s *Service) token(w http.ResponseWriter, r *http.Request) {
 		}
 		token, err = s.ExchangePairingCode(r.Context(), r.PostForm.Get("client_id"), r.PostForm.Get("device_code"), r.PostForm.Get("code_verifier"))
 	case "refresh_token":
-		token, err = s.Refresh(r.Context(), r.PostForm.Get("client_id"), r.PostForm.Get("refresh_token"))
+		clientID := r.PostForm.Get("client_id")
+		refreshToken := r.PostForm.Get("refresh_token")
+		token, err = s.Refresh(r.Context(), clientID, refreshToken)
+		if err != nil {
+			protocol, status := oauthFailure(err)
+			const prefixLen = 8
+			logger := logging.FromContext(r.Context()).With("event", "identity.token.refresh.failed", "module", "identity", "code", protocol.Code)
+			if id := Clients[clientID].ID; id != "" {
+				logger = logger.With("client_id", id)
+			}
+			if len(refreshToken) > prefixLen {
+				logger = logger.With("refresh_token_prefix", refreshToken[:prefixLen])
+			}
+			if status >= 500 {
+				logger.With("error", err).ErrorContext(r.Context(), "刷新访问令牌失败")
+			} else {
+				logger.WarnContext(r.Context(), "刷新访问令牌被拒绝："+cmp.Or(protocol.reason, protocol.Description))
+			}
+			protocol.write(r.Context(), w, status)
+			return
+		}
 	default:
 		err = oauthError("unsupported_grant_type", "不支持的 grant_type")
 	}
@@ -195,7 +217,7 @@ func (s *Service) token(w http.ResponseWriter, r *http.Request) {
 func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	if err := r.ParseForm(); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "revoke", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "撤销授权失败")
 		s.writeOAuthError(r.Context(), w, oauthError("invalid_request", "请求格式无效"))
 		return
 	}
@@ -207,14 +229,22 @@ func (s *Service) revoke(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *Service) writeOAuthError(ctx context.Context, w http.ResponseWriter, err error) {
-	var protocol protocolError
-	status := http.StatusBadRequest
-	if !errors.As(err, &protocol) {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "OAuth 请求处理失败", "module", "identity", "operation", "writeOAuthError", "error", err)
-		protocol = protocolError{Code: "server_error", Description: "服务暂时不可用"}
-		status = http.StatusServiceUnavailable
+func oauthFailure(err error) (protocolError, int) {
+	if protocol, ok := errors.AsType[protocolError](err); ok {
+		return protocol, http.StatusBadRequest
 	}
+	return protocolError{Code: "server_error", Description: "服务暂时不可用"}, http.StatusServiceUnavailable
+}
+
+func (s *Service) writeOAuthError(ctx context.Context, w http.ResponseWriter, err error) {
+	protocol, status := oauthFailure(err)
+	if status >= 500 {
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(ctx, "OAuth 请求处理失败")
+	}
+	protocol.write(ctx, w, status)
+}
+
+func (protocol protocolError) write(ctx context.Context, w http.ResponseWriter, status int) {
 	protocol.Description = web.Message(ctx, protocol.Code, protocol.Description)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(ctx, w, status, protocol)
@@ -223,7 +253,7 @@ func (s *Service) writeOAuthError(ctx context.Context, w http.ResponseWriter, er
 func (s *Service) providers(w http.ResponseWriter, r *http.Request) {
 	connections, err := s.connections(r.Context())
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "读取登录方式失败", "module", "identity", "operation", "providers", "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "读取登录方式失败")
 		writeError(r.Context(), w, http.StatusServiceUnavailable, "settings_unavailable", "认证配置不可用")
 		return
 	}
@@ -262,7 +292,7 @@ func nullableUser(user User, ok bool) any {
 func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		if err := s.revokeBrowserSession(r.Context(), tokenHash(cookie.Value)); err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "撤销浏览器会话失败", "module", "identity", "operation", "logout", "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "撤销浏览器会话失败")
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteLaxMode})
@@ -277,14 +307,14 @@ func (s *Service) clientRequest(w http.ResponseWriter, r *http.Request) {
 	request, err := s.authorizationRequest(r.Context(), chi.URLParam(r, "requestID"))
 	if err != nil || request.CompletedAt != nil || !s.now().Before(request.ExpiresAt) || !s.validClientRedirect(request.ClientID, request.RedirectURI) {
 		if err != nil && !errors.Is(err, ErrNotFound) {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "查询客户端授权请求失败", "module", "identity", "operation", "clientRequest", "request_id", chi.URLParam(r, "requestID"), "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "oauth_request_id", chi.URLParam(r, "requestID")).ErrorContext(r.Context(), "查询客户端授权请求失败")
 		}
 		writeError(r.Context(), w, http.StatusNotFound, "request_not_found", "授权请求不存在、已完成或已过期")
 		return
 	}
 	connections, err := s.connections(r.Context())
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "读取客户端授权登录方式失败", "module", "identity", "operation", "clientRequest", "request_id", request.ID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "oauth_request_id", request.ID).ErrorContext(r.Context(), "读取客户端授权登录方式失败")
 		writeError(r.Context(), w, http.StatusServiceUnavailable, "settings_unavailable", "认证配置不可用")
 		return
 	}
@@ -322,7 +352,7 @@ func (s *Service) completeClientRequest(w http.ResponseWriter, r *http.Request) 
 	requestID := chi.URLParam(r, "requestID")
 	request, err := s.authorizationRequest(r.Context(), requestID)
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "completeClientRequest", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "完成客户端授权失败")
 		writeError(r.Context(), w, http.StatusNotFound, "request_not_found", "授权请求不存在")
 		return
 	}
@@ -353,7 +383,7 @@ func (s *Service) startUpstream(w http.ResponseWriter, r *http.Request) {
 		request, err := sqlc.New(s.db).DeviceRequestByID(r.Context(), requestID)
 		if err != nil || request.Status != "pending" || !s.now().Before(request.ExpiresAt) {
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "startUpstream", "error", err)
+				slog.With("error", err, "module", "identity").WarnContext(r.Context(), "发起上游授权失败")
 			}
 			writeError(r.Context(), w, 400, "request_unavailable", "设备申请已完成或过期")
 			return
@@ -364,7 +394,7 @@ func (s *Service) startUpstream(w http.ResponseWriter, r *http.Request) {
 	request, err := s.authorizationRequest(r.Context(), requestID)
 	if err != nil || request.CompletedAt != nil || !s.now().Before(request.ExpiresAt) || !s.validClientRedirect(request.ClientID, request.RedirectURI) {
 		if err != nil && !errors.Is(err, ErrNotFound) {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "查询上游登录授权请求失败", "module", "identity", "operation", "startUpstream", "request_id", requestID, "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "oauth_request_id", requestID).ErrorContext(r.Context(), "查询上游登录授权请求失败")
 		}
 		writeError(r.Context(), w, http.StatusBadRequest, "request_unavailable", "授权请求无效")
 		return
@@ -381,25 +411,25 @@ func (s *Service) beginUpstream(w http.ResponseWriter, r *http.Request, requestI
 	connection, err := s.connection(r.Context(), connectionID)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "读取上游连接失败", "module", "identity", "operation", "beginUpstream", "connection_id", connectionID, "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "connection_id", connectionID).ErrorContext(r.Context(), "读取上游连接失败")
 		}
 		writeError(r.Context(), w, http.StatusNotFound, "provider_not_found", "登录方式不存在")
 		return
 	}
 	state, err := randomToken(32)
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "准备上游登录失败", "module", "identity", "operation", "beginUpstream", "connection_id", connectionID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "connection_id", connectionID).ErrorContext(r.Context(), "准备上游登录失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "无法发起登录")
 		return
 	}
 	if err := s.createLoginState(r.Context(), tokenHash(state), connectionID, requestID, purpose, s.now().Add(s.requestTTL)); err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "创建上游登录状态失败", "module", "identity", "operation", "beginUpstream", "connection_id", connectionID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "connection_id", connectionID).ErrorContext(r.Context(), "创建上游登录状态失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "无法发起登录")
 		return
 	}
 	target, err := s.upstreamAuthorizeURL(r.Context(), connection, state)
 	if err != nil {
-		logUpstreamFailure(r.Context(), "构造上游授权地址", connectionID, err)
+		slog.With("event", "identity.request.failed", "module", "identity", "connection_id", connectionID, upstreamFailureAttrs(err, connection.ClientSecret, state)).ErrorContext(r.Context(), "构造上游授权地址失败")
 		writeError(r.Context(), w, http.StatusBadGateway, "provider_unavailable", "登录方式暂不可用")
 		return
 	}
@@ -410,26 +440,27 @@ func (s *Service) upstreamCallback(w http.ResponseWriter, r *http.Request) {
 	state, err := s.consumeLoginState(r.Context(), tokenHash(r.URL.Query().Get("state")))
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "读取上游登录状态失败", "module", "identity", "operation", "upstreamCallback", "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "读取上游登录状态失败")
 		}
 		http.Redirect(w, r, s.clientLoginURL("", "oauth_callback"), http.StatusFound)
 		return
 	}
-	if r.URL.Query().Get("code") == "" {
+	code := r.URL.Query().Get("code")
+	if code == "" {
 		http.Redirect(w, r, s.upstreamResultURL(state, "oauth_callback"), http.StatusFound)
 		return
 	}
 	connection, err := s.connection(r.Context(), state.ConnectionID)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "读取上游登录配置失败", "module", "identity", "operation", "upstreamCallback", "connection_id", state.ConnectionID, "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "connection_id", state.ConnectionID).ErrorContext(r.Context(), "读取上游登录配置失败")
 		}
 		http.Redirect(w, r, s.upstreamResultURL(state, "provider_unavailable"), http.StatusFound)
 		return
 	}
-	profile, err := s.exchangeUpstream(r.Context(), connection, r.URL.Query().Get("code"))
+	profile, err := s.exchangeUpstream(r.Context(), connection, code)
 	if err != nil {
-		logUpstreamFailure(r.Context(), "交换上游身份", state.ConnectionID, err)
+		slog.With("event", "identity.request.failed", "module", "identity", "connection_id", state.ConnectionID, upstreamFailureAttrs(err, connection.ClientSecret, code)).ErrorContext(r.Context(), "交换上游身份失败")
 		http.Redirect(w, r, s.upstreamResultURL(state, "oauth_exchange"), http.StatusFound)
 		return
 	}
@@ -457,7 +488,7 @@ func (s *Service) upstreamCallback(w http.ResponseWriter, r *http.Request) {
 		err = s.createBrowserSession(r.Context(), user.ID, tokenHash(token), "oauth", s.now().Add(s.sessionTTL))
 	}
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "创建上游登录会话失败", "module", "identity", "operation", "upstreamCallback", "user_id", user.ID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", user.ID).ErrorContext(r.Context(), "创建上游登录会话失败")
 		http.Redirect(w, r, s.upstreamResultURL(state, "session_failed"), http.StatusFound)
 		return
 	}
@@ -498,10 +529,9 @@ func (s *Service) clientLoginURL(requestID, errorCode string) string {
 	return s.publicURL + "/client-login?" + query.Encode()
 }
 
-func logUpstreamFailure(ctx context.Context, operation, connectionID string, err error) {
+func upstreamFailureAttrs(err error, secrets ...string) slog.Attr {
 	if response, ok := errors.AsType[*upstreamHTTPError](err); ok {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "上游 OAuth 操作失败", "module", "identity", "operation", "logUpstreamFailure", "operation", operation, "connection_id", connectionID, "reason", "http_status", "status", response.status, "error", err)
-		return
+		return slog.Group("", "error", err, "reason", "http_status", "status", response.status)
 	}
 	reason := "invalid_upstream_response"
 	var urlErr *url.Error
@@ -517,5 +547,5 @@ func logUpstreamFailure(ctx context.Context, operation, connectionID string, err
 			reason = "request_failed"
 		}
 	}
-	logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "上游 OAuth 操作失败", "module", "identity", "operation", "logUpstreamFailure", "operation", operation, "connection_id", connectionID, "reason", reason, "error", err)
+	return slog.GroupAttrs("", append(upstream.TransportAttrs(err, secrets...), slog.String("reason", reason))...)
 }

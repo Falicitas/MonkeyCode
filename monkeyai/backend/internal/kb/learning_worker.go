@@ -48,7 +48,7 @@ func (s *Service) runLearningWorker(ctx context.Context) {
 		}
 		worked, err := s.runLearningJob(ctx)
 		if err != nil && ctx.Err() == nil {
-			slog.ErrorContext(ctx, "知识库学习任务执行失败", "module", "kb", "operation", "run_learning_job", "error", err)
+			slog.With("error", err, "module", "kb").ErrorContext(ctx, "知识库学习任务执行失败")
 		}
 		if worked {
 			continue
@@ -218,7 +218,7 @@ func (s *Service) runEmbeddingSync(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := s.SyncEmbeddingModels(ctx); err != nil && ctx.Err() == nil {
-			slog.ErrorContext(ctx, "知识库自动绑定向量模型失败", "module", "kb", "operation", "sync_embedding", "error", err)
+			slog.With("error", err, "module", "kb").ErrorContext(ctx, "知识库自动绑定向量模型失败")
 		}
 		select {
 		case <-ctx.Done():

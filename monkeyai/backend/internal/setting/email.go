@@ -17,8 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 type emailConfig struct {
@@ -35,7 +33,7 @@ func (c emailConfig) validate() error {
 	address, err := mail.ParseAddress(c.SenderEmail)
 	if err != nil || address.Address != c.SenderEmail || strings.ContainsAny(c.SenderName, "\r\n") {
 		if err != nil {
-			slog.Warn("操作失败", "module", "setting", "operation", "validate", "error", err)
+			slog.With("error", err, "module", "setting").Warn("校验系统设置失败")
 		}
 		return errors.New("发件人邮箱或名称无效")
 	}
@@ -67,7 +65,7 @@ func sendEmail(ctx context.Context, cfg emailConfig, to, subject, body string) e
 	recipient, err := mail.ParseAddress(to)
 	if err != nil || recipient.Address != to {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "setting", "operation", "sendEmail", "error", err)
+			slog.With("error", err, "module", "setting").WarnContext(ctx, "发送邮件失败")
 		}
 		return errors.New("收件邮箱无效")
 	}
@@ -80,12 +78,12 @@ func sendEmail(ctx context.Context, cfg emailConfig, to, subject, body string) e
 	}
 	defer func() {
 		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "setting.operation.warn", "关闭 SMTP 连接失败", "module", "setting", "operation", "sendEmail", "error", err)
+			slog.With("error", err, "module", "setting").WarnContext(ctx, "关闭 SMTP 连接失败")
 		}
 	}()
 	stop := context.AfterFunc(ctx, func() {
 		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "setting.operation.warn", "取消 SMTP 连接时关闭失败", "module", "setting", "operation", "sendEmail", "error", err)
+			slog.With("error", err, "module", "setting").WarnContext(ctx, "取消 SMTP 连接时关闭失败")
 		}
 	})
 	defer stop()
@@ -108,7 +106,7 @@ func sendEmail(ctx context.Context, cfg emailConfig, to, subject, body string) e
 	}
 	defer func() {
 		if err := client.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "setting.operation.warn", "关闭 SMTP 客户端失败", "module", "setting", "operation", "sendEmail", "error", err)
+			slog.With("error", err, "module", "setting").WarnContext(ctx, "关闭 SMTP 客户端失败")
 		}
 	}()
 	if cfg.Encryption == "starttls" {
@@ -148,7 +146,7 @@ func sendEmail(ctx context.Context, cfg emailConfig, to, subject, body string) e
 	}
 	// DATA 已确认接收后，QUIT 失败不应误报发送失败。
 	if err := client.Quit(); err != nil && !errors.Is(err, net.ErrClosed) {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "setting.operation.warn", "SMTP QUIT 失败", "module", "setting", "operation", "sendEmail", "error", err)
+		slog.With("error", err, "module", "setting").WarnContext(ctx, "SMTP QUIT 失败")
 	}
 	return nil
 }
@@ -165,13 +163,13 @@ func (s *Service) testEmail(w http.ResponseWriter, r *http.Request) {
 	address, err := mail.ParseAddress(input.Recipient)
 	if err != nil || address.Address != input.Recipient {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "setting", "operation", "testEmail", "error", err)
+			slog.With("error", err, "module", "setting").WarnContext(r.Context(), "测试邮件服务失败")
 		}
 		settingError(r.Context(), w, 400, "收件邮箱无效")
 		return
 	}
 	if err := s.Send(r.Context(), input.Recipient, "MonkeyAI 测试邮件", "这是一封 MonkeyAI 测试邮件，SMTP 发件配置已生效。"); err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "setting.operation.error", "测试邮件发送失败", "module", "setting", "operation", "testEmail", "error", err)
+		slog.With("error", err, "module", "setting").ErrorContext(r.Context(), "测试邮件发送失败")
 		settingError(r.Context(), w, http.StatusBadGateway, "邮件发送失败，请检查已保存的 SMTP 配置和服务连接")
 		return
 	}

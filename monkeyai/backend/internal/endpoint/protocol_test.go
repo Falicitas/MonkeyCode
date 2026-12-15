@@ -128,16 +128,16 @@ func TestRollbackLoggingSkipsNormalErrorsAndKeepsDetails(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	rollback(context.Background(), rollbackTestTx{err: pgx.ErrTxClosed}, "user-1", "page")
+	rollback(context.Background(), rollbackTestTx{err: pgx.ErrTxClosed}, "user-1")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	rollback(ctx, rollbackTestTx{err: errors.New("transaction canceled")}, "user-1", "page")
-	rollback(context.Background(), rollbackTestTx{err: context.Canceled}, "user-1", "page")
+	rollback(ctx, rollbackTestTx{err: errors.New("transaction canceled")}, "user-1")
+	rollback(context.Background(), rollbackTestTx{err: context.Canceled}, "user-1")
 	if logs.Len() != 0 {
 		t.Fatalf("正常事务关闭或取消不应记录警告: %s", logs.String())
 	}
-	rollback(context.Background(), rollbackTestTx{err: errors.New("https://example.com/?token=private-token")}, "user-1", "page")
-	if !strings.Contains(logs.String(), "error_type=") || !strings.Contains(logs.String(), "user_id=user-1") ||
+	rollback(context.Background(), rollbackTestTx{err: errors.New("https://example.com/?token=private-token")}, "user-1")
+	if strings.Contains(logs.String(), "error_type=") || !strings.Contains(logs.String(), "user_id=user-1") ||
 		!strings.Contains(logs.String(), "https://example.com/?token=private-token") {
 		t.Fatalf("回滚失败日志缺少上下文或原始错误: %s", logs.String())
 	}

@@ -80,7 +80,7 @@ func (s *Service) searchAccessible(ctx context.Context, accessible []resource.Ob
 		if embedErr := modelErrors[modelID]; embedErr != nil {
 			decision.channels = removeString(decision.channels, ChannelVector)
 			if len(decision.channels) == 0 {
-				return SearchResponse{}, resource.InvalidCode("vector_unavailable", "向量通道不可用: "+embedErr.Error())
+				return SearchResponse{}, resource.InvalidCode("vector_unavailable", "向量通道不可用: "+embedErr.Error()).WithCause(embedErr)
 			}
 			decision.degraded = true
 			decision.warnings = append(decision.warnings, "vector_channel_failed")

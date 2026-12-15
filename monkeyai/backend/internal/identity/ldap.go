@@ -4,17 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/member"
-	"github.com/jackc/pgx/v5"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/member"
+	"github.com/jackc/pgx/v5"
 )
 
 type directoryState struct {
@@ -93,7 +94,7 @@ func (s *Service) ldapLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if e != nil {
 		if !errors.Is(e, directory.ErrDenied) {
-			slog.WarnContext(ctx, "目录登录失败", "error", e)
+			slog.With("error", e).WarnContext(ctx, "目录登录失败")
 		}
 		writeError(ctx, w, 401, "invalid_credentials", "账号不可用，请核对凭据或联系管理员")
 		return

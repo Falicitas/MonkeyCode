@@ -10,6 +10,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/enginehost/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -135,7 +136,11 @@ func (s *Service) requestUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, raw, err := s.manifest(s.version, host.Architecture)
-	if err != nil || !hasInstaller(m.Files) {
+	if err == nil && !hasInstaller(m.Files) {
+		err = errors.New("升级清单缺少 installer")
+	}
+	if err != nil {
+		logging.FromContext(r.Context()).With("error", err, "host_id", id, "version", s.version, "arch", host.Architecture).ErrorContext(r.Context(), "读取 Engine 远程升级清单失败")
 		fail(w, r, 503, "服务器升级资源不完整")
 		return
 	}

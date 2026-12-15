@@ -12,6 +12,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/session/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -95,7 +96,7 @@ func (s *Service) putSession(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	if err := checkHostVerification(row, verified); err != nil {
+	if err := checkHostVerification(r.Context(), row, verified); err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
@@ -228,17 +229,14 @@ func validateState(in sessionInput, row sessionRow) (bool, []byte, error) {
 	in.Runtime = nil
 	data, err := json.Marshal(in)
 	if err != nil {
-		slog.Warn("操作失败", "module", "session", "operation", "validateState", "error", err)
-		return false, nil, invalidState("会话快照无法规范化")
+		slog.With("error", err, "module", "session").Warn("校验会话状态失败")
+		return false, nil, invalidState("会话快照无法规范化").WithCause(err)
 	}
 	digest := sha256.Sum256(data)
 	hash := digest[:]
 	switch {
 	case *in.StateSeq < row.StateSeq:
-		return false, nil, &resource.Error{
-			Status: http.StatusConflict, Code: "stale_state_seq", Message: "state_seq 已过期",
-			References: resource.Object{"state_seq": row.StateSeq},
-		}
+		return false, nil, web.Reject(http.StatusConflict, "stale_state_seq", "state_seq 已过期").WithReferences(resource.Object{"state_seq": row.StateSeq})
 	case *in.StateSeq == row.StateSeq && row.StateHash == nil:
 		return true, hash, nil
 	case *in.StateSeq == row.StateSeq && !bytes.Equal(hash, row.StateHash):
@@ -286,8 +284,8 @@ func turnHash(in turnInput, facts int32) ([]byte, error) {
 		Turn         turnInput `json:"turn"`
 	}{FactsVersion: facts, Turn: in})
 	if err != nil {
-		slog.Warn("操作失败", "module", "session", "operation", "turnHash", "error", err)
-		return nil, invalidState("轮次无法规范化")
+		slog.With("error", err, "module", "session").Warn("计算会话轮次摘要失败")
+		return nil, invalidState("轮次无法规范化").WithCause(err)
 	}
 	digest := sha256.Sum256(data)
 	return digest[:], nil

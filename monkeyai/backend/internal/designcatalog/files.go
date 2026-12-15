@@ -49,7 +49,7 @@ func ranges(raw string, size int64) ([]byteRange, error) {
 			start, err = strconv.ParseInt(pair[0], 10, 64)
 			if err != nil || start < 0 {
 				if err != nil {
-					slog.Warn("操作失败", "module", "designcatalog", "operation", "ranges", "error", err)
+					slog.With("error", err, "module", "designcatalog").Warn("解析文件范围失败")
 				}
 				return nil, fault(400, "invalid_argument", "Range 起点无效")
 			}
@@ -58,7 +58,7 @@ func ranges(raw string, size int64) ([]byteRange, error) {
 				end, err = strconv.ParseInt(pair[1], 10, 64)
 				if err != nil || end < start {
 					if err != nil {
-						slog.Warn("操作失败", "module", "designcatalog", "operation", "ranges", "error", err)
+						slog.With("error", err, "module", "designcatalog").Warn("解析文件范围失败")
 					}
 					return nil, fault(400, "invalid_argument", "Range 终点无效")
 				}
@@ -111,7 +111,7 @@ func (s *Service) serveObject(w http.ResponseWriter, r *http.Request, object Obj
 	}
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		slog.Error("解析内容类型失败", "error", err)
+		slog.With("error", err).ErrorContext(r.Context(), "解析内容类型失败")
 	}
 	if mediaType == "image/svg+xml" {
 		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'")
@@ -146,12 +146,12 @@ func (s *Service) serveObject(w http.ResponseWriter, r *http.Request, object Obj
 		}
 		defer func() {
 			if err := body.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "designcatalog", "operation", "serveObject", "error", err)
+				slog.With("error", err, "module", "designcatalog").ErrorContext(r.Context(), "关闭资源失败")
 			}
 		}()
 		w.WriteHeader(200)
 		if _, err := io.CopyN(w, body, object.Size); err != nil {
-			slog.Error("传输响应失败", "module", "designcatalog", "operation", "serveObject", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(r.Context(), "传输响应失败")
 		}
 		return
 	}
@@ -171,12 +171,12 @@ func (s *Service) serveObject(w http.ResponseWriter, r *http.Request, object Obj
 		}
 		defer func() {
 			if err := body.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "designcatalog", "operation", "serveObject", "error", err)
+				slog.With("error", err, "module", "designcatalog").ErrorContext(r.Context(), "关闭资源失败")
 			}
 		}()
 		w.WriteHeader(206)
 		if _, err := io.CopyN(w, body, length); err != nil {
-			slog.Error("传输响应失败", "module", "designcatalog", "operation", "serveObject", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(r.Context(), "传输响应失败")
 		}
 		return
 	}
@@ -184,7 +184,7 @@ func (s *Service) serveObject(w http.ResponseWriter, r *http.Request, object Obj
 	defer func() {
 		for _, body := range bodies {
 			if err := body.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "designcatalog", "operation", "serveObject", "error", err)
+				slog.With("error", err, "module", "designcatalog").ErrorContext(r.Context(), "关闭资源失败")
 			}
 		}
 	}()
@@ -208,16 +208,16 @@ func (s *Service) serveObject(w http.ResponseWriter, r *http.Request, object Obj
 		header := textproto.MIMEHeader{"Content-Type": {contentType}, "Content-Range": {fmt.Sprintf("bytes %d-%d/%d", part.start, part.end, object.Size)}}
 		dest, err := multi.CreatePart(header)
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "designcatalog", "operation", "serveObject", "error", err)
+			slog.With("error", err, "module", "designcatalog").WarnContext(r.Context(), "读取设计资源失败")
 			return
 		}
 		if _, err = io.CopyN(dest, bodies[i], part.end-part.start+1); err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "designcatalog", "operation", "serveObject", "error", err)
+			slog.With("error", err, "module", "designcatalog").WarnContext(r.Context(), "读取设计资源失败")
 			return
 		}
 	}
 	if err := multi.Close(); err != nil {
-		slog.Error("关闭资源失败", "module", "designcatalog", "operation", "serveObject", "error", err)
+		slog.With("error", err, "module", "designcatalog").ErrorContext(r.Context(), "关闭资源失败")
 	}
 }
 func (s *Service) downloadAPI(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +287,7 @@ func (s *Service) mediaAPI(w http.ResponseWriter, r *http.Request) {
 		typ, _, parseErr := mime.ParseMediaType(ref.MIME)
 		if parseErr != nil || !strings.HasPrefix(typ, "image/") && !strings.HasPrefix(typ, "video/") && !strings.HasPrefix(typ, "audio/") {
 			if parseErr != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "designcatalog", "operation", "mediaAPI", "error", parseErr)
+				slog.With("error", parseErr, "module", "designcatalog").WarnContext(r.Context(), "处理媒体请求失败")
 			}
 			break
 		}

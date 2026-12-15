@@ -20,7 +20,7 @@ func (s *Service) Run(ctx context.Context) {
 			ready, err := q.EnsureTurnMonths(c, s.now())
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				slog.ErrorContext(ctx, "维护轮次月分区失败，将重试", "error", err)
+				slog.With("error", err).ErrorContext(ctx, "维护轮次月分区失败，将重试")
 			} else if ready {
 				nextCheck = s.now().Add(24 * time.Hour)
 			}
@@ -29,7 +29,7 @@ func (s *Service) Run(ctx context.Context) {
 		calibrated, err := q.CalibrateTurnCounts(c)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			slog.ErrorContext(ctx, "校准会话轮次数失败，将重试", "error", err)
+			slog.With("error", err).ErrorContext(ctx, "校准会话轮次数失败，将重试")
 		} else if calibrated > 0 {
 			delay = 10 * time.Millisecond
 		}
@@ -37,7 +37,7 @@ func (s *Service) Run(ctx context.Context) {
 		copied, err := q.CopyTurnBatch(c)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			slog.ErrorContext(ctx, "回填轮次月分区失败，保留原表并重试", "error", err)
+			slog.With("error", err).ErrorContext(ctx, "回填轮次月分区失败，保留原表并重试")
 		} else if copied > 0 {
 			delay = 10 * time.Millisecond
 		} else if copied == 0 {
@@ -45,7 +45,7 @@ func (s *Service) Run(ctx context.Context) {
 			ready, err := q.CutoverTurns(c)
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				slog.ErrorContext(ctx, "切换轮次月分区失败，保留原表并重试", "error", err)
+				slog.With("error", err).ErrorContext(ctx, "切换轮次月分区失败，保留原表并重试")
 			} else if ready {
 				slog.InfoContext(ctx, "轮次月分区切换完成，保留原表镜像")
 				delay = 10 * time.Millisecond

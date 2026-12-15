@@ -17,7 +17,7 @@ func consentToken(r *http.Request, requestID string) string {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil || cookie.Value == "" {
 		if err != nil && !errors.Is(err, http.ErrNoCookie) {
-			slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "consentToken", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(r.Context(), "处理授权确认令牌失败")
 		}
 		return ""
 	}
@@ -43,14 +43,14 @@ func sameOrigin(origin, publicURL string) bool {
 	actual, err := url.Parse(origin)
 	if err != nil || actual.User != nil || actual.Path != "" || actual.RawQuery != "" || actual.Fragment != "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "identity", "operation", "sameOrigin", "error", err)
+			slog.With("error", err, "module", "identity").Warn("校验请求来源失败")
 		}
 		return false
 	}
 	expected, err := url.Parse(publicURL)
 	if err != nil || expected.Hostname() == "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "identity", "operation", "sameOrigin", "error", err)
+			slog.With("error", err, "module", "identity").Warn("校验请求来源失败")
 		}
 		return false
 	}

@@ -2,7 +2,6 @@ package feedback
 
 import (
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/feedback/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
@@ -42,7 +41,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, scope memberscope
 	if v := strings.TrimSpace(r.URL.Query().Get("user_id")); v != "" {
 		var id pgtype.UUID
 		if err := id.Scan(v); err != nil || !id.Valid {
-			resource.Fail(r.Context(), w, resource.Invalid("用户 ID 无效"))
+			resource.Fail(r.Context(), w, resource.Invalid("用户 ID 无效").WithCause(err))
 			return
 		}
 		userID = &v
@@ -164,13 +163,13 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request, scope members
 	}
 	body, err := s.storage.Get(r.Context(), row.ObjectKey)
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "feedback", "operation", "download", "error", err)
+		slog.With("error", err, "module", "feedback").WarnContext(r.Context(), "下载反馈附件失败")
 		resource.Fail(r.Context(), w, storageFailure())
 		return
 	}
 	defer func() {
 		if closeErr := body.Close(); closeErr != nil && r.Context().Err() == nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "feedback.operation.warn", "关闭反馈附件读取流失败", "module", "feedback", "operation", "download", "feedback_id", row.FeedbackID, "attachment_id", row.ID, "error_type", errorType(closeErr))
+			slog.With("error", closeErr, "module", "feedback", "feedback_id", row.FeedbackID, "attachment_id", row.ID).WarnContext(r.Context(), "关闭反馈附件读取流失败")
 		}
 	}()
 	w.Header().Set("Content-Type", row.MimeType)
@@ -180,7 +179,7 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request, scope members
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("ETag", `"`+row.Sha256+`"`)
 	if _, err := io.Copy(w, body); err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "feedback.operation.warn", "传输反馈附件失败", "module", "feedback", "operation", "download", "feedback_id", row.FeedbackID, "attachment_id", row.ID, "error_type", errorType(err))
+		slog.With("error", err, "module", "feedback", "feedback_id", row.FeedbackID, "attachment_id", row.ID).WarnContext(r.Context(), "传输反馈附件失败")
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 )
 
 const maxMCPEdits = 50
@@ -91,7 +92,7 @@ func (s *Service) editMCPDocument(ctx context.Context, actor string, arguments m
 		return nil, resource.Invalid("kb_id 和 document_id 必填")
 	}
 	if input.ExpectedRevision <= 0 {
-		return nil, &resource.Error{Status: 428, Code: "precondition_required", Message: "请先读取文档并提供 expected_revision"}
+		return nil, web.Reject(428, "precondition_required", "请先读取文档并提供 expected_revision")
 	}
 	if len(input.Edits) == 0 || len(input.Edits) > maxMCPEdits {
 		return nil, resource.Invalid("edits 必须包含 1 到 50 项")

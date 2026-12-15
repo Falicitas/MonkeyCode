@@ -1,12 +1,20 @@
 package identity
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/jackc/pgx/v5"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestCloudApprovalUsesExactDeviceIdentity(t *testing.T) {
@@ -67,11 +75,77 @@ func TestCloudApprovalUsesExactDeviceIdentity(t *testing.T) {
 	}
 }
 
-type runtimeGate struct{ allowed bool }
-
-func (g *runtimeGate) RuntimeAllowed(context.Context, pgx.Tx, string, string) (bool, error) {
-	return g.allowed, nil
+type runtimeGate struct {
+	allowed bool
+	err     error
 }
+
+func (g *runtimeGate) RuntimeAllowed(ctx context.Context, _ pgx.Tx, _, _ string) (bool, error) {
+	if !g.allowed && g.err == nil {
+		logging.Bind(ctx, slog.String("environment_id", "env-1"))
+		logging.ResponseDetail(ctx, "云环境预付费周期已过期", nil)
+	}
+	return g.allowed, g.err
+}
+
+func TestRuntimeAccessResponseDiagnostics(t *testing.T) {
+	s, user, cookie, _ := deviceService(t)
+	device := deviceApplication(t, s)
+	view := deviceView(t, s, device, cookie)
+	deviceDecide(t, s, view, cookie, "approve", []string{"device:bind", "device:publish", "session:report"}, false, view["csrf_token"].(string), 200)
+	token, err := s.ExchangeDeviceCode(t.Context(), RuntimeClientID, device.DeviceCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		code, cause string
+		err         error
+	}{
+		{"authorization_state_unavailable", "云环境预付费周期已过期", nil},
+		{"service_unavailable", "查询运行端状态超时", errors.New("查询运行端状态超时")},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			s.WithRuntimeAccess(&runtimeGate{err: tc.err})
+			var logs bytes.Buffer
+			h := web.New(logging.New(&logs, slog.LevelWarn)).Middleware(s.RequireAgent(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Error("授权失败不应进入设置处理器")
+			})))
+			r := httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil)
+			r.Header.Set("Authorization", "Bearer "+token.AccessToken)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			body := w.Body.String()
+			if w.Code != http.StatusServiceUnavailable || !strings.Contains(body, tc.code) || strings.Contains(body, tc.cause) || strings.Contains(body, token.MachineID) || strings.Contains(body, "env-1") {
+				t.Fatalf("客户端错误响应不符合预期：%d %s", w.Code, body)
+			}
+			if strings.Contains(logs.String(), token.AccessToken) {
+				t.Fatal("日志包含访问令牌")
+			}
+			decoder := json.NewDecoder(&logs)
+			for decoder.More() {
+				var row map[string]any
+				if err := decoder.Decode(&row); err != nil {
+					t.Fatal(err)
+				}
+				if row["event"] != "http.response.error" {
+					continue
+				}
+				if tc.err == nil && (row["msg"] != tc.cause || row["error"] != nil) || tc.err != nil && (row["msg"] != "查询云环境授权状态失败" || row["error"] != tc.cause) {
+					t.Fatalf("业务拒绝与查询异常未区分：%v", row)
+				}
+				if row["code"] != tc.code || row["phase"] != "runtime_access" || row["machine_id"] != token.MachineID || row["user_id"] != user.ID || row["request_id"] != w.Header().Get("X-Request-ID") || row["trace_id"] == nil {
+					t.Fatalf("503 摘要缺少授权诊断：%v", row)
+				}
+				if tc.err == nil && row["environment_id"] != "env-1" || tc.err != nil && row["environment_id"] != nil {
+					t.Fatalf("环境关联不正确：%v", row)
+				}
+				return
+			}
+			t.Fatal("没有 503 响应日志")
+		})
+	}
+}
+
 func TestCloudGrantRetainedOnStopAndRevokedOnDelete(t *testing.T) {
 	s, user, _, _ := deviceService(t)
 	device := deviceApplication(t, s)

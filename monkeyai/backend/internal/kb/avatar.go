@@ -2,6 +2,7 @@ package kb
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -50,7 +51,7 @@ func (s *Service) serveAvatar(w http.ResponseWriter, req *http.Request, admin bo
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	if _, err := w.Write(data); err != nil {
-		slog.Error("写入输出失败", "module", "kb", "operation", "serveAvatar", "error", err)
+		slog.With("error", err, "module", "kb").ErrorContext(req.Context(), "写入输出失败")
 	}
 }
 
@@ -61,16 +62,16 @@ func (s *Service) readAvatarObject(ctx context.Context, key string) ([]byte, str
 	}
 	defer func() {
 		if err := body.Close(); err != nil {
-			slog.ErrorContext(ctx, "关闭资源失败", "module", "kb", "operation", "readAvatarObject", "error", err)
+			slog.With("error", err, "module", "kb").ErrorContext(ctx, "关闭资源失败")
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(body, 2<<20))
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "kb", "operation", "readAvatarObject", "error", err)
-		return nil, "", &resource.Error{Status: http.StatusBadGateway, Code: "storage_corrupted", Message: "知识库图标读取失败"}
+		slog.With("error", err, "module", "kb").WarnContext(ctx, "读取知识库头像失败")
+		return nil, "", resource.Error{Status: http.StatusBadGateway, Code: "storage_corrupted", Message: "知识库图标读取失败"}.WithCause(err)
 	}
 	if len(data) >= 2<<20 || assetMIME(data) == "" {
-		return nil, "", &resource.Error{Status: http.StatusBadGateway, Code: "storage_corrupted", Message: "知识库图标读取失败"}
+		return nil, "", resource.Error{Status: http.StatusBadGateway, Code: "storage_corrupted", Message: "知识库图标读取失败"}.WithCause(errors.New("知识库图标大小或媒体类型无效"))
 	}
 	return data, assetMIME(data), nil
 }

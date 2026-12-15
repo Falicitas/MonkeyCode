@@ -57,8 +57,8 @@ func WalletFromEnv() (*Wallet, error) {
 	if raw := os.Getenv("BAIZHIYUN_APP_ID"); raw != "" {
 		appID, err := strconv.Atoi(raw)
 		if err != nil {
-			slog.Warn("操作失败", "module", "billing", "operation", "WalletFromEnv", "error", err)
-			return nil, resource.Invalid("BAIZHIYUN_APP_ID 必须为整数")
+			slog.With("error", err, "module", "billing").Warn("读取钱包配置失败")
+			return nil, resource.Invalid("BAIZHIYUN_APP_ID 必须为整数").WithCause(err)
 		}
 		cfg.AppID = appID
 	}
@@ -84,7 +84,7 @@ func newWallet(cfg WalletConfig) (*Wallet, error) {
 	var err error
 	cfg.BaseURL, err = normalizeWalletURL(cfg.BaseURL)
 	if err != nil {
-		return nil, resource.Invalid("百智云服务 URL：" + err.Error())
+		return nil, resource.Invalid("百智云服务 URL：" + err.Error()).WithCause(err)
 	}
 	if cfg.AppID < 1 || cfg.AppID > 999 {
 		return nil, resource.Invalid("应用 ID 必须在 1 到 999 之间")
@@ -96,8 +96,8 @@ func newWallet(cfg WalletConfig) (*Wallet, error) {
 	}
 	pair, err := tls.X509KeyPair([]byte(cfg.Certificate), []byte(cfg.PrivateKey))
 	if err != nil {
-		slog.Warn("操作失败", "module", "billing", "operation", "newWallet", "error", err)
-		return nil, resource.Invalid("客户端证书或私钥格式无效，或证书与私钥不匹配")
+		slog.With("error", err, "module", "billing").Warn("初始化钱包失败")
+		return nil, resource.Invalid("客户端证书或私钥格式无效，或证书与私钥不匹配").WithCause(err)
 	}
 	block, _ := pem.Decode([]byte(cfg.PrivateKey))
 	if block == nil {
@@ -106,14 +106,14 @@ func newWallet(cfg WalletConfig) (*Wallet, error) {
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if _, ok := key.(*ecdsa.PrivateKey); err != nil || !ok {
 		if err != nil {
-			slog.Warn("操作失败", "module", "billing", "operation", "newWallet", "error", err)
+			slog.With("error", err, "module", "billing").Warn("初始化钱包失败")
 		}
-		return nil, resource.Invalid("百智云私钥必须为 PKCS#8 格式的 ECDSA 私钥（BEGIN PRIVATE KEY）")
+		return nil, resource.Invalid("百智云私钥必须为 PKCS#8 格式的 ECDSA 私钥（BEGIN PRIVATE KEY）").WithCause(err)
 	}
 	cert, err := x509.ParseCertificate(pair.Certificate[0])
 	if err != nil {
-		slog.Warn("操作失败", "module", "billing", "operation", "newWallet", "error", err)
-		return nil, resource.Invalid("客户端证书格式无效")
+		slog.With("error", err, "module", "billing").Warn("初始化钱包失败")
+		return nil, resource.Invalid("客户端证书格式无效").WithCause(err)
 	}
 	if time.Now().Before(cert.NotBefore) || !time.Now().Before(cert.NotAfter) {
 		return nil, resource.Invalid("客户端证书不在有效期内")
@@ -129,9 +129,9 @@ func newWallet(cfg WalletConfig) (*Wallet, error) {
 		ca, err := x509.ParseCertificate(block.Bytes)
 		if err != nil || !ca.IsCA {
 			if err != nil {
-				slog.Warn("操作失败", "module", "billing", "operation", "newWallet", "error", err)
+				slog.With("error", err, "module", "billing").Warn("初始化钱包失败")
 			}
-			return nil, resource.Invalid("CA 证书无效或不具备 CA 签发用途")
+			return nil, resource.Invalid("CA 证书无效或不具备 CA 签发用途").WithCause(err)
 		}
 		if time.Now().Before(ca.NotBefore) || !time.Now().Before(ca.NotAfter) {
 			return nil, resource.Invalid("CA 证书不在有效期内")
@@ -161,7 +161,7 @@ func (s *Service) walletConfig(ctx context.Context, q resource.Queryer) (*Wallet
 		Wallet *WalletConfig `json:"wallet"`
 	}
 	if err = json.Unmarshal(record.Value, &value); err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "billing", "operation", "walletConfig", "error", err)
+		slog.With("error", err, "module", "billing").WarnContext(ctx, "读取钱包配置失败")
 		return nil, errors.New("读取百智云配置失败")
 	}
 	return value.Wallet, nil
@@ -224,14 +224,17 @@ func (s *Service) saveWallet(ctx context.Context, q resource.Queryer, in map[str
 		next = previous.config
 	}
 	next.BaseURL, next.AppID = "", 0
-	if json.Unmarshal(in["base_url"], &next.BaseURL) != nil || json.Unmarshal(in["app_id"], &next.AppID) != nil {
-		return WalletInfo{}, WalletInfo{}, resource.Invalid("请提供百智云服务 URL 和应用 ID")
+	if err := json.Unmarshal(in["base_url"], &next.BaseURL); err != nil {
+		return WalletInfo{}, WalletInfo{}, resource.Invalid("请提供百智云服务 URL 和应用 ID").WithCause(err)
+	}
+	if err := json.Unmarshal(in["app_id"], &next.AppID); err != nil {
+		return WalletInfo{}, WalletInfo{}, resource.Invalid("请提供百智云服务 URL 和应用 ID").WithCause(err)
 	}
 	for name, target := range map[string]*string{"certificate": &next.Certificate, "private_key": &next.PrivateKey, "ca_certificate": &next.CACertificate} {
 		if raw, ok := in[name]; ok {
 			var value string
-			if string(raw) == "null" || json.Unmarshal(raw, &value) != nil {
-				return WalletInfo{}, WalletInfo{}, resource.Invalid("证书和私钥必须为 PEM 文本")
+			if err := json.Unmarshal(raw, &value); err != nil || string(raw) == "null" {
+				return WalletInfo{}, WalletInfo{}, resource.Invalid("证书和私钥必须为 PEM 文本").WithCause(err)
 			}
 			if value = strings.TrimSpace(value); value != "" {
 				*target = value
@@ -262,7 +265,7 @@ func normalizeWalletURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "billing", "operation", "normalizeWalletURL", "error", err)
+			slog.With("error", err, "module", "billing").Warn("解析钱包地址失败")
 		}
 		return "", errors.New("请输入完整的 HTTPS 服务地址，不含用户名或密码")
 	}
@@ -274,7 +277,7 @@ func normalizeWalletURL(raw string) (string, error) {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 {
 			if err != nil {
-				slog.Warn("操作失败", "module", "billing", "operation", "normalizeWalletURL", "error", err)
+				slog.With("error", err, "module", "billing").Warn("解析钱包地址失败")
 			}
 			return "", errors.New("端口必须在 1 到 65535 之间")
 		}

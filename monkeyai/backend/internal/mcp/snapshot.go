@@ -9,7 +9,6 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -106,7 +105,7 @@ func (s *Service) storeTools(ctx context.Context, c, cred resource.Object, start
 	if err != nil {
 		return err
 	}
-	defer rollbackMCP(ctx, tx, c.String("id"), cred.String("id"), "snapshot")
+	defer rollbackMCP(ctx, tx, c.String("id"), cred.String("id"))
 	q := sqlc.New(tx)
 	current, err := resource.DecodeObject(q.LockConnector(ctx, c.String("id")))
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && current.Int("config_revision") != c.Int("config_revision") {
@@ -136,7 +135,6 @@ func (s *Service) storeTools(ctx context.Context, c, cred resource.Object, start
 
 func (s *Service) recordTools(ctx context.Context, c, cred resource.Object, started time.Time, tools []remoteTool, invalidate bool) {
 	if err := s.storeTools(ctx, c, cred, started, tools, invalidate); err != nil && ctx.Err() == nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.tools.snapshot.failed", "保存 MCP 工具快照失败",
-			"connector_id", c.String("id"), "credential_id", cred.String("id"), "error", err)
+		slog.With("error", err, "event", "mcp.tools.snapshot.failed", "connector_id", c.String("id"), "credential_id", cred.String("id")).WarnContext(ctx, "保存 MCP 工具快照失败")
 	}
 }

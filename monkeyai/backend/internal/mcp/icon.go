@@ -12,11 +12,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -42,40 +41,40 @@ func (s *Service) iconRoutes(r chi.Router, admin bool) {
 func (s *Service) uploadIcon(w http.ResponseWriter, r *http.Request, admin bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, (1<<20)+4096)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "mcp", "operation", "uploadIcon", "error", err)
-		resource.Fail(r.Context(), w, resource.Invalid("图标必须小于 1 MiB"))
+		slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "上传连接器图标失败")
+		resource.Fail(r.Context(), w, resource.Invalid("图标必须小于 1 MiB").WithCause(err))
 		return
 	}
 	defer func() {
 		if err := r.MultipartForm.RemoveAll(); err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "mcp.operation.warn", "清理图标上传临时文件失败", "module", "mcp", "operation", "uploadIcon", "connector_id", chi.URLParam(r, "id"), "error", err)
+			slog.With("error", err, "module", "mcp", "connector_id", chi.URLParam(r, "id")).WarnContext(r.Context(), "清理图标上传临时文件失败")
 		}
 	}()
 	f, _, err := r.FormFile("icon")
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "mcp", "operation", "uploadIcon", "error", err)
-		resource.Fail(r.Context(), w, resource.Invalid("缺少 icon 文件"))
+		slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "上传连接器图标失败")
+		resource.Fail(r.Context(), w, resource.Invalid("缺少 icon 文件").WithCause(err))
 		return
 	}
 	defer func() {
 		if err := f.Close(); err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "mcp.operation.warn", "关闭 Connector 图标上传文件失败", "module", "mcp", "operation", "uploadIcon", "connector_id", chi.URLParam(r, "id"), "operation", "close_upload", "error", err)
+			slog.With("error", err, "module", "mcp", "connector_id", chi.URLParam(r, "id")).WarnContext(r.Context(), "关闭 Connector 图标上传文件失败")
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "mcp", "operation", "uploadIcon", "error", err)
+			slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "上传连接器图标失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("图标超限"))
+		resource.Fail(r.Context(), w, resource.Invalid("图标超限").WithCause(err))
 		return
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || (format != "png" && format != "jpeg") || config.Width > 4096 || config.Height > 4096 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "mcp", "operation", "uploadIcon", "error", err)
+			slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "上传连接器图标失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("图标仅支持不超过 4096 × 4096 的 PNG/JPEG"))
+		resource.Fail(r.Context(), w, resource.Invalid("图标仅支持不超过 4096 × 4096 的 PNG/JPEG").WithCause(err))
 		return
 	}
 	ctx := r.Context()
@@ -107,7 +106,7 @@ func (s *Service) uploadIcon(w http.ResponseWriter, r *http.Request, admin bool)
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollbackMCP(ctx, tx, chi.URLParam(r, "id"), "", "upload_icon")
+	defer rollbackMCP(ctx, tx, chi.URLParam(r, "id"), "")
 	p, err := resource.DecodeObject(sqlc.New(tx).LockIconConnector(ctx, sqlc.LockIconConnectorParams{ID: id, UserID: ""}))
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
@@ -118,7 +117,7 @@ func (s *Service) uploadIcon(w http.ResponseWriter, r *http.Request, admin bool)
 		return
 	}
 	if r.Header.Get("If-Match") == "" {
-		resource.Fail(r.Context(), w, &resource.Error{Status: http.StatusPreconditionRequired, Code: "precondition_required", Message: "更新需要 If-Match"})
+		resource.Fail(r.Context(), w, web.Reject(http.StatusPreconditionRequired, "precondition_required", "更新需要 If-Match"))
 		return
 	}
 	if r.Header.Get("If-Match") != fmt.Sprintf(`"%v"`, p["revision"]) {
@@ -152,7 +151,7 @@ func (s *Service) icon(w http.ResponseWriter, r *http.Request, connector string)
 	key, err := sqlc.New(s.Store.Pool).GetConnectorIcon(r.Context(), connector)
 	if err != nil || key == "" {
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "mcp.operation.error", "读取 Connector 图标失败", "module", "mcp", "operation", "icon", "connector_id", connector, "error", err)
+			slog.With("error", err, "module", "mcp", "connector_id", connector).ErrorContext(r.Context(), "读取 Connector 图标失败")
 		}
 		resource.Fail(r.Context(), w, resource.NotFound)
 		return
@@ -165,7 +164,7 @@ func (s *Service) icon(w http.ResponseWriter, r *http.Request, connector string)
 	}
 	defer func() {
 		if err := body.Close(); err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "mcp.operation.warn", "关闭 Connector 图标读取流失败", "module", "mcp", "operation", "icon", "connector_id", connector, "operation", "close_icon", "failure", err)
+			slog.With("error", err, "module", "mcp", "connector_id", connector).WarnContext(r.Context(), "关闭 Connector 图标读取流失败")
 		}
 	}()
 	mime := "application/octet-stream"
@@ -182,6 +181,6 @@ func (s *Service) icon(w http.ResponseWriter, r *http.Request, connector string)
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", `"`+resource.Hash(key)+`"`)
 	if _, err := io.Copy(w, body); err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "mcp.operation.warn", "传输 Connector 图标失败", "module", "mcp", "operation", "icon", "connector_id", connector, "error", err)
+		slog.With("error", err, "module", "mcp", "connector_id", connector).WarnContext(r.Context(), "传输 Connector 图标失败")
 	}
 }

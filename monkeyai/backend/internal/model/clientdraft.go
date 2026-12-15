@@ -17,7 +17,7 @@ func mergeModelInput(live, staged resource.Object, body json.RawMessage) (UserIn
 	var in UserInput
 	changes, err := resource.DecodeObject(body, nil)
 	if err != nil {
-		return in, resource.Invalid("模型参数格式无效")
+		return in, resource.Invalid("模型参数格式无效").WithCause(err)
 	}
 	merged := resource.Object{}
 	for _, src := range []resource.Object{live, staged, changes} {
@@ -41,7 +41,7 @@ func mergeModelInput(live, staged resource.Object, body json.RawMessage) (UserIn
 		return in, err
 	}
 	if err = json.Unmarshal(b, &in); err != nil {
-		return in, resource.Invalid("模型参数格式无效")
+		return in, resource.Invalid("模型参数格式无效").WithCause(err)
 	}
 	var base AdvancedConfig
 	for _, src := range []resource.Object{staged, live} {

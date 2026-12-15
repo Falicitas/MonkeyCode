@@ -87,7 +87,7 @@ func validateUpload(files []UploadFile) (int64, error) {
 		}
 		n, err := strconv.Atoi(match[2])
 		if err != nil {
-			return 0, resource.Invalid(err.Error())
+			return 0, resource.Invalid(err.Error()).WithCause(err)
 		}
 		if n != i+1 || (base != "" && !strings.EqualFold(base, match[1])) {
 			return 0, resource.Invalid("分卷编号必须从 001 连续递增，且属于同一资源包")
@@ -135,7 +135,7 @@ func (s *Service) uploadChunks(ctx context.Context, q resource.Queryer, upload *
 
 func (s *Service) lockUpload(ctx context.Context, id, actor string) (Upload, pgx.Tx, error) {
 	if _, err := uuid.Parse(id); err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "resourceimport", "operation", "lockUpload", "error", err)
+		slog.With("error", err, "module", "resourceimport").WarnContext(ctx, "锁定上传记录失败")
 		return Upload{}, nil, resource.NotFound
 	}
 	logging.Bind(ctx, slog.String("upload_id", id), slog.String("module", "resourceimport"), slog.String("phase", "lock_upload"))
@@ -146,7 +146,7 @@ func (s *Service) lockUpload(ctx context.Context, id, actor string) (Upload, pgx
 	data, err := sqlc.New(tx).LockImportUpload(ctx, sqlc.LockImportUploadParams{ID: id, ActorUserID: actor})
 	if err != nil {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "resourceimport", "operation", "lockUpload", "error", err)
+			slog.With("error", err, "module", "resourceimport").ErrorContext(ctx, "回滚事务失败")
 		}
 		return Upload{}, nil, err
 	}
@@ -156,7 +156,7 @@ func (s *Service) lockUpload(ctx context.Context, id, actor string) (Upload, pgx
 	}
 	if err != nil {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "resourceimport", "operation", "lockUpload", "error", err)
+			slog.With("error", err, "module", "resourceimport").ErrorContext(ctx, "回滚事务失败")
 		}
 		return Upload{}, nil, err
 	}
@@ -247,7 +247,7 @@ func (s *Service) listUploads(w http.ResponseWriter, r *http.Request) {
 func (s *Service) getUpload(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if _, err := uuid.Parse(id); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "getUpload", "error", err)
+		slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "查询上传记录失败")
 		resource.Fail(r.Context(), w, resource.NotFound)
 		return
 	}
@@ -277,16 +277,16 @@ func (s *Service) putChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(r.Context())); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "resourceimport", "operation", "putChunk", "error", err)
+			slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "回滚事务失败")
 		}
 	}()
 	index, err := strconv.Atoi(chi.URLParam(r, "index"))
 	size := upload.chunkSize(index)
 	if err != nil || size == 0 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "putChunk", "error", err)
+			slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "写入上传分片失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("传输块编号无效"))
+		resource.Fail(r.Context(), w, resource.Invalid("传输块编号无效").WithCause(err))
 		return
 	}
 	logging.Bind(r.Context(), slog.Int("chunk_index", index), slog.String("phase", "validate_chunk"))
@@ -306,19 +306,19 @@ func (s *Service) putChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "resourceimport", "operation", "putChunk", "error", err)
+			slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "关闭资源失败")
 		}
 		if err := os.Remove(file.Name()); err != nil && !os.IsNotExist(err) {
-			slog.Error("清理临时文件失败", "module", "resourceimport", "operation", "putChunk", "error", err)
+			slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "清理临时文件失败")
 		}
 	}()
 	hash := sha256.New()
 	length, err := io.Copy(io.MultiWriter(file, hash), http.MaxBytesReader(w, r.Body, size))
 	if err != nil || length != size || "sha256:"+hex.EncodeToString(hash.Sum(nil)) != expected {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "putChunk", "error", err)
+			slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "写入上传分片失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("传输块大小或校验值不匹配，请重试"))
+		resource.Fail(r.Context(), w, resource.Invalid("传输块大小或校验值不匹配，请重试").WithCause(err))
 		return
 	}
 	for _, chunk := range upload.Chunks {
@@ -374,7 +374,7 @@ func (s *Service) completeUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(r.Context())); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "resourceimport", "operation", "completeUpload", "error", err)
+			slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "回滚事务失败")
 		}
 	}()
 	if upload.Purpose == "client" {
@@ -404,7 +404,7 @@ func (s *Service) completeUpload(w http.ResponseWriter, r *http.Request) {
 			closeErr := stream.Close()
 			if readErr != nil || closeErr != nil || uint64(n) != entry.UncompressedSize64 {
 				if closeErr != nil {
-					slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "completeUpload", "error", closeErr)
+					slog.With("error", closeErr, "module", "resourceimport").WarnContext(r.Context(), "完成文件上传失败")
 				}
 				err = fmt.Errorf("文件 %s 损坏，请检查分卷是否完整且来自同一资源包", name)
 				break
@@ -412,7 +412,7 @@ func (s *Service) completeUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		resource.Fail(r.Context(), w, resource.Invalid("资源包不完整或格式无效："+err.Error()))
+		resource.Fail(r.Context(), w, resource.Invalid("资源包不完整或格式无效："+err.Error()).WithCause(err))
 		return
 	}
 	if err := sqlc.New(tx).ReadyImportUpload(r.Context(), sqlc.ReadyImportUploadParams{ID: upload.ID, PackageSha256: sha}); err != nil {
@@ -424,7 +424,7 @@ func (s *Service) completeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upload.Status, upload.PackageSHA256 = "ready", sha
-	logging.Event(r.Context(), slog.Default(), slog.LevelInfo, "resource.upload.sealed", "资源包上传已封存", "upload_id", upload.ID)
+	slog.With("event", "resource.upload.sealed", "upload_id", upload.ID).InfoContext(r.Context(), "资源包上传已封存")
 	resource.JSON(r.Context(), w, http.StatusOK, upload)
 }
 
@@ -437,7 +437,7 @@ func (s *Service) cancelUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(r.Context())); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "resourceimport", "operation", "cancelUpload", "error", err)
+			slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "回滚事务失败")
 		}
 	}()
 	if upload.Status == "imported" {
@@ -462,7 +462,7 @@ func (s *Service) CleanupUploads(ctx context.Context) error {
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "resourceimport", "operation", "CleanupUploads", "error", err)
+			slog.With("error", err, "module", "resourceimport").ErrorContext(ctx, "回滚事务失败")
 		}
 	}()
 	rows, err := sqlc.New(tx).ListExpiredImportUploads(ctx)
@@ -490,12 +490,16 @@ func (s *Service) CleanupUploads(ctx context.Context) error {
 func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
-	worker := logging.NewWorker(slog.Default(), "resourceimport", "cleanup_uploads", "storage")
+	worker := logging.NewWorker("resourceimport", "storage")
 	for {
 		cleanupCtx, cancel := context.WithTimeout(ctx, 50*time.Second)
 		err := s.CleanupUploads(cleanupCtx)
 		cancel()
-		worker.Report(ctx, err)
+		if failure, recovery := worker.Check(ctx, err); failure != nil {
+			slog.With(slog.GroupAttrs("", failure...)).WarnContext(ctx, "清理过期上传失败")
+		} else if recovery != nil {
+			slog.With(slog.GroupAttrs("", recovery...)).InfoContext(ctx, "清理过期上传已恢复")
+		}
 		select {
 		case <-ctx.Done():
 			return

@@ -57,7 +57,7 @@ func (s *Service) saveOutput(ctx context.Context, client *http.Client, jobID, ad
 	}
 	defer func() {
 		if err := stream.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "videogen", "operation", "saveOutput", "error", err)
+			slog.With("error", err, "module", "videogen").ErrorContext(ctx, "关闭资源失败")
 		}
 	}()
 	failure.expected = expected
@@ -68,12 +68,12 @@ func (s *Service) saveOutput(ctx context.Context, client *http.Client, jobID, ad
 	}
 	defer func() {
 		if err := os.Remove(file.Name()); err != nil && !os.IsNotExist(err) {
-			slog.Error("清理临时文件失败", "module", "videogen", "operation", "saveOutput", "error", err)
+			slog.With("error", err, "module", "videogen").ErrorContext(ctx, "清理临时文件失败")
 		}
 	}()
 	defer func() {
 		if err := file.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "videogen", "operation", "saveOutput", "error", err)
+			slog.With("error", err, "module", "videogen").ErrorContext(ctx, "关闭资源失败")
 		}
 	}()
 	failure.phase = "download_body"
@@ -94,7 +94,7 @@ func (s *Service) saveOutput(ctx context.Context, client *http.Client, jobID, ad
 	failure.phase = "inspect_media"
 	info, err := inspectMP4(file, count)
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "videogen", "operation", "saveOutput", "error", err)
+		slog.With("error", err, "module", "videogen").WarnContext(ctx, "保存生成视频失败")
 		info = mediaInfo{DurationMs: upstreamDurationMs}
 	}
 	failure.phase = "hash_output"
@@ -129,7 +129,7 @@ func (s *Service) saveOutput(ctx context.Context, client *http.Client, jobID, ad
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := s.storage.Delete(cleanup, key); err != nil {
-			slog.Error("清理存储对象失败", "module", "videogen", "operation", "saveOutput", "error", err)
+			slog.With("error", err, "module", "videogen").ErrorContext(ctx, "清理存储对象失败")
 		}
 		return VideoOutput{}, err
 	}

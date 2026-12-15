@@ -9,6 +9,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -42,7 +43,7 @@ func (s *Service) redeemCodeAndStoreToken(ctx context.Context, code Authorizatio
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "identity", "operation", "redeemCodeAndStoreToken", "error", err)
+			slog.With("error", err, "module", "identity").ErrorContext(ctx, "回滚事务失败")
 		}
 	}()
 	q := sqlc.New(tx)
@@ -73,20 +74,29 @@ func (s *Service) redeemCodeAndStoreToken(ctx context.Context, code Authorizatio
 	return grant, tx.Commit(ctx)
 }
 
-func (s *Service) rotateToken(ctx context.Context, oldRefreshHash, clientID, accessHash, refreshHash string, accessExpiry, refreshExpiry time.Time) (sqlc.OauthGrant, error) {
+func invalidRefresh(reason string) protocolError {
+	return protocolError{Code: "invalid_grant", Description: "refresh_token 无效或已过期", reason: reason}
+}
+
+func (s *Service) rotateToken(ctx context.Context, oldRefreshHash, clientID, accessHash, refreshHash string, accessExpiry, refreshExpiry time.Time) (_ sqlc.OauthGrant, err error) {
 	{
 		old, e := sqlc.New(s.db).GetRefreshToken(ctx, sqlc.GetRefreshTokenParams{RefreshTokenHash: oldRefreshHash, ClientID: clientID})
 		if errors.Is(e, pgx.ErrNoRows) {
-			return sqlc.OauthGrant{}, errInvalidGrant
+			return sqlc.OauthGrant{}, invalidRefresh("refresh_not_found")
 		}
 		if e != nil {
 			return sqlc.OauthGrant{}, e
 		}
+		defer func() {
+			if err != nil {
+				logging.Bind(ctx, slog.String("user_id", old.UserID))
+			}
+		}()
 		if e = s.directoryAccess(ctx, old.UserID, ""); e != nil {
 			if !errors.Is(e, directory.ErrDenied) {
 				return sqlc.OauthGrant{}, e
 			}
-			return sqlc.OauthGrant{}, errInvalidGrant
+			return sqlc.OauthGrant{}, invalidRefresh("directory_denied")
 		}
 	}
 	tx, err := s.db.Begin(ctx)
@@ -95,14 +105,14 @@ func (s *Service) rotateToken(ctx context.Context, oldRefreshHash, clientID, acc
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "identity", "operation", "rotateToken", "error", err)
+			slog.With("error", err, "module", "identity").ErrorContext(ctx, "回滚事务失败")
 		}
 	}()
 	q := sqlc.New(tx)
 	params := sqlc.GetRefreshTokenParams{RefreshTokenHash: oldRefreshHash, ClientID: clientID}
 	old, err := q.GetRefreshToken(ctx, params)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return sqlc.OauthGrant{}, errInvalidGrant
+		return sqlc.OauthGrant{}, invalidRefresh("refresh_not_found")
 	}
 	if err != nil {
 		return sqlc.OauthGrant{}, err
@@ -111,8 +121,15 @@ func (s *Service) rotateToken(ctx context.Context, oldRefreshHash, clientID, acc
 	if err != nil {
 		return sqlc.OauthGrant{}, err
 	}
-	if locked.RevokedAt != nil || !s.now().Before(locked.ExpiresAt) || locked.UserStatus != "active" || locked.UserDeletedAt != nil {
-		return sqlc.OauthGrant{}, errInvalidGrant
+	switch {
+	case locked.RevokedAt != nil:
+		return sqlc.OauthGrant{}, invalidRefresh("grant_revoked")
+	case !s.now().Before(locked.ExpiresAt):
+		return sqlc.OauthGrant{}, invalidRefresh("grant_expired")
+	case locked.UserDeletedAt != nil:
+		return sqlc.OauthGrant{}, invalidRefresh("user_deleted")
+	case locked.UserStatus != "active":
+		return sqlc.OauthGrant{}, invalidRefresh("user_inactive")
 	}
 	// 获取族锁后重新读取，才能识别另一个刷新事务刚刚消费的旧凭据。
 	old, err = q.GetRefreshToken(ctx, params)
@@ -129,17 +146,20 @@ func (s *Service) rotateToken(ctx context.Context, oldRefreshHash, clientID, acc
 		if s.grantRevoker != nil {
 			s.grantRevoker(old.GrantID)
 		}
-		return sqlc.OauthGrant{}, errInvalidGrant
+		return sqlc.OauthGrant{}, invalidRefresh("refresh_replay")
 	}
-	if old.RevokedAt != nil || !s.now().Before(old.RefreshExpiresAt) {
-		return sqlc.OauthGrant{}, errInvalidGrant
+	if old.RevokedAt != nil {
+		return sqlc.OauthGrant{}, invalidRefresh("refresh_revoked")
+	}
+	if !s.now().Before(old.RefreshExpiresAt) {
+		return sqlc.OauthGrant{}, invalidRefresh("refresh_expired")
 	}
 	changed, err := q.RotateToken(ctx, old.ID)
 	if err != nil {
 		return sqlc.OauthGrant{}, err
 	}
 	if changed != 1 {
-		return sqlc.OauthGrant{}, errInvalidGrant
+		return sqlc.OauthGrant{}, invalidRefresh("refresh_rotation_conflict")
 	}
 	err = issueClientToken(ctx, q, sqlc.CreateTokenParams{UserID: old.UserID, ClientID: clientID, GrantID: old.GrantID, ParentID: new(old.ID),
 		AccessTokenHash: accessHash, RefreshTokenHash: refreshHash, AccessExpiresAt: accessExpiry, RefreshExpiresAt: refreshExpiry})
@@ -170,7 +190,7 @@ func (s *Service) RevokeGrant(ctx context.Context, id, reason string) error {
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "identity", "operation", "RevokeGrant", "error", err)
+			slog.With("error", err, "module", "identity").ErrorContext(ctx, "回滚事务失败")
 		}
 	}()
 	q := sqlc.New(tx)

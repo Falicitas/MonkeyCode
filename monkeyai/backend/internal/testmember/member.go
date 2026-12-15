@@ -29,7 +29,7 @@ func (w userWriter) EnsureInitialAdmin(ctx context.Context, in member.InitialAdm
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "testmember", "operation", "EnsureInitialAdmin", "error", err)
+			slog.With("error", err, "module", "testmember").ErrorContext(ctx, "回滚事务失败")
 		}
 	}()
 	q := sqlc.New(tx)
@@ -60,7 +60,7 @@ func (w userWriter) CreateUser(ctx context.Context, in member.CreateUser) (membe
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "testmember", "operation", "CreateUser", "error", err)
+			slog.With("error", err, "module", "testmember").ErrorContext(ctx, "回滚事务失败")
 		}
 	}()
 	q := sqlc.New(tx)

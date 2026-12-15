@@ -16,7 +16,7 @@ func decodeMCPImage(encoded string) ([]byte, error) {
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
 	if err != nil {
-		return nil, resource.Invalid("图片必须使用标准 Base64 编码，不包含 data URL 前缀")
+		return nil, resource.Invalid("图片必须使用标准 Base64 编码，不包含 data URL 前缀").WithCause(err)
 	}
 	if len(data) == 0 || len(data) > imageUploadLimit {
 		return nil, resource.Invalid("图片不能为空且不能超过 100 MiB")

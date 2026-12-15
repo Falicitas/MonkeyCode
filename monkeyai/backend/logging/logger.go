@@ -3,42 +3,35 @@ package logging
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"runtime"
-	"time"
+	"slices"
 )
-
-func jsonHandler(output io.Writer, level slog.Leveler) slog.Handler {
-	return slog.NewJSONHandler(output, &slog.HandlerOptions{Level: level, AddSource: true,
-		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-			if a.Key == slog.SourceKey {
-				if source, ok := a.Value.Any().(*slog.Source); ok {
-					copy := *source
-					copy.File = filepath.Base(copy.File)
-					return slog.Any(a.Key, &copy)
-				}
-			}
-			return a
-		}})
-}
 
 // New constructs an unbuffered logger without a background worker.
 func New(output io.Writer, level slog.Leveler) *slog.Logger {
-	return slog.New(&safeHandler{next: jsonHandler(output, level)})
+	return NewWithFormat(output, level, "json")
 }
 
-type safeHandler struct {
+func NewWithFormat(output io.Writer, level slog.Leveler, format string) *slog.Logger {
+	opts := &slog.HandlerOptions{Level: level}
+	var handler slog.Handler
+	if format == "text" {
+		handler = slog.NewTextHandler(output, opts)
+	} else {
+		handler = slog.NewJSONHandler(output, opts)
+	}
+	return slog.New(&contextHandler{next: handler})
+}
+
+type contextHandler struct {
 	next   slog.Handler
 	attrs  []slog.Attr
 	groups []string
 }
 
-func (h *safeHandler) Enabled(ctx context.Context, level slog.Level) bool {
+func (h *contextHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.next.Enabled(ctx, level)
 }
 
@@ -52,18 +45,20 @@ func grouped(groups []string, a slog.Attr) slog.Attr {
 func mergeAttrs(attrs []slog.Attr) []slog.Attr {
 	out := make([]slog.Attr, 0, len(attrs))
 	index := make(map[string]int)
-	for _, a := range attrs {
+	var add func(slog.Attr)
+	add = func(a slog.Attr) {
 		if a.Equal(slog.Attr{}) {
-			continue
+			return
+		}
+		// 匿名组与同层属性共享索引，避免输出重复键。
+		if a.Key == "" && a.Value.Kind() == slog.KindGroup {
+			for _, child := range a.Value.Group() {
+				add(child)
+			}
+			return
 		}
 		if a.Value.Kind() == slog.KindGroup {
 			children := a.Value.Group()
-			if a.Key == "" {
-				for _, child := range mergeAttrs(children) {
-					out = append(out, child)
-				}
-				continue
-			}
 			if i, ok := index[a.Key]; ok && out[i].Value.Kind() == slog.KindGroup {
 				children = append(append([]slog.Attr(nil), out[i].Value.Group()...), children...)
 			}
@@ -76,36 +71,50 @@ func mergeAttrs(attrs []slog.Attr) []slog.Attr {
 			out = append(out, a)
 		}
 	}
+	for _, a := range attrs {
+		add(a)
+	}
 	return out
 }
 
-func (h *safeHandler) Handle(ctx context.Context, record slog.Record) error {
-	attrs := append([]slog.Attr(nil), h.attrs...)
-	record.Attrs(func(a slog.Attr) bool {
-		if a = safeAttr(a); !a.Equal(slog.Attr{}) {
-			attrs = append(attrs, grouped(h.groups, a))
-		}
-		return true
-	})
-	attrs = append(attrs, contextAttrs(ctx)...)
-	clean := slog.NewRecord(record.Time, record.Level, record.Message, record.PC)
-	clean.AddAttrs(mergeAttrs(attrs)...)
-	err := h.next.Handle(ctx, clean)
-	reportOutput(err)
-	return err
+func fieldOrder(key string) int {
+	switch key {
+	case "error":
+		return -2
+	case "event":
+		return -1
+	case "request_id":
+		return 1
+	case "trace_id":
+		return 2
+	}
+	return 0
 }
 
-func (h *safeHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+func (h *contextHandler) Handle(ctx context.Context, record slog.Record) error {
+	attrs := append([]slog.Attr(nil), h.attrs...)
+	record.Attrs(func(a slog.Attr) bool {
+		attrs = append(attrs, grouped(h.groups, a))
+		return true
+	})
+	attrs = mergeAttrs(append(attrs, contextAttrs(ctx)...))
+	slices.SortStableFunc(attrs, func(a, b slog.Attr) int {
+		return fieldOrder(a.Key) - fieldOrder(b.Key)
+	})
+	out := slog.NewRecord(record.Time, record.Level, record.Message, record.PC)
+	out.AddAttrs(attrs...)
+	return h.next.Handle(ctx, out)
+}
+
+func (h *contextHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	copy := *h
 	copy.attrs = append([]slog.Attr(nil), h.attrs...)
 	for _, a := range attrs {
-		if a = safeAttr(a); !a.Equal(slog.Attr{}) {
-			copy.attrs = append(copy.attrs, grouped(h.groups, a))
-		}
+		copy.attrs = append(copy.attrs, grouped(h.groups, a))
 	}
 	return &copy
 }
-func (h *safeHandler) WithGroup(name string) slog.Handler {
+func (h *contextHandler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
@@ -114,45 +123,19 @@ func (h *safeHandler) WithGroup(name string) slog.Handler {
 	return &copy
 }
 
-// LevelChanged bypasses only the business threshold for this fixed event.
-func LevelChanged(ctx context.Context, logger *slog.Logger, previous, current slog.Level) error {
-	var pcs [1]uintptr
-	runtime.Callers(2, pcs[:])
-	record := slog.NewRecord(time.Now(), slog.LevelInfo, "日志级别已修改", pcs[0])
-	record.AddAttrs(slog.String("event", "logging.level.changed"), slog.String("previous_level", previous.String()),
-		slog.String("current_level", current.String()), slog.Int("pid", os.Getpid()), slog.String("origin", "local_cli"))
-	return logger.Handler().Handle(ctx, record)
-}
-
 func ErrorLog(logger *slog.Logger) *log.Logger { return log.New(runtimeWriter{logger}, "", 0) }
 
 type runtimeWriter struct{ logger *slog.Logger }
 
 func (w runtimeWriter) Write(p []byte) (int, error) {
-	w.logger.Error("HTTP 运行时错误", "event", "runtime.http.error", "error_message", string(p))
+	w.logger.With("error", string(p), "event", "runtime.http.error").Error("HTTP 运行时错误")
 	return len(p), nil
 }
 
-func reportOutput(err error) {
-	if err == nil {
-		return
+// WithRequestFields 在初始化时为宿主传入的 logger 补充请求关联。
+func WithRequestFields(logger *slog.Logger) *slog.Logger {
+	if _, ok := logger.Handler().(*contextHandler); ok {
+		return logger
 	}
-	if _, fallback := fmt.Fprintln(os.Stderr, "结构化日志输出失败:", err); fallback != nil {
-		println("结构化日志及 stderr 输出失败:", err.Error(), fallback.Error())
-	}
-}
-
-func handle(ctx context.Context, logger *slog.Logger, record slog.Record) {
-	if _, ok := logger.Handler().(*safeHandler); !ok {
-		var attrs []slog.Attr
-		record.Attrs(func(a slog.Attr) bool { attrs = append(attrs, a); return true })
-		attrs = append(attrs, contextAttrs(ctx)...)
-		clean := slog.NewRecord(record.Time, record.Level, record.Message, record.PC)
-		clean.AddAttrs(mergeAttrs(attrs)...)
-		record = clean
-	}
-	err := logger.Handler().Handle(ctx, record)
-	if _, ok := logger.Handler().(*safeHandler); !ok {
-		reportOutput(err)
-	}
+	return slog.New(&contextHandler{next: logger.Handler()})
 }

@@ -393,6 +393,9 @@ func TestRemoteConfirmationRecovery(t *testing.T) {
 	if err = s.Finish(ctx, r.ID, Usage{Input: 10000, Cached: 4000, Output: 2000, Known: true, Result: "succeeded"}); err == nil {
 		t.Fatal("远程确认失败应保持待结算")
 	}
+	if failure := resource.AsError(err); failure.Status != 503 || failure.Cause == nil || failure.Cause.Error() != "连接中断" || strings.Contains(failure.Error(), "连接中断") {
+		t.Fatalf("交易确认错误未保留内部原因：%v", err)
+	}
 	a, err := s.Account(ctx, user)
 	if err != nil || a.Balance != amountText("10000") || a.Frozen != 0 {
 		t.Fatal(a, err)
@@ -433,8 +436,8 @@ func TestUnknownAndRejectedRemoteReservation(t *testing.T) {
 			p.Enabled = true
 			p.Mode = "remote"
 			setPolicy(t, s, p)
-			if _, err := s.Begin(ctx, Request{UserID: user, ResourceID: model, Category: "model"}); err == nil {
-				t.Fatal("不应放行上游")
+			if _, err := s.Begin(ctx, Request{UserID: user, ResourceID: model, Category: "model"}); !errors.Is(err, tc.err) {
+				t.Fatalf("预扣失败应拒绝交易并保留原因：%v", err)
 			}
 			a, err := s.Account(ctx, user)
 			if err != nil {
@@ -546,7 +549,7 @@ func TestQuotaChangePreservesUnopenedAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rollback(ctx, tx, "test_preserve_accounts", "")
+	defer rollback(ctx, tx, "")
 	if err = s.PreserveAccounts(ctx, tx); err != nil {
 		t.Fatal(err)
 	}

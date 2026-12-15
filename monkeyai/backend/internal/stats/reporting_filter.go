@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -37,8 +38,8 @@ func parseReportingFilter(r *http.Request, now time.Time, maxLimit int) (reporti
 		}
 		at, err := time.Parse(time.RFC3339, q.Get(key))
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "parseReportingFilter", "error", err)
-			return f, resource.Invalid(key + " 需使用 RFC3339 时间")
+			slog.With("error", err, "module", "stats").WarnContext(r.Context(), "解析报表筛选条件失败")
+			return f, resource.Invalid(key + " 需使用 RFC3339 时间").WithCause(err)
 		}
 		if key == "from" {
 			f.from = at
@@ -50,9 +51,9 @@ func parseReportingFilter(r *http.Request, now time.Time, maxLimit int) (reporti
 		n, err := strconv.Atoi(q.Get("limit"))
 		if err != nil || n < 1 || n > maxLimit {
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "parseReportingFilter", "error", err)
+				slog.With("error", err, "module", "stats").WarnContext(r.Context(), "解析报表筛选条件失败")
 			}
-			return f, resource.Invalid("limit 必须为 1 至 " + strconv.Itoa(maxLimit))
+			return f, resource.Invalid("limit 必须为 1 至 " + strconv.Itoa(maxLimit)).WithCause(err)
 		}
 		f.limit = n
 	}
@@ -70,9 +71,9 @@ func parseReportingFilter(r *http.Request, now time.Time, maxLimit int) (reporti
 			var id pgtype.UUID
 			if err := id.Scan(*item.target); err != nil || !id.Valid {
 				if err != nil {
-					slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "parseReportingFilter", "error", err)
+					slog.With("error", err, "module", "stats").WarnContext(r.Context(), "解析报表筛选条件失败")
 				}
-				return f, resource.Invalid(item.name + " 无效")
+				return f, resource.Invalid(item.name + " 无效").WithCause(err)
 			}
 		}
 	}
@@ -104,8 +105,8 @@ func parseReportingFilter(r *http.Request, now time.Time, maxLimit int) (reporti
 		if q.Has(item.name) {
 			value, err := strconv.ParseBool(q.Get(item.name))
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "parseReportingFilter", "error", err)
-				return f, resource.Invalid(item.name + " 无效")
+				slog.With("error", err, "module", "stats").WarnContext(r.Context(), "解析报表筛选条件失败")
+				return f, resource.Invalid(item.name + " 无效").WithCause(err)
 			}
 			*item.target = value
 		}
@@ -117,24 +118,25 @@ func parseReportingFilter(r *http.Request, now time.Time, maxLimit int) (reporti
 	if f.cursor != "" {
 		var c reportCursor
 		raw, err := base64.RawURLEncoding.DecodeString(f.cursor)
-		if err != nil || json.Unmarshal(raw, &c) != nil {
-			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "parseReportingFilter", "error", err)
-			}
-			return f, resource.Invalid("cursor 无效")
+		if err == nil {
+			err = json.Unmarshal(raw, &c)
+		}
+		if err != nil {
+			slog.With("error", err, "module", "stats").WarnContext(r.Context(), "解析报表筛选条件失败")
+			return f, resource.Invalid("cursor 无效").WithCause(err)
 		}
 		if !q.Has("from") {
 			f.from, err = time.Parse(time.RFC3339Nano, c.From)
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "parseReportingFilter", "error", err)
-				return f, resource.Invalid("cursor 时间无效")
+				slog.With("error", err, "module", "stats").WarnContext(r.Context(), "解析报表筛选条件失败")
+				return f, resource.Invalid("cursor 时间无效").WithCause(err)
 			}
 		}
 		if !q.Has("until") {
 			f.until, err = time.Parse(time.RFC3339Nano, c.Until)
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "parseReportingFilter", "error", err)
-				return f, resource.Invalid("cursor 时间无效")
+				slog.With("error", err, "module", "stats").WarnContext(r.Context(), "解析报表筛选条件失败")
+				return f, resource.Invalid("cursor 时间无效").WithCause(err)
 			}
 		}
 		if !f.from.Before(f.until) {
@@ -185,7 +187,7 @@ func (f reportingFilter) sqlParams(c reportCursor, sessionID string) []byte {
 	}
 	data, err := json.Marshal(values)
 	if err != nil {
-		slog.Error("编码统计筛选条件失败", "error", err)
+		slog.With("error", err).Error("编码统计筛选条件失败")
 		return nil
 	}
 	return data
@@ -199,11 +201,14 @@ func (f reportingFilter) decodeCursor() (reportCursor, error) {
 	}
 	var c reportCursor
 	raw, err := base64.RawURLEncoding.DecodeString(f.cursor)
-	if err != nil || json.Unmarshal(raw, &c) != nil || c.Fingerprint != f.fingerprint || c.From != f.from.Format(time.RFC3339Nano) || c.Until != f.until.Format(time.RFC3339Nano) {
+	if err == nil {
+		err = json.Unmarshal(raw, &c)
+	}
+	if err != nil || c.Fingerprint != f.fingerprint || c.From != f.from.Format(time.RFC3339Nano) || c.Until != f.until.Format(time.RFC3339Nano) {
 		if err != nil {
-			slog.Warn("操作失败", "module", "stats", "operation", "decodeCursor", "error", err)
+			slog.With("error", err, "module", "stats").Warn("解析统计游标失败")
 		}
-		return c, resource.Invalid("cursor 无效或筛选条件已变化")
+		return c, resource.Invalid("cursor 无效或筛选条件已变化").WithCause(err)
 	}
 	return c, nil
 }
@@ -212,7 +217,7 @@ func (f reportingFilter) encodeCursor(c reportCursor) string {
 	c.From, c.Until = f.from.Format(time.RFC3339Nano), f.until.Format(time.RFC3339Nano)
 	raw, err := json.Marshal(c)
 	if err != nil {
-		slog.Error("编码统计游标失败", "error", err)
+		slog.With("error", err).Error("编码统计游标失败")
 		return ""
 	}
 	return base64.RawURLEncoding.EncodeToString(raw)
@@ -226,7 +231,7 @@ func (s *Service) reportingRead(allowPurged bool, maxLimit int, query func(conte
 			if !allowPurged {
 				err = resource.Invalid("此接口不支持 include_purged")
 			} else if !s.canReadPurged(r) {
-				err = &resource.Error{Status: http.StatusForbidden, Code: "audit_permission_required", Message: "需要会话清除审计权限"}
+				err = web.Reject(http.StatusForbidden, "audit_permission_required", "需要会话清除审计权限")
 			}
 		}
 		if err != nil {
@@ -240,7 +245,7 @@ func (s *Service) reportingRead(allowPurged bool, maxLimit int, query func(conte
 			resource.Fail(r.Context(), w, err)
 			return
 		}
-		defer rollbackStats(ctx, tx, "session-reporting")
+		defer rollbackStats(ctx, tx)
 		out, err := query(ctx, tx, f)
 		if errors.Is(err, pgx.ErrNoRows) {
 			err = resource.NotFound
@@ -263,5 +268,5 @@ func unexpectedCursor() error {
 	return resource.Invalid("此接口不支持 cursor；仅资源和客户端列表支持游标分页")
 }
 func purgedSession() error {
-	return &resource.Error{Status: http.StatusGone, Code: "session_purged", Message: "会话统计数据已清除"}
+	return web.Reject(http.StatusGone, "session_purged", "会话统计数据已清除")
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"io"
 	"log/slog"
 	"net"
@@ -17,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/coder/websocket"
@@ -41,16 +40,16 @@ func respond(ctx context.Context, w http.ResponseWriter, code int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	body, err := json.Marshal(data)
 	if err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "endpoint.operation.error", "序列化端点响应失败", "module", "endpoint", "operation", "respond", "operation", "respond", "status", code, "error", err)
+		slog.With("error", err, "module", "endpoint", "status", code).ErrorContext(ctx, "序列化端点响应失败")
 		http.Error(w, web.Message(ctx, "http_500", http.StatusText(http.StatusInternalServerError)), http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(code)
 	if _, err := w.Write(append(body, '\n')); err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
-			logging.Event(ctx, slog.Default(), slog.LevelDebug, "endpoint.operation.debug", "端点响应连接已断开", "module", "endpoint", "operation", "respond", "operation", "respond", "status", code, "error", err)
+			slog.With("error", err, "module", "endpoint", "status", code).DebugContext(ctx, "端点响应连接已断开")
 		} else {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "endpoint.operation.warn", "端点响应写入失败", "module", "endpoint", "operation", "respond", "operation", "respond", "status", code, "error", err)
+			slog.With("error", err, "module", "endpoint", "status", code).WarnContext(ctx, "端点响应写入失败")
 		}
 	}
 }
@@ -88,7 +87,7 @@ func (s *Service) manage(w http.ResponseWriter, r *http.Request, fn func(context
 	defer s.release(credential.UserID, u)
 	if err := u.enter(ctx); err != nil {
 		if r.Context().Err() == nil {
-			logging.Event(r.Context(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "端点管理获取锁失败", "module", "endpoint", "operation", "manage", "user_id", credential.UserID, "operation", r.Method, "error", err)
+			s.logger.With("error", err, "module", "endpoint", "user_id", credential.UserID).WarnContext(r.Context(), "端点管理获取锁失败")
 		}
 		failure(r.Context(), w, 503, "service_unavailable")
 		return
@@ -100,7 +99,7 @@ func (s *Service) manage(w http.ResponseWriter, r *http.Request, fn func(context
 	}
 	if err := s.load(ctx, credential.UserID, u); err != nil {
 		if r.Context().Err() == nil {
-			logging.Event(r.Context(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "加载端点目录失败", "module", "endpoint", "operation", "manage", "user_id", credential.UserID, "operation", r.Method, "error", err)
+			s.logger.With("error", err, "module", "endpoint", "user_id", credential.UserID).WarnContext(r.Context(), "加载端点目录失败")
 		}
 		failure(r.Context(), w, 503, "service_unavailable")
 		return
@@ -113,7 +112,7 @@ func (s *Service) manage(w http.ResponseWriter, r *http.Request, fn func(context
 			w.Header().Set("Retry-After", strconv.Itoa(seconds))
 		}
 		if name == "service_unavailable" && r.Context().Err() == nil {
-			logging.Event(r.Context(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "端点管理操作失败", "module", "endpoint", "operation", "manage", "user_id", credential.UserID, "operation", r.Method, "error", err)
+			s.logger.With("error", err, "module", "endpoint", "user_id", credential.UserID).WarnContext(r.Context(), "端点管理操作失败")
 		}
 		failure(r.Context(), w, code, name)
 		return
@@ -164,7 +163,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, action string) 
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "endpoint", "operation", "update", "error", err)
+		slog.With("error", err, "module", "endpoint").WarnContext(r.Context(), "更新端点失败")
 		failure(r.Context(), w, 400, "invalid_request")
 		return
 	}
@@ -174,7 +173,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, action string) 
 		raw, ok := fields["alias"]
 		if err != nil || !ok || len(fields) != 1 || json.Unmarshal(raw, &alias) != nil || (alias != nil && !text(*alias, 128)) {
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "endpoint", "operation", "update", "error", err)
+				slog.With("error", err, "module", "endpoint").WarnContext(r.Context(), "更新端点失败")
 			}
 			failure(r.Context(), w, 400, "invalid_request")
 			return
@@ -197,7 +196,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, action string) 
 		} else {
 			u.endpoints[machine] = e
 		}
-		s.broadcast(user, u)
+		s.broadcast(ctx, user, u)
 		return s.view(u, e), nil
 	})
 }
@@ -205,7 +204,7 @@ func origin(value string) string {
 	u, err := url.Parse(value)
 	if err != nil || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "endpoint", "operation", "origin", "error", err)
+			slog.With("error", err, "module", "endpoint").Warn("解析请求来源失败")
 		}
 		return ""
 	}
@@ -229,7 +228,7 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 		parsed, err := url.Parse(o)
 		if len(values) != 1 || err != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || origin(o) == "" || origin(o) != origin(s.origin) {
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "endpoint", "operation", "connect", "error", err)
+				slog.With("error", err, "module", "endpoint").WarnContext(r.Context(), "建立端点连接失败")
 			}
 			failure(r.Context(), w, 403, "forbidden")
 			return
@@ -241,7 +240,7 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 	err := u.enter(ctx)
 	cancel()
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "endpoint", "operation", "connect", "error", err)
+		slog.With("error", err, "module", "endpoint").WarnContext(r.Context(), "建立端点连接失败")
 		failure(r.Context(), w, 503, "service_unavailable")
 		return
 	}
@@ -265,7 +264,7 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
 		if r.Context().Err() == nil {
-			logging.Event(r.Context(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "端点 WebSocket 握手失败", "module", "endpoint", "operation", "connect", "user_id", credential.UserID, "operation", "ws_accept", "error", err)
+			s.logger.With("error", err, "module", "endpoint", "user_id", credential.UserID).WarnContext(r.Context(), "端点 WebSocket 握手失败")
 		}
 		s.stats.handshakes.Add(1)
 		return
@@ -277,7 +276,7 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		cancel()
 		if err := ws.CloseNow(); err != nil {
-			slog.Error("关闭资源失败", "module", "endpoint", "operation", "connect", "error", err)
+			slog.With("error", err, "module", "endpoint").ErrorContext(r.Context(), "关闭资源失败")
 		}
 		return
 	}
@@ -290,13 +289,13 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 		workers.Wait()
 		cancel()
 		if err := ws.CloseNow(); err != nil {
-			slog.Error("关闭资源失败", "module", "endpoint", "operation", "connect", "error", err)
+			slog.With("error", err, "module", "endpoint").ErrorContext(r.Context(), "关闭资源失败")
 		}
 		cleanup, cancel := context.WithTimeout(context.Background(), s.timeDB)
 		defer cancel()
 		// 清理必须完成，不能因管理操作持锁而遗留一个永久离线连接。
 		if err := u.enter(context.Background()); err != nil {
-			logging.Event(r.Context(), s.logger, slog.LevelError, "endpoint.operation.error", "清理端点连接获取锁失败", "module", "endpoint", "operation", "connect", "user_id", credential.UserID, "machine_id", c.machine, "operation", "disconnect", "error", err)
+			s.logger.With("error", err, "module", "endpoint", "user_id", credential.UserID, "machine_id", c.machine).ErrorContext(r.Context(), "清理端点连接获取锁失败")
 		} else {
 			if u.connections[c.machine] == c {
 				delete(u.connections, c.machine)
@@ -305,19 +304,19 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 					e.LastSeenAt = &seen
 					u.endpoints[c.machine] = e
 				}
-				s.broadcast(credential.UserID, u)
+				s.broadcast(r.Context(), credential.UserID, u)
 			}
 			u.leave()
 		}
 		if c.machine != "" {
 			if err := s.store.Touch(cleanup, credential.UserID, c.machine, time.UnixMilli(c.seen.Load())); err != nil {
-				logging.Event(r.Context(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "端点断开时刷新在线时间失败", "module", "endpoint", "operation", "connect", "user_id", credential.UserID, "machine_id", c.machine, "operation", "disconnect_touch", "error", err)
+				s.logger.With("error", err, "module", "endpoint", "user_id", credential.UserID, "machine_id", c.machine).WarnContext(r.Context(), "端点断开时刷新在线时间失败")
 			}
 		}
 		s.mu.Lock()
 		delete(s.connections, c)
 		s.mu.Unlock()
-		logging.Event(r.Context(), s.logger, slog.LevelInfo, "endpoint.operation.info", "端点连接关闭", "module", "endpoint", "operation", "connect", "user_id", credential.UserID, "machine_id", c.machine, "close_code", c.code.Load())
+		s.logger.With("module", "endpoint", "user_id", credential.UserID, "machine_id", c.machine, "close_code", c.code.Load()).InfoContext(r.Context(), "端点连接关闭")
 		close(c.finished)
 	}()
 	ws.SetReadLimit(4096)
@@ -326,7 +325,7 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 	helloTimer.Stop()
 	if err != nil {
 		if !c.dead.Load() && !c.expected(err) {
-			logging.Event(r.Context(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "端点初始消息读取失败", "module", "endpoint", "operation", "connect", "user_id", credential.UserID, "operation", "handshake_read", "error", err)
+			s.logger.With("error", err, "module", "endpoint", "user_id", credential.UserID).WarnContext(r.Context(), "端点初始消息读取失败")
 		}
 		s.stats.handshakes.Add(1)
 		c.stop(1002)
@@ -355,14 +354,14 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 	defer checkCancel()
 	if err = u.enter(checkCtx); err != nil {
 		if !c.dead.Load() && !c.expected(err) {
-			logging.Event(r.Context(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "端点握手获取锁失败", "module", "endpoint", "operation", "connect", "user_id", credential.UserID, "operation", "handshake_lock", "error", err)
+			s.logger.With("error", err, "module", "endpoint", "user_id", credential.UserID).WarnContext(r.Context(), "端点握手获取锁失败")
 		}
 		c.stop(1013)
 		return
 	}
 	code, checkErr := s.check(checkCtx, credential)
 	if checkErr != nil && !c.dead.Load() && !c.expected(checkErr) {
-		logging.Event(r.Context(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "端点握手鉴权失败", "module", "endpoint", "operation", "connect", "user_id", credential.UserID, "operation", "handshake_verify", "error", checkErr)
+		s.logger.With("error", checkErr, "module", "endpoint", "user_id", credential.UserID).WarnContext(r.Context(), "端点握手鉴权失败")
 	}
 	if code != 0 || s.draining.Load() || c.dead.Load() {
 		u.leave()
@@ -389,13 +388,13 @@ func (s *Service) connect(w http.ResponseWriter, r *http.Request) {
 			}
 			u.connections[c.machine] = c
 			u.endpoints[c.machine] = e
-			s.broadcast(credential.UserID, u)
+			s.broadcast(r.Context(), credential.UserID, u)
 		}
 	}
 	u.leave()
 	if err != nil {
 		if _, name := status(err); name == "service_unavailable" && !c.dead.Load() && !c.expected(err) {
-			logging.Event(r.Context(), s.logger, slog.LevelWarn, "endpoint.operation.warn", "端点注册失败", "module", "endpoint", "operation", "connect", "user_id", credential.UserID, "machine_id", h.MachineID, "operation", "register", "error", err)
+			s.logger.With("error", err, "module", "endpoint", "user_id", credential.UserID, "machine_id", h.MachineID).WarnContext(r.Context(), "端点注册失败")
 		}
 		_, name := status(err)
 		if name == "endpoint_not_found" {

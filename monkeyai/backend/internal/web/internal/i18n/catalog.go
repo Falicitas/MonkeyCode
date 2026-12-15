@@ -86,6 +86,14 @@ func readCatalog() catalog {
 
 func HasCode(code string) bool { return messages[code] != nil }
 
+// 日志只复用已登记的静态文案，避免将动态响应中的用户输入写入日志。
+func LogMessage(code, source string) string {
+	if _, ok := translations.details[source]; ok {
+		return source
+	}
+	return messages[code]["zh-CN"]
+}
+
 func templatePattern(value string) *regexp.Regexp {
 	var expression strings.Builder
 	expression.WriteString("^")

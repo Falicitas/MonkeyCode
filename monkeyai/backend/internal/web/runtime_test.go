@@ -17,6 +17,128 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+func TestWithErrorUsesOriginalCauseAndRequestContext(t *testing.T) {
+	var logs bytes.Buffer
+	level := new(slog.LevelVar)
+	logger := logging.New(&logs, level)
+	previous := slog.Default()
+	slog.SetDefault(logger)
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	root := errors.New("连接池已关闭")
+	template := Internal("resource_error")
+	err := template.WithCause(BadRequest("invalid_request").WithCause(root))
+	if !errors.Is(err, root) || errors.Is(template, root) || err.Error() == root.Error() {
+		t.Fatal("错误链丢失或共享模板被修改")
+	}
+	derived := slog.With("error", err)
+	h := New(logger).Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		level.Set(slog.LevelError)
+		derived.WarnContext(r.Context(), "不应出现")
+		level.Set(slog.LevelWarn)
+		derived.WarnContext(r.Context(), "读取配置失败")
+	}))
+	r := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	r.Header.Set("traceparent", "00-1234567890abcdef1234567890abcdef-1234567890abcdef-00")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var row map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row["error"] != root.Error() || row["msg"] != "读取配置失败" || row["request_id"] != w.Header().Get("X-Request-ID") || row["trace_id"] != "1234567890abcdef1234567890abcdef" {
+		t.Fatalf("原始错误或请求关联错误：%v", row)
+	}
+	if _, ok := row["span_id"]; ok {
+		t.Fatalf("JSON 日志不应自动输出 span_id：%v", row)
+	}
+}
+
+func TestTextLoggerKeepsRequestFieldsAndOriginalError(t *testing.T) {
+	var logs bytes.Buffer
+	level := new(slog.LevelVar)
+	logger := logging.NewWithFormat(&logs, level, "text")
+	err := Internal("internal_error").WithCause(errors.New("查询失败 token=example"))
+	derived := logger.With("error", err)
+	h := New(logger).Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		level.Set(slog.LevelError)
+		derived.WarnContext(r.Context(), "不应输出")
+		level.Set(slog.LevelWarn)
+		derived.WarnContext(r.Context(), "加载配置失败")
+	}))
+	r := httptest.NewRequest(http.MethodGet, "/settings?token=private-token", nil)
+	r.Header.Set("traceparent", "00-1234567890abcdef1234567890abcdef-1234567890abcdef-00")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	line := logs.String()
+	if strings.Contains(line, "span_id=") {
+		t.Fatalf("文本日志不应自动输出 span_id：%s", line)
+	}
+	if strings.Contains(line, "private-token") || strings.Contains(line, "不应输出") || strings.Count(line, "\n") != 1 {
+		t.Fatalf("请求路径包含查询参数或日志级别错误：%s", line)
+	}
+	for _, want := range []string{"level=WARN", "msg=加载配置失败", `error="查询失败 token=example"`, "path=/settings", "request_id=" + w.Header().Get("X-Request-ID"), "trace_id=1234567890abcdef1234567890abcdef"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("文本日志缺少 %q：%s", want, line)
+		}
+	}
+}
+
+func TestRequestPathMasksRelayGrants(t *testing.T) {
+	for input, want := range map[string]string{
+		"/preview/device/secret/doc/1":                         "/preview/device/[REDACTED]/doc/1",
+		"/endpoints/device/files/secret/a.png":                 "/endpoints/device/files/[REDACTED]/a.png",
+		"/api/v1/endpoints/device/proxy/files/secret/dir/file": "/api/v1/endpoints/device/proxy/files/[REDACTED]/dir/file",
+		"/api/v1/endpoints/device/proxy/cap/secret/mcp":        "/api/v1/endpoints/device/proxy/cap/[REDACTED]/mcp",
+		"/api/v1/endpoints/device/proxy/uploads/secret/file":   "/api/v1/endpoints/device/proxy/uploads/[REDACTED]/file",
+		"/api/v1/endpoints/device/proxy/terminal":              "/api/v1/endpoints/device/proxy/terminal",
+	} {
+		var out bytes.Buffer
+		h := New(logging.New(&out, slog.LevelDebug)).Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != input {
+				t.Fatalf("请求路径被改写：%s", r.URL.Path)
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, input+"?key=secret", nil))
+		var row map[string]any
+		if err := json.Unmarshal(out.Bytes(), &row); err != nil || row["path"] != want || strings.Contains(out.String(), "secret") {
+			t.Fatalf("中转请求路径不正确：%s", out.String())
+		}
+	}
+}
+
+func TestResponseDetailOnlyAffectsResponseLog(t *testing.T) {
+	var logs bytes.Buffer
+	logger := logging.NewWithFormat(&logs, slog.LevelWarn, "text")
+	h := New(logger).Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		logging.ResponseDetail(ctx, "查询云环境授权状态失败", context.DeadlineExceeded)
+		logger.With("event", "test.independent").WarnContext(ctx, "独立事件")
+		JSON(ctx, w, 503, map[string]any{"error": Body(ctx, "service_unavailable", "环境状态暂不可用")})
+	}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil))
+	if strings.Contains(w.Body.String(), "deadline") || strings.Contains(w.Body.String(), "查询云环境授权状态失败") {
+		t.Fatal("内部诊断泄露到响应")
+	}
+	const fields = `level=ERROR msg=查询云环境授权状态失败 error="context deadline exceeded" event=http.response.error status=503 code=service_unavailable method=GET path=/api/v1/settings`
+	if !strings.Contains(logs.String(), fields+" request_id="+w.Header().Get("X-Request-ID")+" trace_id=") || strings.Count(logs.String(), "deadline exceeded") != 1 {
+		t.Fatal(logs.String())
+	}
+}
+
+func TestHTTPStatusDoesNotInventBusinessCode(t *testing.T) {
+	var out bytes.Buffer
+	h := New(logging.New(&out, slog.LevelWarn)).Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	var row map[string]any
+	if err := json.Unmarshal(out.Bytes(), &row); err != nil || row["status"] != float64(403) || row["code"] != nil {
+		t.Fatalf("无业务码时只应记录 HTTP 状态：%s", out.String())
+	}
+}
+
 func TestRuntimeErrorsHaveSearchableCorrelation(t *testing.T) {
 	for _, status := range []int{200, 400, 503} {
 		for _, locale := range []string{"zh-CN", "en-US"} {
@@ -27,8 +149,6 @@ func TestRuntimeErrorsHaveSearchableCorrelation(t *testing.T) {
 			handler := runtime.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				span = trace.SpanContextFromContext(r.Context())
 				logging.Expected(r.Context())
-				// 已有诊断不能抑制错误回包摘要。
-				logging.OwnDiagnostic(r.Context())
 				JSON(r.Context(), w, status, map[string]any{"error": Body(r.Context(), "invalid_request", "名称必须为字符串")})
 			}))
 			request := httptest.NewRequest("GET", "/private?token=private-token", nil)
@@ -53,8 +173,8 @@ func TestRuntimeErrorsHaveSearchableCorrelation(t *testing.T) {
 			if record["request_id"] != response.Header().Get("X-Request-ID") {
 				t.Fatal("本地请求编号丢失")
 			}
-			if strings.Contains(logs.String(), "private") {
-				t.Fatal("摘要包含私有路径或请求参数")
+			if record["path"] != "/private" || record["route"] != nil || strings.Contains(logs.String(), "private-token") {
+				t.Fatalf("错误摘要未保留请求路径或泄漏查询参数: %s", logs.String())
 			}
 		}
 	}
@@ -101,6 +221,27 @@ func TestGenericHandlersOwnDecodeAndErrors(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "private") {
 		t.Fatal("错误摘要泄露底层原文")
+	}
+}
+
+func TestHandlerFailureLogsCause(t *testing.T) {
+	var logs bytes.Buffer
+	router := chi.NewRouter()
+	router.Use(New(logging.New(&logs, slog.LevelWarn)).Middleware)
+	Routes(router).Get("/keys", func(context.Context) (string, error) {
+		return "", Internal("api_key_error").WithCause(errors.New("查询密钥超时 api_key=example"))
+	})
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", "/keys", nil))
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "api_key_error") || strings.Contains(w.Body.String(), "查询密钥超时") {
+		t.Fatalf("内部错误不应改变响应：%d %s", w.Code, w.Body.String())
+	}
+	var row map[string]any
+	if err := json.NewDecoder(&logs).Decode(&row); err != nil {
+		t.Fatal(err)
+	}
+	if row["event"] != "web.handler.failed" || row["error"] != "查询密钥超时 api_key=example" || row["request_id"] != w.Header().Get("X-Request-ID") {
+		t.Fatalf("处理失败日志缺少原始原因或请求关联：%v", row)
 	}
 }
 

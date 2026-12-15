@@ -1,11 +1,8 @@
 package relay
 
 import (
-	"context"
 	"log/slog"
 	"time"
-
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 const overloadInterval = 5 * time.Second
@@ -29,9 +26,7 @@ func (b *dataBudget) recordRejection(operation string) {
 			b.mu.Lock()
 			b.overload = nil
 			b.mu.Unlock()
-			logging.Event(context.Background(), b.logger, slog.LevelWarn, "relay.data.overload", "数据通道满额统计",
-				"window_ms", overloadInterval.Milliseconds(), "rejections", w.total, "rejected_by_operation", countGroup(w.rejected),
-				"peak_active", w.peak, "active_by_operation", w.active, "oldest_ms_by_operation", w.oldest)
+			b.logger.With("event", "relay.data.overload", "window_ms", overloadInterval.Milliseconds(), "rejections", w.total, "rejected_by_operation", countGroup(w.rejected), "peak_active", w.peak, "active_by_operation", w.active, "oldest_ms_by_operation", w.oldest).Warn("数据通道满额统计")
 		})
 	}
 	w.rejected[operation]++

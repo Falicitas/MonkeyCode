@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
 )
 
 func allowedIP(ip netip.Addr) bool { return netpolicy.AllowedIP(ip) }
@@ -150,7 +151,7 @@ func discoverWithClient(ctx context.Context, target string, headers map[string]s
 			NextCursor string       `json:"nextCursor"`
 		}
 		if err = json.Unmarshal(data, &list); err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "discoverWithClient", "error", err)
+			slog.With("error", err, "module", "mcp").WarnContext(ctx, "获取服务元数据失败")
 			return nil, failure("mcp_tools_invalid", err)
 		}
 		for _, t := range list.Tools {

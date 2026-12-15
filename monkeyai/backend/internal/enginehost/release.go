@@ -6,11 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -41,16 +42,28 @@ func (s *Service) manifest(version, arch string) (manifest, []byte, error) {
 	if err != nil {
 		return m, nil, err
 	}
-	if len(raw) > 16<<10 || json.Unmarshal(raw, &m) != nil || m.Version != version || m.Architecture != arch || !validReleaseFiles(m.Files) {
-		return m, nil, errors.New("发行清单无效")
+	if len(raw) > 16<<10 {
+		return m, nil, errors.New("发行清单超过 16 KiB")
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return m, nil, fmt.Errorf("解析 manifest.json 失败：%w", err)
+	}
+	if m.Version != version || m.Architecture != arch {
+		return m, nil, errors.New("发行清单版本或架构不匹配")
+	}
+	if !validReleaseFiles(m.Files) {
+		return m, nil, errors.New("发行清单组件列表无效")
 	}
 	for name := range m.Files {
 		if !hashPattern.MatchString(m.Files[name]) {
-			return m, nil, errors.New("发行摘要缺失")
+			return m, nil, fmt.Errorf("发行文件 %s 的摘要无效", name)
 		}
 		info, err := os.Lstat(filepath.Join(s.releases, version, arch, name))
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 256<<20 {
-			return m, nil, errors.New("发行文件缺失或类型无效")
+		if err != nil {
+			return m, nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 256<<20 {
+			return m, nil, fmt.Errorf("发行文件 %s 的类型或大小无效", name)
 		}
 	}
 	if m.VM != nil {
@@ -58,7 +71,10 @@ func (s *Service) manifest(version, arch string) (manifest, []byte, error) {
 			return m, nil, errors.New("Firecracker发行清单无效")
 		}
 		info, err := os.Lstat(filepath.Join(s.releases, version, arch, "firecracker.tgz"))
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 1<<30 {
+		if err != nil {
+			return m, nil, err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 1<<30 {
 			return m, nil, errors.New("Firecracker依赖归档缺失或类型无效")
 		}
 	}
@@ -100,6 +116,7 @@ func (s *Service) script(w http.ResponseWriter, r *http.Request) {
 	for _, arch := range []string{"amd64", "arm64"} {
 		m, raw, err := s.manifest(version, arch)
 		if err != nil {
+			logging.FromContext(r.Context()).With("error", err, "version", version, "arch", arch).ErrorContext(r.Context(), "读取 Engine 安装脚本发行清单失败")
 			http.Error(w, web.Message(r.Context(), "", "服务器安装资源不完整"), http.StatusServiceUnavailable)
 			return
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resourceimport/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -59,7 +60,7 @@ func selectSections(request []string, info designcatalog.Inspection) ([]string, 
 			return nil, resource.Invalid("不支持知识库分区版本")
 		}
 		if section == "design" && !info.Design.Supported {
-			return nil, &resource.Error{Status: 400, Code: "unsupported_design_section", Message: "不支持设计分区版本"}
+			return nil, web.Reject(400, "unsupported_design_section", "不支持设计分区版本")
 		}
 	}
 	out := []string{}
@@ -168,7 +169,7 @@ func (s *Service) previewSections(ctx context.Context, loaded loadedImport) (Pre
 			pre, err := s.design.Plan(ctx, loaded.design)
 			if err != nil {
 				status, code, message := sectionError(err)
-				return out, &resource.Error{Status: status, Code: code, Message: message}
+				return out, resource.Error{Status: status, Code: code, Message: message}.WithCause(err)
 			}
 			plan = SectionPlan{PlanDigest: pre.PlanDigest, Design: &pre}
 		}
@@ -313,7 +314,7 @@ func (s *Service) applySections(ctx context.Context, loaded loadedImport) (Secti
 						err = tx.Commit(ctx)
 					}
 					if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-						slog.Error("回滚事务失败", "module", "resourceimport", "operation", "applySections", "error", err)
+						slog.With("error", err, "module", "resourceimport").ErrorContext(ctx, "回滚事务失败")
 					}
 				}
 			}
@@ -333,7 +334,7 @@ func (s *Service) applySections(ctx context.Context, loaded loadedImport) (Secti
 			recordErr := saveSection(recordCtx, s.Pool, loaded, section, plan.PlanDigest, result)
 			cancel()
 			if recordErr != nil {
-				slog.WarnContext(ctx, "操作失败", "module", "resourceimport", "operation", "applySections", "error", recordErr)
+				slog.With("error", recordErr, "module", "resourceimport").WarnContext(ctx, "应用导入内容失败")
 				result.Error = &SectionError{"service_unavailable", "分区结果未能持久化，请重新预览恢复状态"}
 				result.HTTPStatus = 503
 				failureStatus = 503

@@ -14,6 +14,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/videogen"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -46,19 +47,19 @@ func (p *Proxy) Register(router chi.Router) {
 func (p *Proxy) authorize(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	credential, ok := proxy.Credential(r)
 	if !ok {
-		resource.Fail(r.Context(), w, &resource.Error{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "缺少 API Key"})
+		resource.Fail(r.Context(), w, web.Reject(http.StatusUnauthorized, "unauthorized", "缺少 API Key"))
 		return "", "", false
 	}
 	if p.keys == nil || p.videos == nil {
-		resource.Fail(r.Context(), w, &resource.Error{Status: http.StatusServiceUnavailable, Code: "video_unavailable", Message: "视频接口未就绪"})
+		resource.Fail(r.Context(), w, web.Reject(http.StatusServiceUnavailable, "video_unavailable", "视频接口未就绪"))
 		return "", "", false
 	}
 	userID, err := p.keys.Authenticate(r.Context(), credential, "model:invoke")
 	if err != nil || userID == "" {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "videoproxy", "operation", "authorize", "error", err)
+			slog.With("error", err, "module", "videoproxy").WarnContext(r.Context(), "校验视频请求权限失败")
 		}
-		resource.Fail(r.Context(), w, &resource.Error{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "API Key 无效"})
+		resource.Fail(r.Context(), w, web.Reject(http.StatusUnauthorized, "unauthorized", "API Key 无效").WithCause(err))
 		return "", "", false
 	}
 	return userID, credential, true
@@ -72,24 +73,24 @@ func (p *Proxy) upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 11<<20)
 	parts, err := r.MultipartReader()
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "videoproxy", "operation", "upload", "error", err)
-		resource.Fail(r.Context(), w, resource.Invalid("参考图上传格式无效"))
+		slog.With("error", err, "module", "videoproxy").WarnContext(r.Context(), "上传视频素材失败")
+		resource.Fail(r.Context(), w, resource.Invalid("参考图上传格式无效").WithCause(err))
 		return
 	}
 	part, err := parts.NextPart()
 	if err != nil || part.FormName() != "file" {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "videoproxy", "operation", "upload", "error", err)
+			slog.With("error", err, "module", "videoproxy").WarnContext(r.Context(), "上传视频素材失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("缺少参考图 file 字段"))
+		resource.Fail(r.Context(), w, resource.Invalid("缺少参考图 file 字段").WithCause(err))
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(part, (10<<20)+1))
 	if err != nil || len(data) == 0 || len(data) > 10<<20 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "videoproxy", "operation", "upload", "error", err)
+			slog.With("error", err, "module", "videoproxy").WarnContext(r.Context(), "上传视频素材失败")
 		}
-		resource.Fail(r.Context(), w, &resource.Error{Status: http.StatusRequestEntityTooLarge, Code: "video_input_too_large", Message: "视频参考图超过大小限制"})
+		resource.Fail(r.Context(), w, web.Reject(http.StatusRequestEntityTooLarge, "video_input_too_large", "视频参考图超过大小限制").WithCause(err))
 		return
 	}
 	if _, err := parts.NextPart(); !errors.Is(err, io.EOF) {
@@ -110,7 +111,7 @@ func (p *Proxy) generate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p.resolver == nil {
-		resource.Fail(r.Context(), w, &resource.Error{Status: http.StatusServiceUnavailable, Code: "video_unavailable", Message: "视频模型未就绪"})
+		resource.Fail(r.Context(), w, web.Reject(http.StatusServiceUnavailable, "video_unavailable", "视频模型未就绪"))
 		return
 	}
 	var input videogen.GenerateInput
@@ -118,9 +119,9 @@ func (p *Proxy) generate(w http.ResponseWriter, r *http.Request) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil || input.Model == "" || input.Mode == "" {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "videoproxy", "operation", "generate", "error", err)
+			slog.With("error", err, "module", "videoproxy").WarnContext(r.Context(), "处理视频生成请求失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("视频生成请求格式无效"))
+		resource.Fail(r.Context(), w, resource.Invalid("视频生成请求格式无效").WithCause(err))
 		return
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
@@ -188,7 +189,7 @@ func (p *Proxy) output(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if err := body.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "videoproxy", "operation", "output", "error", err)
+			slog.With("error", err, "module", "videoproxy").ErrorContext(r.Context(), "关闭资源失败")
 		}
 	}()
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -197,28 +198,28 @@ func (p *Proxy) output(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Accept-Ranges", "bytes")
 	start, end, ranged, err := parseRange(r.Header.Get("Range"), size)
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "videoproxy", "operation", "output", "error", err)
+		slog.With("error", err, "module", "videoproxy").WarnContext(r.Context(), "读取生成视频失败")
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 		return
 	}
 	if ranged {
 		if _, err := io.CopyN(io.Discard, body, start); err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "videoproxy", "operation", "output", "error", err)
+			slog.With("error", err, "module", "videoproxy").WarnContext(r.Context(), "读取生成视频失败")
 			return
 		}
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 		w.Header().Set("Content-Length", strconv.FormatInt(end-start+1, 10))
 		w.WriteHeader(http.StatusPartialContent)
 		if _, err := io.CopyN(w, body, end-start+1); err != nil {
-			slog.Error("传输响应失败", "module", "videoproxy", "operation", "output", "error", err)
+			slog.With("error", err, "module", "videoproxy").ErrorContext(r.Context(), "传输响应失败")
 		}
 		return
 	}
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.WriteHeader(http.StatusOK)
 	if _, err := io.CopyN(w, body, size); err != nil {
-		slog.Error("传输响应失败", "module", "videoproxy", "operation", "output", "error", err)
+		slog.With("error", err, "module", "videoproxy").ErrorContext(r.Context(), "传输响应失败")
 	}
 }
 
@@ -237,7 +238,7 @@ func parseRange(header string, size int64) (int64, int64, bool, error) {
 		length, err := strconv.ParseInt(parts[1], 10, 64)
 		if err != nil || length <= 0 {
 			if err != nil {
-				slog.Warn("操作失败", "module", "videoproxy", "operation", "parseRange", "error", err)
+				slog.With("error", err, "module", "videoproxy").Warn("解析视频请求范围失败")
 			}
 			return 0, 0, false, errors.New("视频 Range 长度无效")
 		}
@@ -249,7 +250,7 @@ func parseRange(header string, size int64) (int64, int64, bool, error) {
 	start, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil || start >= size || start < 0 {
 		if err != nil {
-			slog.Warn("操作失败", "module", "videoproxy", "operation", "parseRange", "error", err)
+			slog.With("error", err, "module", "videoproxy").Warn("解析视频请求范围失败")
 		}
 		return 0, 0, false, errors.New("视频 Range 起点无效")
 	}
@@ -258,7 +259,7 @@ func parseRange(header string, size int64) (int64, int64, bool, error) {
 		end, err = strconv.ParseInt(parts[1], 10, 64)
 		if err != nil || end < start {
 			if err != nil {
-				slog.Warn("操作失败", "module", "videoproxy", "operation", "parseRange", "error", err)
+				slog.With("error", err, "module", "videoproxy").Warn("解析视频请求范围失败")
 			}
 			return 0, 0, false, errors.New("视频 Range 终点无效")
 		}

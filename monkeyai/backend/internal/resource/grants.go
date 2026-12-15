@@ -47,11 +47,12 @@ func checkRetiredGrants(ctx context.Context, tx pgx.Tx, kind, id string, raw any
 	}
 	var requested []Object
 	data, err := json.Marshal(raw)
-	if err != nil || json.Unmarshal(data, &requested) != nil {
-		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "resource", "operation", "checkRetiredGrants", "error", err)
-		}
-		return Invalid("授权格式无效")
+	if err == nil {
+		err = json.Unmarshal(data, &requested)
+	}
+	if err != nil {
+		slog.With("error", err, "module", "resource").WarnContext(ctx, "检查已失效授权失败")
+		return Invalid("授权格式无效").WithCause(err)
 	}
 	for _, entry := range requested {
 		user := entry.String("user_id")
@@ -126,7 +127,7 @@ func (s *Store) RegisterGrants(r chi.Router, resources map[string]*CRUD) {
 			Fail(r.Context(), w, err)
 			return
 		}
-		defer func() { rollback(ctx, tx, "update_grants", chi.URLParam(r, "id")) }()
+		defer func() { rollback(ctx, tx, chi.URLParam(r, "id")) }()
 		id := chi.URLParam(r, "id")
 		o, err := DecodeObject(c.Def.Repository(tx).LockResource(ctx, id))
 		if err != nil {

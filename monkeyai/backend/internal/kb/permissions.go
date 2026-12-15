@@ -8,6 +8,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -86,7 +87,7 @@ func requireContentWrite(ctx context.Context, q resource.Queryer, kbID, actor st
 		return resource.NotFound
 	}
 	if !p.CanWriteContent {
-		return &resource.Error{Status: http.StatusForbidden, Code: "kb_write_forbidden", Message: "知识库仅有只读权限"}
+		return web.Reject(http.StatusForbidden, "kb_write_forbidden", "知识库仅有只读权限")
 	}
 	return nil
 }
@@ -109,7 +110,7 @@ func checkDocumentVersion(current resource.Object, expected int64) error {
 		return resource.Invalid("文档版本无效")
 	}
 	if expected != 0 && expected != objectInt64(current["revision"]) {
-		return &resource.Error{Status: 412, Code: "document_revision_conflict", Message: "文档已更新，请刷新后重试"}
+		return web.Reject(412, "document_revision_conflict", "文档已更新，请刷新后重试")
 	}
 	return nil
 }
@@ -145,7 +146,7 @@ func requireDocumentVersion(ctx context.Context, q resource.Queryer, current res
 	if item.String("ownership_type") == "user" && item.String("owner_user_id") == actor {
 		return nil
 	}
-	return &resource.Error{Status: 428, Code: "precondition_required", Message: "请先读取文档并提供 expected_revision"}
+	return web.Reject(428, "precondition_required", "请先读取文档并提供 expected_revision")
 }
 
 // Metadata and tree edits also invalidate stale editors. If they invalidate an

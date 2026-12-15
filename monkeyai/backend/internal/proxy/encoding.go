@@ -30,7 +30,7 @@ func negotiateEncoding(values []string) (string, bool) {
 				q, err := strconv.ParseFloat(strings.TrimSpace(weight), 64)
 				if err != nil || !(q >= 0 && q <= 1) {
 					if err != nil {
-						slog.Warn("操作失败", "module", "proxy", "operation", "negotiateEncoding", "error", err)
+						slog.With("error", err, "module", "proxy").Warn("协商响应编码失败")
 					}
 					quality = 0
 					break

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"sync"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/rootgroup"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -57,7 +57,7 @@ func defaultPolicy() Policy {
 func (p Policy) period(now time.Time) (time.Time, time.Time) {
 	zone, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
-		logging.Event(context.Background(), slog.Default(), slog.LevelError, "billing.operation.error", "加载计费时区失败，使用固定东八区", "module", "billing", "operation", "period", "operation", "load_billing_timezone", "error", err)
+		slog.With("error", err, "module", "billing").Error("加载计费时区失败，使用固定东八区")
 		zone = time.FixedZone("CST", 8*60*60)
 	}
 	n := now.In(zone)
@@ -179,7 +179,7 @@ func (s *Service) policy(ctx context.Context, q resource.Queryer, lock bool) (Po
 }
 func (s *Service) Policy(ctx context.Context) (Policy, error) { return s.policy(ctx, s.pool, false) }
 func fail(status int, code, message string) error {
-	return &resource.Error{Status: status, Code: code, Message: message}
+	return web.Reject(status, code, message)
 }
 
 var insufficient = fail(402, "insufficient_credits", "当期可用积分不足")
@@ -277,9 +277,9 @@ func (s *Service) ensureAccountAt(ctx context.Context, tx pgx.Tx, user string, p
 	}
 	return accountRow(ctx, tx, user, start)
 }
-func rollback(ctx context.Context, tx pgx.Tx, operation, transactionID string) {
+func rollback(ctx context.Context, tx pgx.Tx, transactionID string) {
 	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "billing.operation.error", "回滚计费事务失败", "module", "billing", "operation", "rollback", "operation", operation, "transaction_id", transactionID, "error", err)
+		slog.With("error", err, "module", "billing", "transaction_id", transactionID).ErrorContext(ctx, "回滚计费事务失败")
 	}
 }
 
@@ -288,7 +288,7 @@ func (s *Service) Account(ctx context.Context, user string) (Account, error) {
 	if err != nil {
 		return Account{}, err
 	}
-	defer rollback(ctx, tx, "account", "")
+	defer rollback(ctx, tx, "")
 	p, err := s.policy(ctx, tx, false)
 	if err != nil {
 		return Account{}, err

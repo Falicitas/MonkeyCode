@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -21,7 +22,7 @@ var (
 	o200kCodec = sync.OnceValue(func() tokenizer.Codec {
 		codec, err := tokenizer.Get(tokenizer.O200kBase)
 		if err != nil {
-			slog.Error("加载分词器失败", "error", err)
+			slog.With("error", err).Error("加载分词器失败")
 			return nil
 		}
 		return codec
@@ -29,7 +30,7 @@ var (
 	cl100kCodec = sync.OnceValue(func() tokenizer.Codec {
 		codec, err := tokenizer.Get(tokenizer.Cl100kBase)
 		if err != nil {
-			slog.Error("加载分词器失败", "error", err)
+			slog.With("error", err).Error("加载分词器失败")
 			return nil
 		}
 		return codec
@@ -37,6 +38,7 @@ var (
 )
 
 type tokenEstimate struct {
+	ctx       context.Context
 	request   []byte
 	codec     tokenizer.Codec
 	source    string
@@ -48,16 +50,16 @@ type tokenEstimate struct {
 	complete  bool
 }
 
-func newTokenEstimate(pc *proxyContext) *tokenEstimate {
+func newTokenEstimate(ctx context.Context, pc *proxyContext) *tokenEstimate {
 	if pc == nil || len(pc.requestBody) == 0 {
 		return nil
 	}
 	request, _, err := rawObject(pc.requestBody)
 	if err != nil {
-		slog.Warn("操作失败", "module", "proxy", "operation", "newTokenEstimate", "error", err)
+		slog.With("error", err, "module", "proxy").WarnContext(ctx, "解析用量估算请求失败")
 		return nil
 	}
-	e := &tokenEstimate{request: pc.requestBody, source: "heuristic", supported: true, parts: make(map[string]*strings.Builder), partial: make(map[string]bool)}
+	e := &tokenEstimate{ctx: ctx, request: pc.requestBody, source: "heuristic", supported: true, parts: make(map[string]*strings.Builder), partial: make(map[string]bool)}
 	model := pc.target.UpstreamModel
 	if model == "" && len(request["model"]) > 0 {
 		_ = json.Unmarshal(request["model"], &model)
@@ -195,7 +197,7 @@ func (e *tokenEstimate) jsonPart(key string, value any) {
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		slog.Warn("操作失败", "module", "proxy", "operation", "jsonPart", "error", err)
+		slog.With("error", err, "module", "proxy").WarnContext(e.ctx, "编码用量估算片段失败")
 		e.supported = false
 		return
 	}
@@ -243,10 +245,10 @@ func (e *tokenEstimate) tokens() uint64 {
 func (e *tokenEstimate) input() (uint64, bool) {
 	request, err := estimateObject(e.request)
 	if err != nil {
-		slog.Warn("操作失败", "module", "proxy", "operation", "input", "error", err)
+		slog.With("error", err, "module", "proxy").WarnContext(e.ctx, "估算输入用量失败")
 		return 0, false
 	}
-	input := &tokenEstimate{codec: e.codec, source: e.source, supported: true, parts: make(map[string]*strings.Builder)}
+	input := &tokenEstimate{ctx: e.ctx, codec: e.codec, source: e.source, supported: true, parts: make(map[string]*strings.Builder)}
 	var overhead uint64 = 3
 	seen := false
 	for _, field := range []string{"system", "instructions", "messages", "input"} {
@@ -291,7 +293,7 @@ func (e *tokenEstimate) response(path string, data []byte) {
 	response, err := estimateObject(data)
 	if err != nil || response == nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "proxy", "operation", "response", "error", err)
+			slog.With("error", err, "module", "proxy").WarnContext(e.ctx, "解析响应估算用量失败")
 		}
 		e.supported = false
 		return
@@ -348,7 +350,7 @@ func (e *tokenEstimate) event(path string, event sseEvent, object eventObject) {
 	data, err := object.estimate(path)
 	if err != nil || data == nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "proxy", "operation", "event", "error", err)
+			slog.With("error", err, "module", "proxy").WarnContext(e.ctx, "解析流式事件用量失败")
 		}
 		e.supported = false
 		return

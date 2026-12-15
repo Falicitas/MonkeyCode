@@ -19,10 +19,51 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/config"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/rootgroup"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type reconciliationModel struct{ item model.Model }
+
+func (m reconciliationModel) Get(context.Context, string) (model.Model, error) { return m.item, nil }
+
+func TestReconciliationLogCorrelatesEachTransaction(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/resp_first") {
+			w.WriteHeader(429)
+		} else if strings.HasSuffix(r.URL.Path, "/resp_third") {
+			io.WriteString(w, `{"id":"resp_third","status":"failed","error":{"message":"额度已用尽"}}`)
+			return
+		}
+		io.WriteString(w, `{"status":"failed","error":{"message":"额度已用尽"}}`)
+	}))
+	defer server.Close()
+	r := modelUsageReconciler{models: reconciliationModel{item: model.Model{ID: "model-1", Protocol: model.ProtocolOpenAIResponses, BaseURL: server.URL}}, responses: proxy.NewResponseReconciler()}
+	ctx := t.Context()
+	for _, id := range []string{"first", "second", "third"} {
+		logs.Reset()
+		req := billing.ReconciliationRequest{ResourceID: "model-1", TransactionID: "txn-" + id, RequestID: "resp_" + id}
+		res, err := r.Reconcile(ctx, req)
+		if err != nil || (id == "first" && res.State != billing.ReconciliationPending) || (id != "first" && res.Reason != "usage_missing") {
+			t.Fatalf("对账判定异常: %+v %v", res, err)
+		}
+		var row map[string]any
+		if err := json.Unmarshal(logs.Bytes(), &row); err != nil {
+			t.Fatal(err)
+		}
+		if row["transaction_id"] != req.TransactionID || row["model_id"] != req.ResourceID || row["response_id"] != req.RequestID || row["error"] != "额度已用尽" {
+			t.Fatalf("对账关联错误: %s", logs.String())
+		}
+	}
+}
 
 func TestBillingIntegration(t *testing.T) {
 	dsn := os.Getenv("MONKEYAI_TEST_DATABASE_URL")

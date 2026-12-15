@@ -19,6 +19,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resourceimport/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -62,7 +63,7 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 			})
 		}
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+			slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "加载导入包失败")
 			loaded.cleanup()
 		}
 	}()
@@ -77,7 +78,7 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 	}
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		if err = resource.Decode(w, r, &loaded.input); err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+			slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "加载导入包失败")
 			return
 		}
 		actor, ok := identity.UserFromContext(r.Context())
@@ -88,12 +89,12 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 		var upload Upload
 		upload, loaded.tx, err = s.lockUpload(r.Context(), loaded.input.UploadID, actor.ID)
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+			slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "加载导入包失败")
 			return
 		}
 		loaded.cleanup = func() {
 			if err := loaded.tx.Rollback(context.WithoutCancel(r.Context())); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-				slog.Error("回滚事务失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+				slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "回滚事务失败")
 			}
 		}
 		if upload.Status != "ready" && upload.Status != "imported" {
@@ -103,13 +104,13 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 		var cleanup func()
 		reader, loaded.sha, cleanup, err = s.openUpload(r.Context(), upload)
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+			slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "加载导入包失败")
 			return
 		}
 		loaded.cleanup = func() {
 			cleanup()
 			if err := loaded.tx.Rollback(context.WithoutCancel(r.Context())); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-				slog.Error("回滚事务失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+				slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "回滚事务失败")
 			}
 		}
 		size = upload.TotalSize
@@ -119,23 +120,23 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 		loaded.cleanup = func() {
 			if file != nil {
 				if err := file.Close(); err != nil {
-					slog.Error("关闭资源失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+					slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "关闭资源失败")
 				}
 			}
 			if r.MultipartForm != nil {
 				if err := r.MultipartForm.RemoveAll(); err != nil && !os.IsNotExist(err) {
-					slog.Error("清理临时文件失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+					slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "清理临时文件失败")
 				}
 			}
 		}
 		if err = r.ParseMultipartForm(8 << 20); err != nil {
-			err = resource.Invalid("资源包上传格式或大小无效")
+			err = resource.Invalid("资源包上传格式或大小无效").WithCause(err)
 			return
 		}
 		var header *multipart.FileHeader
 		file, header, err = r.FormFile("package")
 		if err != nil {
-			err = resource.Invalid("缺少资源包文件")
+			err = resource.Invalid("缺少资源包文件").WithCause(err)
 			return
 		}
 		if header.Size <= 0 || header.Size > MaxPackage {
@@ -143,28 +144,28 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 			return
 		}
 		if value := r.FormValue("options"); value != "" {
-			if json.Unmarshal([]byte(value), &loaded.input.Options) != nil {
-				err = resource.Invalid("导入选项无效")
+			if decodeErr := json.Unmarshal([]byte(value), &loaded.input.Options); decodeErr != nil {
+				err = resource.Invalid("导入选项无效").WithCause(decodeErr)
 				return
 			}
 		}
 		loaded.input.PackageSHA256, loaded.input.PlanDigest = r.FormValue("package_sha256"), r.FormValue("plan_digest")
 		if value := r.FormValue("sections"); value != "" {
-			if json.Unmarshal([]byte(value), &loaded.input.Sections) != nil {
-				err = resource.Invalid("导入分区无效")
+			if decodeErr := json.Unmarshal([]byte(value), &loaded.input.Sections); decodeErr != nil {
+				err = resource.Invalid("导入分区无效").WithCause(decodeErr)
 				return
 			}
 		}
 		if value := r.FormValue("section_plan_digests"); value != "" {
-			if json.Unmarshal([]byte(value), &loaded.input.SectionPlanDigests) != nil {
-				err = resource.Invalid("分区计划无效")
+			if decodeErr := json.Unmarshal([]byte(value), &loaded.input.SectionPlanDigests); decodeErr != nil {
+				err = resource.Invalid("分区计划无效").WithCause(decodeErr)
 				return
 			}
 		}
 		loaded.input.DiscoverOnly = r.FormValue("discover_only") == "true"
 		hash := sha256.New()
 		if _, err = io.Copy(hash, io.NewSectionReader(file, 0, header.Size)); err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+			slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "加载导入包失败")
 			return
 		}
 		loaded.sha = "sha256:" + hex.EncodeToString(hash.Sum(nil))
@@ -172,7 +173,7 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 	}
 	loaded.inspection, err = designcatalog.Inspect(reader, size)
 	if err != nil {
-		err = resource.Invalid(err.Error())
+		err = resource.Invalid(err.Error()).WithCause(err)
 		return
 	}
 	if loaded.input.DiscoverOnly {
@@ -180,24 +181,24 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 	}
 	loaded.sections, err = selectSections(loaded.input.Sections, loaded.inspection)
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+		slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "加载导入包失败")
 		return
 	}
 	if containsSection(loaded.sections, "design") {
 		if s.design == nil {
-			err = &resource.Error{Status: 503, Code: "service_unavailable", Message: "设计资源导入尚未配置"}
+			err = web.Reject(503, "service_unavailable", "设计资源导入尚未配置")
 			return
 		}
 		loaded.design, err = designcatalog.Parse(r.Context(), reader, size)
 		if err != nil {
-			err = resource.Invalid(err.Error())
+			err = resource.Invalid(err.Error()).WithCause(err)
 			return
 		}
 		previous := loaded.cleanup
 		pkg := loaded.design
 		loaded.cleanup = func() {
 			if err := pkg.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "resourceimport", "operation", "loadImport", "error", err)
+				slog.With("error", err, "module", "resourceimport").ErrorContext(r.Context(), "关闭资源失败")
 			}
 			previous()
 		}
@@ -209,7 +210,7 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 		}
 		loaded.knowledge, err = kb.ParseImportPackage(reader, size)
 		if err != nil {
-			err = resource.Invalid("知识库资源包无效: " + err.Error())
+			err = resource.Invalid("知识库资源包无效: " + err.Error()).WithCause(err)
 			return
 		}
 	}
@@ -219,7 +220,7 @@ func (s *Service) loadImport(w http.ResponseWriter, r *http.Request) (loaded loa
 			loaded.items, err = ParseResources(loaded.pkg)
 		}
 		if err != nil {
-			err = resource.Invalid(err.Error())
+			err = resource.Invalid(err.Error()).WithCause(err)
 		}
 	}
 	return

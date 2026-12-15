@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/skill"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -549,9 +549,9 @@ func (r *Resources) list(ctx context.Context, q resource.Queryer, user, kind str
 	return out, nil
 }
 
-func rollbackCatalog(ctx context.Context, tx pgx.Tx, operation, user string) {
+func rollbackCatalog(ctx context.Context, tx pgx.Tx, user string) {
 	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "agentconfig.operation.error", "回滚 Agent 配置事务失败", "module", "agentconfig", "operation", "rollbackCatalog", "operation", operation, "user_id", user, "error", err)
+		slog.With("error", err, "module", "agentconfig", "user_id", user).ErrorContext(ctx, "回滚 Agent 配置事务失败")
 	}
 }
 
@@ -572,7 +572,7 @@ func (r *Resources) getList(w http.ResponseWriter, req *http.Request, kind strin
 		resource.Fail(req.Context(), w, err)
 		return
 	}
-	defer func() { rollbackCatalog(req.Context(), tx, "catalog_read", u.ID) }()
+	defer func() { rollbackCatalog(req.Context(), tx, u.ID) }()
 	drafts, err := resource.ReadClientDrafts(req.Context(), tx, u.ID, strings.TrimSuffix(kind, "s"))
 	if err != nil {
 		resource.Fail(req.Context(), w, err)
@@ -604,7 +604,7 @@ func (r *Resources) getTags(w http.ResponseWriter, req *http.Request, kind strin
 		resource.Fail(req.Context(), w, err)
 		return
 	}
-	defer func() { rollbackCatalog(req.Context(), tx, "catalog_read", u.ID) }()
+	defer func() { rollbackCatalog(req.Context(), tx, u.ID) }()
 	selected, err := r.page(req.Context(), tx, u.ID, kind, resource.CatalogFilter{}, nil, 1, 2147483647)
 	var tags map[string][]resource.Object
 	if err == nil {
@@ -644,7 +644,7 @@ func (r *Resources) getManifest(w http.ResponseWriter, req *http.Request) {
 		resource.Fail(req.Context(), w, err)
 		return
 	}
-	defer func() { rollbackCatalog(req.Context(), tx, "catalog_read", u.ID) }()
+	defer func() { rollbackCatalog(req.Context(), tx, u.ID) }()
 	id := chi.URLParam(req, "id")
 	c, err := r.loadSelected(req.Context(), tx, u.ID, "experts", []string{id})
 	if err != nil {
@@ -679,7 +679,7 @@ func (r *Resources) download(w http.ResponseWriter, req *http.Request, delegated
 		resource.Fail(req.Context(), w, err)
 		return
 	}
-	defer func() { rollbackCatalog(context.WithoutCancel(req.Context()), tx, "download", u.ID) }()
+	defer func() { rollbackCatalog(context.WithoutCancel(req.Context()), tx, u.ID) }()
 	c, err := r.load(req.Context(), tx, u.ID, "")
 	if err != nil {
 		resource.Fail(req.Context(), w, err)
@@ -744,7 +744,7 @@ func (r *Resources) Resolve(ctx context.Context, user string, in resource.Object
 	if err != nil {
 		return nil, err
 	}
-	defer func() { rollbackCatalog(ctx, tx, "resolve", user) }()
+	defer func() { rollbackCatalog(ctx, tx, user) }()
 	c, err := r.load(ctx, tx, user, "")
 	if err != nil {
 		return nil, err
@@ -892,7 +892,7 @@ func (r *Resources) Resolve(ctx context.Context, user string, in resource.Object
 				return nil, resource.NotFound
 			}
 			if chosen.String("authorization_status") != "authorized" {
-				return nil, &resource.Error{Status: 403, Code: "authorization_required", Message: "所选凭证需要认证"}
+				return nil, web.Reject(403, "authorization_required", "所选凭证需要认证")
 			}
 		} else if len(ready) == 1 {
 			chosen = ready[0]

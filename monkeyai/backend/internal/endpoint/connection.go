@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -13,8 +12,6 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
-
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
 	"github.com/coder/websocket"
 )
@@ -81,7 +78,7 @@ func (c *connection) reject(code, id string) {
 	}
 	data, err := errorFrame(c.ctx, code, id)
 	if err != nil {
-		logging.Event(context.Background(), c.service.logger, slog.LevelError, "endpoint.operation.error", "序列化端点错误帧失败", "module", "endpoint", "operation", "reject", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "reject", "error", err)
+		c.service.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine).ErrorContext(c.ctx, "序列化端点错误帧失败")
 		c.stop(1011)
 		return
 	}
@@ -133,7 +130,7 @@ func (c *connection) expected(err error) bool {
 func (c *connection) sendError(code, reply string) {
 	data, err := errorFrame(c.ctx, code, reply)
 	if err != nil {
-		logging.Event(context.Background(), c.service.logger, slog.LevelError, "endpoint.operation.error", "序列化端点错误帧失败", "module", "endpoint", "operation", "sendError", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "send_error", "error", err)
+		c.service.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine).ErrorContext(c.ctx, "序列化端点错误帧失败")
 		c.stop(1011)
 		return
 	}
@@ -144,7 +141,7 @@ func (c *connection) write(data []byte) bool {
 	defer cancel()
 	if err := c.ws.Write(ctx, websocket.MessageText, data); err != nil {
 		if !c.dead.Load() && !c.expected(err) {
-			logging.Event(context.Background(), c.service.logger, slog.LevelWarn, "endpoint.operation.warn", "端点消息写入失败", "module", "endpoint", "operation", "write", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "ws_write", "error", err)
+			c.service.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine).WarnContext(ctx, "端点消息写入失败")
 		}
 		c.stop(1013)
 		return false
@@ -158,7 +155,7 @@ func (c *connection) writer() {
 			code = 1000
 		}
 		if err := c.ws.Close(websocket.StatusCode(code), ""); err != nil && !c.expected(err) {
-			logging.Event(context.Background(), c.service.logger, slog.LevelWarn, "endpoint.operation.warn", "端点 WebSocket 关闭失败", "module", "endpoint", "operation", "writer", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "ws_close", "close_code", code, "error_type", fmt.Sprintf("%T", err), "error", err)
+			c.service.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine, "close_code", code).WarnContext(c.ctx, "端点 WebSocket 关闭失败")
 		}
 		c.cancel()
 	}()
@@ -174,7 +171,7 @@ func (c *connection) writer() {
 	welcome := map[string]any{"type": "welcome", "protocol_version": 1, "server_time": time.Now().UnixMilli(), "heartbeat": map[string]int64{"interval_ms": c.service.pingInterval.Milliseconds(), "timeout_ms": c.service.timePong.Milliseconds()}, "limits": map[string]int{"max_frame_bytes": maxMessage}}
 	data, err := json.Marshal(welcome)
 	if err != nil {
-		logging.Event(context.Background(), c.service.logger, slog.LevelError, "endpoint.operation.error", "序列化端点欢迎消息失败", "module", "endpoint", "operation", "writer", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "welcome", "error", err)
+		c.service.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine).ErrorContext(c.ctx, "序列化端点欢迎消息失败")
 		c.stop(1011)
 		return
 	}
@@ -227,7 +224,7 @@ func (c *connection) reader() {
 		kind, data, err := c.ws.Read(c.ctx)
 		if err != nil {
 			if !c.dead.Load() && !c.expected(err) {
-				logging.Event(context.Background(), c.service.logger, slog.LevelWarn, "endpoint.operation.warn", "端点消息读取失败", "module", "endpoint", "operation", "reader", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "ws_read", "error", err)
+				c.service.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine).WarnContext(c.ctx, "端点消息读取失败")
 			}
 			c.stop(1000)
 			return
@@ -245,7 +242,7 @@ func (c *connection) reader() {
 		if err := json.Unmarshal(data, &envelope); err == nil {
 			if raw, ok := envelope["type"]; ok {
 				if err := json.Unmarshal(raw, &messageType); err != nil {
-					slog.Warn("操作失败", "module", "endpoint", "operation", "reader", "error", err)
+					slog.With("error", err, "module", "endpoint").WarnContext(c.ctx, "读取端点消息失败")
 					messageType = ""
 				}
 			}
@@ -256,7 +253,7 @@ func (c *connection) reader() {
 		}
 		m, err := message(data)
 		if err != nil {
-			slog.Warn("操作失败", "module", "endpoint", "operation", "reader", "error", err)
+			slog.With("error", err, "module", "endpoint").WarnContext(c.ctx, "读取端点消息失败")
 			c.reject("invalid_message", "")
 			violations++
 			if violations >= 3 {
@@ -285,7 +282,7 @@ func (c *connection) ping() {
 			cancel()
 			if err != nil {
 				if !c.dead.Load() && !c.expected(err) {
-					logging.Event(context.Background(), c.service.logger, slog.LevelWarn, "endpoint.operation.warn", "端点心跳失败", "module", "endpoint", "operation", "ping", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "ws_ping", "error", err)
+					c.service.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine).WarnContext(c.ctx, "端点心跳失败")
 				}
 				c.stop(1013)
 				return
@@ -305,7 +302,7 @@ func (c *connection) ping() {
 				cancel()
 				if err != nil {
 					if !c.dead.Load() && !c.expected(err) {
-						logging.Event(context.Background(), c.service.logger, slog.LevelWarn, "endpoint.operation.warn", "端点心跳刷新失败", "module", "endpoint", "operation", "ping", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "touch", "error", err)
+						c.service.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine).WarnContext(c.ctx, "端点心跳刷新失败")
 					}
 					c.stop(1013)
 					return
@@ -329,7 +326,7 @@ func (c *connection) verify() {
 		case <-ticker.C:
 			code, err := c.service.check(c.ctx, c.credential)
 			if err != nil && !c.expected(err) {
-				logging.Event(context.Background(), c.service.logger, slog.LevelWarn, "endpoint.operation.warn", "端点凭据复核失败", "module", "endpoint", "operation", "verify", "user_id", c.credential.UserID, "machine_id", c.machine, "operation", "verify", "error", err)
+				c.service.logger.With("error", err, "module", "endpoint", "user_id", c.credential.UserID, "machine_id", c.machine).WarnContext(c.ctx, "端点凭据复核失败")
 			}
 			if code != 0 {
 				c.stop(code)

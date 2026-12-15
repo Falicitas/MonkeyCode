@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"io"
 	"log/slog"
 	"net"
@@ -13,7 +11,32 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func TestStorageLoadFailurePreservesCause(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), "pool_min_conns=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	var logs bytes.Buffer
+	r := chi.NewRouter()
+	r.Use(web.New(logging.New(&logs, slog.LevelWarn)).Middleware)
+	New(pool, nil, "", "").RegisterAdmin(r)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/settings/object-storage/test", nil))
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "client_storage_load") || strings.Contains(w.Body.String(), "closed pool") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if !strings.Contains(logs.String(), `"error":"closed pool"`) || !strings.Contains(logs.String(), `"phase":"load_storage_config"`) {
+		t.Fatal(logs.String())
+	}
+}
 
 func TestProbeFailureIdentifiesTLSAndRange(t *testing.T) {
 	sample := []byte("probe")
@@ -53,9 +76,23 @@ func TestProbeFailureIdentifiesTLSAndRange(t *testing.T) {
 			r.Header.Set("Accept-Language", tc.locale)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
+			decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
+			if tc.code == "client_storage_tls_name" {
+				var diagnostic map[string]any
+				if err := decoder.Decode(&diagnostic); err != nil {
+					t.Fatal(err)
+				}
+				message, _ := diagnostic["error"].(string)
+				if diagnostic["event"] != "clientdist.storage.failed" || diagnostic["code"] != tc.code || !strings.Contains(message, "x509:") || strings.Contains(w.Body.String(), "x509:") {
+					t.Fatalf("证书错误原因未正确分离：%v", diagnostic)
+				}
+			}
 			var event map[string]any
-			if err := json.Unmarshal(logs.Bytes(), &event); err != nil {
+			if err := decoder.Decode(&event); err != nil {
 				t.Fatal(err)
+			}
+			if event["event"] != "http.response.error" || decoder.More() {
+				t.Fatal(logs.String())
 			}
 			trace, _ := event["trace_id"].(string)
 			if w.Code != 400 || !strings.Contains(w.Body.String(), tc.want) || trace == "" || !strings.Contains(w.Body.String(), trace) || event["code"] != tc.code || event["phase"] != tc.phase || event["module"] != "clientdist" {

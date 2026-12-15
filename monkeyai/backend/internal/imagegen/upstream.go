@@ -2,6 +2,7 @@ package imagegen
 
 import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 
 	"bytes"
 	"context"
@@ -13,8 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 )
@@ -33,7 +32,7 @@ func CallBody(ctx context.Context, client *http.Client, target proxy.Target, end
 	base, err := url.Parse(target.BaseURL)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Hostname() == "" || base.User != nil || base.Fragment != "" {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "imagegen", "operation", "CallBody", "error", err)
+			slog.With("module", "imagegen", slog.GroupAttrs("", upstream.TransportAttrs(err, target.APIKey)...)).WarnContext(ctx, "请求生图服务失败")
 		}
 		return nil, 0, errors.New("生图上游地址无效")
 	}
@@ -67,10 +66,13 @@ func CallBody(ctx context.Context, client *http.Client, target proxy.Target, end
 	}
 	defer func() {
 		if closeErr := response.Body.Close(); closeErr != nil && ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "imagegen.operation.warn", "关闭生图上游响应失败", "module", "imagegen", "operation", "CallBody", "operation", "close_upstream_response", "model_id", target.ModelID, "status", response.StatusCode, "error_type", providerErrorType(closeErr), "error", closeErr)
+			slog.With("module", "imagegen", "model_id", target.ModelID, "status", response.StatusCode, slog.GroupAttrs("", upstream.TransportAttrs(closeErr, target.APIKey)...)).WarnContext(ctx, "关闭生图上游响应失败")
 		}
 	}()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "imagegen", upstream.Response(ctx, response, upstream.BodyAttrs, target.APIKey)).WarnContext(ctx, "生图上游请求失败")
+		}
 		return nil, response.StatusCode, nil
 	}
 	content, err := io.ReadAll(io.LimitReader(response.Body, maxUpstreamResponse+1))
@@ -90,7 +92,7 @@ func DecodeImage(encoded string) ([]byte, error) {
 	content, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || len(content) == 0 || len(content) > maxOutputBytes {
 		if err != nil {
-			slog.Warn("操作失败", "module", "imagegen", "operation", "DecodeImage", "error", err)
+			slog.With("error", err, "module", "imagegen").Warn("解码生成图片失败")
 		}
 		return nil, errors.New("生图 Base64 结果无效")
 	}

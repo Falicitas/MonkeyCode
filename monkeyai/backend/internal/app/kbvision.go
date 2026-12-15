@@ -49,7 +49,11 @@ func (v knowledgeVision) DescribeImage(ctx context.Context, actor, kind string, 
 			status = response.status
 			body = response.body.Bytes()
 		}
-		model.LogModelRequestError(ctx, v.logger, "vision", configured, status, body, resultErr)
+		logger := v.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.With(slog.GroupAttrs("", model.RequestErrorAttrs("vision", configured, status, body, resultErr)...)).ErrorContext(ctx, "视觉模型请求失败")
 		if configured.ModelID == "" {
 			resultErr = fmt.Errorf("视觉模型调用失败：%w", resultErr)
 		} else {
@@ -167,8 +171,8 @@ func visionDescription(protocol model.Protocol, body []byte) (string, error) {
 			} `json:"content"`
 		} `json:"output"`
 	}
-	if json.Unmarshal(body, &response) != nil {
-		return "", resource.Invalid("图片解析响应无效")
+	if err := json.Unmarshal(body, &response); err != nil {
+		return "", resource.Invalid("图片解析响应无效").WithCause(err)
 	}
 	text := ""
 	switch protocol {
@@ -208,7 +212,7 @@ func visionDescription(protocol model.Protocol, body []byte) (string, error) {
 	decoder := json.NewDecoder(strings.NewReader(strings.TrimSpace(text)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&result); err != nil {
-		return "", resource.Invalid("模型未返回有效图片描述")
+		return "", resource.Invalid("模型未返回有效图片描述").WithCause(err)
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) || strings.TrimSpace(result.Description) == "" {
 		return "", resource.Invalid("未生成有效图片描述")

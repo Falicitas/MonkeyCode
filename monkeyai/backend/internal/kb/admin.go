@@ -183,7 +183,7 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 			if strings.TrimSpace(string(input.EmbeddingModelID)) == "null" {
 				modelID = ""
 			} else if err := json.Unmarshal(input.EmbeddingModelID, &modelID); err != nil {
-				resource.Fail(r.Context(), w, resource.Invalid("embedding_model_id 必须为字符串或 null"))
+				resource.Fail(r.Context(), w, resource.Invalid("embedding_model_id 必须为字符串或 null").WithCause(err))
 				return
 			}
 		}

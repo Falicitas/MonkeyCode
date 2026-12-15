@@ -29,7 +29,7 @@ func BenchmarkEstimateUsage(b *testing.B) {
 		b.Run(mode, func(b *testing.B) {
 			b.ReportAllocs()
 			for range b.N {
-				e := newTokenEstimate(pc)
+				e := newTokenEstimate(b.Context(), pc)
 				if e == nil {
 					b.Fatal("估算器未初始化")
 				}

@@ -21,7 +21,7 @@ func SaveKbGrants(ctx context.Context, tx pgx.Tx, id, actor string, raw any, _ b
 	}
 	var entries []Object
 	if err = json.Unmarshal(data, &entries); err != nil {
-		return Invalid("授权格式无效")
+		return Invalid("授权格式无效").WithCause(err)
 	}
 	current, err := Grants(ctx, tx, "kb", id)
 	if err != nil {

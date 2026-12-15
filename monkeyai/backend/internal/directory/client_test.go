@@ -78,7 +78,7 @@ func TestServiceBindDiagnostics(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &row); err != nil {
 		t.Fatal(err)
 	}
-	msg, _ := row["error_message"].(string)
+	msg, _ := row["error"].(string)
 	if row["event"] != "ldap.service_bind.failed" || row["ldap_result_code"] != float64(8) || row["trace_id"] != sc.TraceID().String() || !strings.Contains(msg, reason) {
 		t.Fatalf("缺少绑定诊断字段: %v", row)
 	}

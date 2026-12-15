@@ -266,7 +266,7 @@ func (s *Service) RegisterAgent(r chi.Router) {
 		if match := r.Header.Get("If-Match"); match != "" {
 			revision, err := strconv.ParseInt(strings.Trim(match, "\""), 10, 64)
 			if err != nil || revision <= 0 {
-				resource.Fail(r.Context(), w, resource.Invalid("文档版本无效"))
+				resource.Fail(r.Context(), w, resource.Invalid("文档版本无效").WithCause(err))
 				return
 			}
 			input.ExpectedRevision = revision

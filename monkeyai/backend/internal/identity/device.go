@@ -25,7 +25,6 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -98,7 +97,7 @@ func (s *Service) deviceLimit(r *http.Request, kind string, limit int) bool {
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceLimit", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "检查设备限制失败")
 		host = r.RemoteAddr
 	}
 	key := kind + ":" + tokenHash(host)
@@ -199,7 +198,7 @@ func (s *Service) deviceAuthorization(w http.ResponseWriter, r *http.Request) {
 	public, err := base64.RawURLEncoding.Strict().DecodeString(r.PostForm.Get("execution_public_key"))
 	if err != nil || len(public) != ed25519.PublicKeySize || !deviceUUID(machine) || !deviceText(display, 128) || !deviceText(arch, 32) || !slices.Contains([]string{"macos", "windows", "linux"}, platform) {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceAuthorization", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(r.Context(), "处理设备授权失败")
 		}
 		s.writeOAuthError(r.Context(), w, oauthError("invalid_request", "设备信息或公钥无效"))
 		return
@@ -252,13 +251,13 @@ func (s *Service) deviceRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceRequest", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "处理设备授权请求失败")
 		writeError(r.Context(), w, 503, "authorization_state_unavailable", "设备申请暂不可用")
 		return
 	}
 	connections, err := s.connections(r.Context())
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceRequest", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "处理设备授权请求失败")
 		writeError(r.Context(), w, 503, "settings_unavailable", "登录方式暂不可用")
 		return
 	}
@@ -267,18 +266,18 @@ func (s *Service) deviceRequest(w http.ResponseWriter, r *http.Request) {
 	if authenticated {
 		tx, beginErr := s.db.BeginTx(r.Context(), pgx.TxOptions{AccessMode: pgx.ReadOnly})
 		if beginErr != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceRequest", "error", beginErr)
+			slog.With("error", beginErr, "module", "identity").WarnContext(r.Context(), "处理设备授权请求失败")
 			writeError(r.Context(), w, 503, "authorization_state_unavailable", "设备状态暂不可用")
 			return
 		}
 		requiresRestore, err = s.device.registry.VerifyDeviceRequest(r.Context(), tx, user.ID, request.MachineID, request.ExecutionPublicKey)
 		if err := tx.Rollback(r.Context()); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "identity", "operation", "deviceRequest", "error", err)
+			slog.With("error", err, "module", "identity").ErrorContext(r.Context(), "回滚事务失败")
 		}
 		if errors.Is(err, ErrDeviceBindingConflict) {
 			conflict = true
 		} else if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceRequest", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(r.Context(), "处理设备授权请求失败")
 			writeError(r.Context(), w, 503, "authorization_state_unavailable", "设备状态暂不可用")
 			return
 		}
@@ -316,13 +315,13 @@ func (s *Service) deviceDecision(w http.ResponseWriter, r *http.Request) {
 	user, _ := UserFromContext(r.Context())
 	tx, err := s.db.Begin(r.Context())
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceDecision", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "确认设备授权失败")
 		writeError(r.Context(), w, 503, "authorization_state_unavailable", "授权状态暂不可用")
 		return
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(r.Context())); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "identity", "operation", "deviceDecision", "error", err)
+			slog.With("error", err, "module", "identity").ErrorContext(r.Context(), "回滚事务失败")
 		}
 	}()
 	q := sqlc.New(tx)
@@ -332,16 +331,16 @@ func (s *Service) deviceDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceDecision", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "确认设备授权失败")
 		writeError(r.Context(), w, 503, "authorization_state_unavailable", "设备申请暂不可用")
 		return
 	}
 	if !s.now().Before(request.ExpiresAt) {
 		if err := q.ResolveDeviceRequest(r.Context(), sqlc.ResolveDeviceRequestParams{ID: request.ID, Status: "expired"}); err != nil {
-			slog.Error("操作失败", "module", "identity", "operation", "deviceDecision", "error", err)
+			slog.With("error", err, "module", "identity").ErrorContext(r.Context(), "确认设备授权失败")
 		}
 		if err := tx.Commit(r.Context()); err != nil {
-			slog.Error("操作失败", "module", "identity", "operation", "deviceDecision", "error", err)
+			slog.With("error", err, "module", "identity").ErrorContext(r.Context(), "确认设备授权失败")
 		}
 		writeError(r.Context(), w, 409, "device_request_resolved", "设备申请已过期")
 		return
@@ -351,7 +350,7 @@ func (s *Service) deviceDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err = q.LockDeviceOwner(r.Context(), user.ID); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceDecision", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "确认设备授权失败")
 		writeError(r.Context(), w, 403, "permission_denied", "账号不可用于设备授权")
 		return
 	}
@@ -362,7 +361,7 @@ func (s *Service) deviceDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err = q.LockProfileBrowserSession(r.Context(), sqlc.LockProfileBrowserSessionParams{UserID: user.ID, TokenHash: tokenHash(cookie.Value)}); err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "复核设备授权会话失败", "module", "identity", "operation", "deviceDecision", "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "复核设备授权会话失败")
 			writeError(r.Context(), w, 503, "authorization_state_unavailable", "授权状态暂不可用")
 		} else {
 			writeError(r.Context(), w, 401, "unauthorized", "登录已失效，请重新登录")
@@ -391,18 +390,18 @@ func (s *Service) deviceDecision(w http.ResponseWriter, r *http.Request) {
 	changed, err := q.DecideDeviceRequest(r.Context(), sqlc.DecideDeviceRequestParams{ID: request.ID, Status: status, OwnerUserID: new(user.ID), ApprovedScopes: scopes, RestoreRevoked: in.RestoreRevoked})
 	if err != nil || changed != 1 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceDecision", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(r.Context(), "确认设备授权失败")
 		}
 		writeError(r.Context(), w, 409, "device_request_resolved", "设备申请已被其他操作处理")
 		return
 	}
 	if err = audit.Write(r.Context(), tx, audit.Event{ActorID: user.ID, Action: "device." + status, Category: "security", TargetType: "endpoint", TargetID: request.MachineID, Params: map[string]any{"request_id": request.ID, "scopes": scopes, "restore_revoked": in.RestoreRevoked}}); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceDecision", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "确认设备授权失败")
 		writeError(r.Context(), w, 503, "authorization_state_unavailable", "无法保存授权决定")
 		return
 	}
 	if err = tx.Commit(r.Context()); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "deviceDecision", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "确认设备授权失败")
 		writeError(r.Context(), w, 503, "authorization_state_unavailable", "无法保存授权决定")
 		return
 	}
@@ -419,7 +418,7 @@ func (s *Service) ExchangeDeviceCode(ctx context.Context, clientID, code string)
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "identity", "operation", "ExchangeDeviceCode", "error", err)
+			slog.With("error", err, "module", "identity").ErrorContext(ctx, "回滚事务失败")
 		}
 	}()
 	q := sqlc.New(tx)

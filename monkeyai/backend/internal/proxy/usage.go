@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 type Call struct {
@@ -121,23 +123,20 @@ func (p *Proxy) modifyResponse(response *http.Response) error {
 		response.Header.Set("X-Request-ID", id)
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		if pc, ok := response.Request.Context().Value(proxyContextKey{}).(*proxyContext); ok {
-			call := Call{Known: response.StatusCode >= 400 && response.StatusCode < 500, Stream: pc.stream, Result: "failed", ErrorCode: "upstream_http_error"}
-			response.Body = p.captureRejection(response, pc, call)
-			p.finish(response.Request.Context(), pc, call)
+		call := Call{Known: response.StatusCode >= 400 && response.StatusCode < 500, Stream: pc.stream, Result: "failed", ErrorCode: "upstream_http_error"}
+		response.Body = &rejectionCapture{
+			ReadCloser: response.Body, gzip: strings.EqualFold(response.Header.Get("Content-Encoding"), "gzip"),
+			ctx: response.Request.Context(), logger: p.logger, pc: pc, call: call,
 		}
-		return nil
-	}
-	ctx, ok := response.Request.Context().Value(proxyContextKey{}).(*proxyContext)
-	if !ok || ctx == nil {
+		p.finish(response.Request.Context(), pc, call)
 		return nil
 	}
 	response.Body = newUsageCapture(p.logger, response.Body, usageCaptureContext{
 		ctx:      response.Request.Context(),
 		path:     normalizeUsagePath(response.Request.URL.Path),
 		encoding: response.Header.Get("Content-Encoding"),
-		stream:   ctx.stream,
-		proxyCtx: ctx,
+		stream:   pc.stream,
+		proxyCtx: pc,
 		proxy:    p,
 	})
 	return nil
@@ -185,31 +184,34 @@ func (p *Proxy) recordUsage(ctx context.Context, proxyCtx *proxyContext, result 
 	if !call.Known && call.ErrorCode == "" {
 		call.ErrorCode = "usage_unknown"
 	}
-	logCall := call
-	if result.ObservedResult != "" {
-		logCall.Result = result.ObservedResult
-	}
-	logCall.ErrorCode = result.FailureCode
-	p.logCall(ctx, proxyCtx, logCall, nil, result.FailureAttrs...)
-	usageAttrs := []any{"module", "proxy", "operation", "recordUsage", "transaction_id", proxyCtx.reservation.ID,
+	proxyCtx.logged.Do(func() {
+		observed := call
+		if result.ObservedResult != "" {
+			observed.Result = result.ObservedResult
+		}
+		observed.ErrorCode = result.FailureCode
+		level, attrs := proxyCtx.completionAttrs(ctx, observed, nil, result.FailureAttrs...)
+		p.logger.With(slog.GroupAttrs("", attrs...)).Log(ctx, level, "模型调用完成")
+	})
+	usageAttrs := []any{"transaction_id", proxyCtx.reservation.ID,
 		"model_id", target.ModelID, "protocol", target.Protocol, "stream", proxyCtx.stream, "response_id", result.ResponseID,
 		"terminal_event", result.TerminalEvent, "usage_known", call.Known, "reason", call.ErrorCode,
 		"parse_error_count", result.ParseErrorCount, "read_error_count", result.ReadErrorCount,
 		"parse_error_type", result.ParseErrorType, "parse_error_offset", result.ParseErrorOffset, "parse_event", result.ParseEvent}
 	if !call.Known {
-		logging.Event(ctx, p.logger, slog.LevelWarn, "model.usage.failed", "模型用量无法确定", usageAttrs...)
+		p.logger.With(append(usageAttrs, "event", "model.usage.failed")...).WarnContext(ctx, "模型用量无法确定")
 	} else if result.ParseErrorCount > 0 {
-		logging.Event(ctx, p.logger, slog.LevelDebug, "model.usage.parse.recovered", "模型用量解析异常后已恢复", usageAttrs...)
+		p.logger.With(append(usageAttrs, "event", "model.usage.parse.recovered")...).DebugContext(ctx, "模型用量解析异常后已恢复")
 	}
 	if call.InputSource != "" || call.OutputSource != "" {
-		logging.Event(ctx, p.logger, slog.LevelInfo, "proxy.operation.info", "模型用量已本地估算", "module", "proxy", "operation", "recordUsage", "model_id", target.ModelID, "transaction_id", proxyCtx.reservation.ID, "input_source", call.InputSource, "output_source", call.OutputSource, "known", call.Known)
+		p.logger.With("model_id", target.ModelID, "transaction_id", proxyCtx.reservation.ID, "input_source", call.InputSource, "output_source", call.OutputSource, "known", call.Known).InfoContext(ctx, "模型用量已本地估算")
 	}
 	p.finish(ctx, proxyCtx, call)
 	if target.OwnershipType == "user" || p.billing != nil || p.recorder == nil || !result.hasTokens() {
 		return
 	}
 	if err := p.recorder.Record(context.WithoutCancel(ctx), call); err != nil {
-		logging.Event(ctx, p.logger, slog.LevelWarn, "model.usage.persist.failed", "记录模型调用用量失败", "module", "proxy", "operation", "recordUsage", "model_id", target.ModelID, "error", err)
+		p.logger.With("error", err, "event", "model.usage.persist.failed", "model_id", target.ModelID).WarnContext(ctx, "记录模型调用用量失败")
 	}
 }
 
@@ -217,8 +219,8 @@ func (c *usageCapture) handleShadow() {
 	reader := c.reader
 	var result usageResult
 	defer func() {
-		if err := reader.Close(); err != nil {
-			c.logPipeError("close_usage_reader", err)
+		if err := reader.Close(); c.unexpectedPipeError(err) {
+			c.logger.With(slog.GroupAttrs("", c.pipeFailureAttrs(err)...)).WarnContext(c.ctx.ctx, "关闭用量读取端失败")
 		}
 		if c.ctx.proxy != nil {
 			result.ParseErrorCount = c.parseErrors
@@ -230,13 +232,15 @@ func (c *usageCapture) handleShadow() {
 	if strings.EqualFold(strings.TrimSpace(c.ctx.encoding), "gzip") {
 		decoded, err := gzip.NewReader(reader)
 		if err != nil {
-			c.logPipeError("decode_usage_gzip", err)
+			if c.unexpectedPipeError(err) {
+				c.logger.With(slog.GroupAttrs("", c.pipeFailureAttrs(err)...)).WarnContext(c.ctx.ctx, "解压模型用量副本失败")
+			}
 			result = usageResult{Result: "failed", ErrorCode: "usage_read_failed"}
 			return
 		}
 		defer func() {
-			if err := decoded.Close(); err != nil {
-				c.logPipeError("close_usage_decoder", err)
+			if err := decoded.Close(); c.unexpectedPipeError(err) {
+				c.logger.With(slog.GroupAttrs("", c.pipeFailureAttrs(err)...)).WarnContext(c.ctx.ctx, "关闭用量解压器失败")
 			}
 		}()
 		c.reader = decoded
@@ -248,8 +252,26 @@ func (c *usageCapture) handleShadow() {
 	}
 }
 
+func (c *usageCapture) failureAttrs(data []byte) []slog.Attr {
+	key := ""
+	if c.ctx.proxyCtx != nil {
+		key = c.ctx.proxyCtx.target.APIKey
+	}
+	data = bytes.TrimSpace(data)
+	if len(data) > 0 && data[0] == '{' && json.Valid(data) {
+		return upstream.BusinessAttrs(data, key)
+	}
+	if len(data) > 0 && data[0] == '"' {
+		var message string
+		if json.Unmarshal(data, &message) == nil {
+			data = []byte(message)
+		}
+	}
+	return upstream.BodyAttrs(data, key)
+}
+
 func (c *usageCapture) handleStream() (result usageResult) {
-	estimate := newTokenEstimate(c.ctx.proxyCtx)
+	estimate := newTokenEstimate(c.ctx.ctx, c.ctx.proxyCtx)
 	defer func() { result = estimate.apply(result) }()
 	var terminal, usageSeen bool
 	decoder := newSSEDecoder(c.reader)
@@ -270,6 +292,12 @@ func (c *usageCapture) handleStream() (result usageResult) {
 				result.FirstTokenDurationMs = &measured
 			}
 		}
+		if event.Type == "error" || (event.Type == "" || event.Type == "message") && hasError(object.fields["error"]) {
+			result.FailureAttrs = append(result.FailureAttrs, c.failureAttrs(event.Data)...)
+			if event.Type != "error" {
+				result.ObservedResult, result.FailureCode = "failed", "upstream_error_event"
+			}
+		}
 		switch event.Type {
 		case "response.created", "response.in_progress", "response.completed", "response.failed", "response.incomplete":
 			isTerminal := event.Type == "response.completed" || event.Type == "response.failed" || event.Type == "response.incomplete"
@@ -283,9 +311,16 @@ func (c *usageCapture) handleStream() (result usageResult) {
 					result.ObservedResult, result.FailureCode = "failed", "upstream_failed"
 				}
 			}
+			if event.Type == "response.failed" {
+				detail := object.fields["response"]
+				if len(detail) == 0 {
+					detail = event.Data
+				}
+				result.FailureAttrs = append(result.FailureAttrs, c.failureAttrs(detail)...)
+			}
 			response, err := object.responses()
 			if err != nil {
-				c.parseFailure(logger, "解析 Responses 流式事件失败", err)
+				logger.With("error", err, "event", "model.usage.parse.failed", c.recordParseError(err)).WarnContext(c.ctx.ctx, "解析 Responses 流式事件失败")
 				if isTerminal {
 					result.ErrorCode = "usage_parse_failed"
 				}
@@ -320,7 +355,7 @@ func (c *usageCapture) handleStream() (result usageResult) {
 		case "", "message":
 			response, err := object.chat()
 			if err != nil {
-				c.parseFailure(logger, "解析 Chat Completions 流式用量失败", err)
+				logger.With("error", err, "event", "model.usage.parse.failed", c.recordParseError(err)).WarnContext(c.ctx.ctx, "解析 Chat Completions 流式用量失败")
 				result.ErrorCode = "usage_parse_failed"
 				continue
 			}
@@ -346,7 +381,7 @@ func (c *usageCapture) handleStream() (result usageResult) {
 		case "message_start":
 			response, err := object.anthropic()
 			if err != nil {
-				c.parseFailure(logger, "解析 Anthropic message_start 用量失败", err)
+				logger.With("error", err, "event", "model.usage.parse.failed", c.recordParseError(err)).WarnContext(c.ctx.ctx, "解析 Anthropic message_start 用量失败")
 				result.ErrorCode = "usage_parse_failed"
 				continue
 			}
@@ -362,7 +397,7 @@ func (c *usageCapture) handleStream() (result usageResult) {
 		case "message_delta":
 			response, err := object.anthropic()
 			if err != nil {
-				c.parseFailure(logger, "解析 Anthropic message_delta 用量失败", err)
+				logger.With("error", err, "event", "model.usage.parse.failed", c.recordParseError(err)).WarnContext(c.ctx.ctx, "解析 Anthropic message_delta 用量失败")
 				result.ErrorCode = "usage_parse_failed"
 				continue
 			}
@@ -398,9 +433,9 @@ func (c *usageCapture) handleStream() (result usageResult) {
 		result.Result = "failed"
 		result.ErrorCode = "stream_interrupted"
 		result.ObservedResult, result.FailureCode = "failed", "stream_interrupted"
-		result.FailureAttrs = append(result.FailureAttrs, logging.ErrorAttrs(err)...)
+		result.FailureAttrs = append(result.FailureAttrs, slog.Any("error", err))
 		c.readErrors++
-		logging.Event(c.ctx.ctx, logger, slog.LevelDebug, "model.usage.read.failed", "读取模型流式响应失败", "error", err)
+		logger.With("error", err, "event", "model.usage.read.failed").DebugContext(c.ctx.ctx, "读取模型流式响应失败")
 	}
 	if !terminal && result.ObservedResult == "" {
 		result.ObservedResult, result.FailureCode = "failed", "stream_terminal_missing"
@@ -420,8 +455,12 @@ func (c *usageCapture) handleStream() (result usageResult) {
 	return result
 }
 
+func hasError(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(raw) != "null" && string(raw) != "false" && string(raw) != `""`
+}
+
 func (c *usageCapture) handleNonStream() (result usageResult) {
-	estimate := newTokenEstimate(c.ctx.proxyCtx)
+	estimate := newTokenEstimate(c.ctx.ctx, c.ctx.proxyCtx)
 	defer func() { result = estimate.apply(result) }()
 	transactionID := ""
 	if c.ctx.proxyCtx != nil {
@@ -430,12 +469,15 @@ func (c *usageCapture) handleNonStream() (result usageResult) {
 	logger := c.logger.With("path", c.ctx.path, "transaction_id", transactionID)
 	data, err := io.ReadAll(io.LimitReader(c.reader, maxEstimateBytes+1))
 	if err != nil || len(data) > maxEstimateBytes {
+		if err == nil {
+			err = errors.New("模型响应副本超过用量估算大小限制")
+		}
 		c.readErrors++
-		logging.Event(c.ctx.ctx, logger, slog.LevelDebug, "model.usage.read.failed", "读取模型响应副本失败", "error", err)
+		logger.With("error", err, "event", "model.usage.read.failed").DebugContext(c.ctx.ctx, "读取模型响应副本失败")
 		result.Result = "failed"
 		result.ErrorCode = "usage_read_failed"
 		result.ObservedResult, result.FailureCode = "failed", "upstream_read_failed"
-		result.FailureAttrs = append(result.FailureAttrs, logging.ErrorAttrs(err)...)
+		result.FailureAttrs = append(result.FailureAttrs, slog.Any("error", err))
 		return result
 	}
 	defer func() {
@@ -443,11 +485,20 @@ func (c *usageCapture) handleNonStream() (result usageResult) {
 			estimate.response(c.ctx.path, data)
 		}
 	}()
+	if bytes.Contains(data, []byte(`"error"`)) {
+		var envelope struct {
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(data, &envelope) == nil && hasError(envelope.Error) {
+			result.ObservedResult, result.FailureCode = "failed", "upstream_failed"
+			result.FailureAttrs = c.failureAttrs(data)
+		}
+	}
 	switch c.ctx.path {
 	case "/v1/responses":
 		response, err := parseOpenAIResponse(data)
 		if err != nil {
-			c.parseFailure(logger, "解析 Responses 用量失败", err)
+			logger.With("error", err, "event", "model.usage.parse.failed", c.recordParseError(err)).WarnContext(c.ctx.ctx, "解析 Responses 用量失败")
 			result.ErrorCode = "usage_parse_failed"
 			return result
 		}
@@ -477,7 +528,7 @@ func (c *usageCapture) handleNonStream() (result usageResult) {
 	case "/v1/chat/completions":
 		response, err := parseChatCompletion(data)
 		if err != nil {
-			c.parseFailure(logger, "解析 Chat Completions 用量失败", err)
+			logger.With("error", err, "event", "model.usage.parse.failed", c.recordParseError(err)).WarnContext(c.ctx.ctx, "解析 Chat Completions 用量失败")
 			result.ErrorCode = "usage_parse_failed"
 			return result
 		}
@@ -494,7 +545,7 @@ func (c *usageCapture) handleNonStream() (result usageResult) {
 	case "/v1/messages":
 		response, err := parseAnthropicResponse(data)
 		if err != nil {
-			c.parseFailure(logger, "解析 Anthropic 用量失败", err)
+			logger.With("error", err, "event", "model.usage.parse.failed", c.recordParseError(err)).WarnContext(c.ctx.ctx, "解析 Anthropic 用量失败")
 			result.ErrorCode = "usage_parse_failed"
 			return result
 		}
@@ -518,7 +569,7 @@ func (c *usageCapture) handleNonStream() (result usageResult) {
 	return result
 }
 
-func (c *usageCapture) parseFailure(logger *slog.Logger, message string, err error) {
+func (c *usageCapture) recordParseError(err error) slog.Attr {
 	c.parseErrors++
 	if c.parseErrorType == "" {
 		c.parseErrorType = "invalid_json"
@@ -532,29 +583,32 @@ func (c *usageCapture) parseFailure(logger *slog.Logger, message string, err err
 			c.parseErrorType, c.parseErrorOffset = "type_error", mismatch.Offset
 		}
 	}
-	logging.Event(c.ctx.ctx, logger, slog.LevelDebug, "model.usage.parse.failed", message, "parse_error_type", c.parseErrorType, "parse_error_offset", c.parseErrorOffset, "parse_event", c.parseEvent)
+	return slog.Group("", "parse_error_type", c.parseErrorType, "parse_error_offset", c.parseErrorOffset, "parse_event", c.parseEvent)
 }
 
-func (c *usageCapture) logPipeError(operation string, err error) {
-	if errors.Is(err, io.ErrClosedPipe) || errors.Is(err, context.Canceled) || (c.ctx.ctx != nil && c.ctx.ctx.Err() != nil) {
-		return
-	}
+func (c *usageCapture) unexpectedPipeError(err error) bool {
+	return err != nil && !errors.Is(err, io.ErrClosedPipe) && !errors.Is(err, context.Canceled) &&
+		(c.ctx.ctx == nil || c.ctx.ctx.Err() == nil)
+}
+
+func (c *usageCapture) pipeFailureAttrs(err error) []slog.Attr {
 	transactionID, modelID := "", ""
 	if c.ctx.proxyCtx != nil {
 		transactionID = c.ctx.proxyCtx.reservation.ID
 		modelID = c.ctx.proxyCtx.target.ModelID
 	}
-	logging.Event(c.ctx.ctx, c.logger, slog.LevelWarn, "proxy.operation.warn", "转发模型用量副本失败", "module", "proxy", "operation", "logPipeError", "transaction_id", transactionID, "model_id", modelID, "operation", operation, "path", c.ctx.path, "error", err)
+	return []slog.Attr{
+		slog.String("transaction_id", transactionID), slog.String("model_id", modelID), slog.String("path", c.ctx.path), slog.Any("error", err),
+	}
 }
 
 func (c *usageCapture) Close() error {
-	if err := c.writer.CloseWithError(io.ErrUnexpectedEOF); err != nil && !errors.Is(err, io.ErrClosedPipe) {
-		c.logPipeError("close_usage_pipe", err)
+	if err := c.writer.CloseWithError(io.ErrUnexpectedEOF); c.unexpectedPipeError(err) {
+		c.logger.With(slog.GroupAttrs("", c.pipeFailureAttrs(err)...)).WarnContext(c.ctx.ctx, "关闭模型用量管道失败")
 	}
 	if err := c.src.Close(); err != nil {
-		// 上游 Body 可由自定义 Transport 提供，Close 错误文本未必可安全记录。
-		if !errors.Is(err, io.ErrClosedPipe) && !errors.Is(err, context.Canceled) {
-			c.logPipeError("close_upstream_response", fmt.Errorf("上游响应关闭错误类型 %T", err))
+		if c.unexpectedPipeError(err) {
+			c.logger.With(slog.GroupAttrs("", c.pipeFailureAttrs(err)...)).WarnContext(c.ctx.ctx, "关闭模型上游响应失败")
 		}
 		return fmt.Errorf("关闭上游响应: %w", err)
 	}
@@ -566,14 +620,14 @@ func (c *usageCapture) Read(buffer []byte) (int, error) {
 	if n > 0 && !c.copyFailed {
 		if _, writeErr := c.writer.Write(bytes.Clone(buffer[:n])); writeErr != nil {
 			c.copyFailed = true
-			if c.ctx.ctx.Err() == nil {
-				c.logPipeError("write_usage_pipe", writeErr)
+			if c.unexpectedPipeError(writeErr) {
+				c.logger.With(slog.GroupAttrs("", c.pipeFailureAttrs(writeErr)...)).WarnContext(c.ctx.ctx, "写入模型用量管道失败")
 			}
 		}
 	}
 	if err != nil {
-		if closeErr := c.writer.CloseWithError(err); closeErr != nil && !errors.Is(closeErr, io.ErrClosedPipe) {
-			c.logPipeError("close_usage_pipe", closeErr)
+		if closeErr := c.writer.CloseWithError(err); c.unexpectedPipeError(closeErr) {
+			c.logger.With(slog.GroupAttrs("", c.pipeFailureAttrs(closeErr)...)).WarnContext(c.ctx.ctx, "关闭模型用量管道失败")
 		}
 	}
 	return n, err

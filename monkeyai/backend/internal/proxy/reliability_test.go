@@ -47,7 +47,7 @@ func (transport replayTransport) RoundTrip(r *http.Request) (*http.Response, err
 	return &http.Response{StatusCode: 400, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":"rejected"}`)), Request: r}, nil
 }
 
-func TestReplayUsesPreparedBodyAndKeepsRoute(t *testing.T) {
+func TestReplayUsesPreparedBodyAndKeepsRequestPath(t *testing.T) {
 	var logs bytes.Buffer
 	logger := logging.New(&logs, slog.LevelDebug)
 	p := NewProxy(ResolverFunc(func(context.Context, string, string) (Target, error) {
@@ -56,7 +56,7 @@ func TestReplayUsesPreparedBodyAndKeepsRoute(t *testing.T) {
 	r := newProxyRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"alias","stream":true,"messages":[]}`))
 	r.Header.Set("Authorization", "Bearer mk_test")
 	logging.HTTP(logger)(p).ServeHTTP(httptest.NewRecorder(), r)
-	if !strings.Contains(logs.String(), `"route":"/v1/chat/completions"`) || strings.Contains(logs.String(), `"route":"unmatched"`) {
+	if !strings.Contains(logs.String(), `"path":"/v1/chat/completions"`) || strings.Contains(logs.String(), `"route":`) {
 		t.Fatalf("模型端点丢失: %s", logs.String())
 	}
 }
@@ -124,19 +124,19 @@ func TestCanceledResolutionIsNotUnauthorized(t *testing.T) {
 }
 
 func TestUpstreamRejectionKeepsResponseAndSafeDiagnostics(t *testing.T) {
-	body := `{"error":{"code":"unsupported_value","type":"invalid_request_error","param":"temperature","message":"private-prompt"}}`
+	body := `{"error":{"code":"unsupported_value","type":"invalid_request_error","param":"temperature","message":"温度不受支持"}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(400); io.WriteString(w, body) }))
 	defer server.Close()
 	var logs bytes.Buffer
 	p := NewProxy(ResolverFunc(func(context.Context, string, string) (Target, error) { return Target{BaseURL: server.URL}, nil }), logging.New(&logs, slog.LevelDebug))
-	r := newProxyRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"test"}`))
+	r := newProxyRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"test","input":"private-prompt"}`))
 	r.Header.Set("Authorization", "Bearer mk_test")
 	w := httptest.NewRecorder()
 	p.ServeHTTP(w, r)
 	if w.Code != 400 || w.Body.String() != body {
 		t.Fatal("代理改动了上游错误响应")
 	}
-	if !strings.Contains(logs.String(), `"upstream_error_code":"unsupported_value"`) || strings.Contains(logs.String(), "private-prompt") {
+	if !strings.Contains(logs.String(), `"upstream_error_code":"unsupported_value"`) || !strings.Contains(logs.String(), `"error":"温度不受支持"`) || strings.Contains(logs.String(), "private-prompt") {
 		t.Fatal(logs.String())
 	}
 	if strings.Count(logs.String(), `"event":"model.call.completed"`) != 1 {

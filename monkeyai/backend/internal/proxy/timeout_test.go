@@ -176,7 +176,7 @@ func TestProxyBodyTimeoutObservedAsFailure(t *testing.T) {
 			if err := p.Wait(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(logs.String(), `"error_code":"upstream_timeout"`) || !strings.Contains(logs.String(), `"result":"failed"`) {
+			if !strings.Contains(logs.String(), `"code":"upstream_timeout"`) || !strings.Contains(logs.String(), `"result":"failed"`) {
 				t.Fatalf("超时未记录为上游失败: %s", logs.String())
 			}
 		})

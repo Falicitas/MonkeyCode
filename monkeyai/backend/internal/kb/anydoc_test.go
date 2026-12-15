@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 func TestImportContextBoundaries(t *testing.T) {
@@ -146,6 +149,10 @@ func TestAnyDocSlimProtocol(t *testing.T) {
 }
 
 func TestAnyDocSlimErrors(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	for _, tc := range []struct {
 		status  int
 		body    string
@@ -168,6 +175,11 @@ func TestAnyDocSlimErrors(t *testing.T) {
 				t.Fatalf("error %v", err)
 			}
 		})
+	}
+	for _, cause := range []string{"parser_busy", "parser_stopping", "task_conflict", "invalid character"} {
+		if !strings.Contains(logs.String(), cause) {
+			t.Fatalf("缺少原始错误 %s: %s", cause, logs.String())
+		}
 	}
 	for _, task := range []anydocTask{{TaskID: "other", Status: "completed"}, {TaskID: "test", Status: "pending"}, {}} {
 		if validateAnyDocTask(task, "test") == nil {

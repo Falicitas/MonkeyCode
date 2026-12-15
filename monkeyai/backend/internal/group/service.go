@@ -9,11 +9,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/group/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/rootgroup"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/member"
 
 	"github.com/jackc/pgx/v5"
@@ -112,7 +111,7 @@ func (s *Service) beginGroupTx(ctx context.Context) (pgx.Tx, error) {
 	}
 	// 串行化分组写入，避免并发移动绕过祖先校验形成环。
 	if _, err = sqlc.New(tx).LockGroups(ctx); err != nil {
-		rollbackGroup(ctx, tx, "初始化分组事务", "")
+		rollbackGroup(ctx, tx, "")
 		return nil, err
 	}
 	return tx, nil
@@ -125,7 +124,7 @@ func (s *Service) begin(ctx context.Context) (pgx.Tx, error) {
 	}
 	if s.accounts != nil {
 		if err = s.accounts.PreserveAccounts(ctx, tx); err != nil {
-			rollbackGroup(ctx, tx, "保全分组关联账户", "")
+			rollbackGroup(ctx, tx, "")
 			return nil, err
 		}
 	}
@@ -133,7 +132,7 @@ func (s *Service) begin(ctx context.Context) (pgx.Tx, error) {
 }
 
 func conflict(message string) error {
-	return &resource.Error{Status: 409, Code: "group_conflict", Message: message}
+	return web.Reject(409, "group_conflict", message)
 }
 
 func (s *Service) Save(ctx context.Context, actor, id string, in Input) (Group, error) {
@@ -149,8 +148,8 @@ func (s *Service) Save(ctx context.Context, actor, id string, in Input) (Group, 
 	var parentID *string
 	if len(in.ParentID) > 0 {
 		if err := json.Unmarshal(in.ParentID, &parentID); err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "group", "operation", "Save", "error", err)
-			return Group{}, resource.Invalid("parent_id 必须是分组 ID 或 null")
+			slog.With("error", err, "module", "group").WarnContext(ctx, "保存分组失败")
+			return Group{}, resource.Invalid("parent_id 必须是分组 ID 或 null").WithCause(err)
 		}
 		if parentID != nil && *parentID == rootgroup.ID {
 			parentID = nil
@@ -164,7 +163,7 @@ func (s *Service) Save(ctx context.Context, actor, id string, in Input) (Group, 
 	if err != nil {
 		return Group{}, err
 	}
-	defer rollbackGroup(ctx, tx, "保存分组", id)
+	defer rollbackGroup(ctx, tx, id)
 	var group Group
 	if !create {
 		group, err = get(ctx, tx, id)
@@ -234,7 +233,7 @@ func (s *Service) SetMembers(ctx context.Context, actor, id string, ids []string
 	if err != nil {
 		return Group{}, err
 	}
-	defer rollbackGroup(ctx, tx, "更新分组成员", id)
+	defer rollbackGroup(ctx, tx, id)
 	group, err := get(ctx, tx, id)
 	if err != nil {
 		return Group{}, err
@@ -278,7 +277,7 @@ func (s *Service) SetSupervisors(ctx context.Context, actor, id string, ids []st
 	for i, raw := range ids {
 		var uid pgtype.UUID
 		if err := uid.Scan(raw); err != nil || !uid.Valid {
-			return Group{}, resource.Invalid("主管 ID 无效")
+			return Group{}, resource.Invalid("主管 ID 无效").WithCause(err)
 		}
 		ids[i] = uid.String()
 	}
@@ -288,7 +287,7 @@ func (s *Service) SetSupervisors(ctx context.Context, actor, id string, ids []st
 	if err != nil {
 		return Group{}, err
 	}
-	defer rollbackGroup(ctx, tx, "设置分组主管", id)
+	defer rollbackGroup(ctx, tx, id)
 	group, err := get(ctx, tx, id)
 	if err != nil {
 		return Group{}, err
@@ -319,7 +318,7 @@ func (s *Service) Delete(ctx context.Context, actor, id string) error {
 	if err != nil {
 		return err
 	}
-	defer rollbackGroup(ctx, tx, "删除分组", id)
+	defer rollbackGroup(ctx, tx, id)
 	if _, err := get(ctx, tx, id); err != nil {
 		return err
 	}
@@ -369,8 +368,8 @@ func touchShared(ctx context.Context, tx pgx.Tx, groupID string) error {
 	return err
 }
 
-func rollbackGroup(ctx context.Context, tx pgx.Tx, operation, id string) {
+func rollbackGroup(ctx context.Context, tx pgx.Tx, id string) {
 	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && ctx.Err() == nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "group.operation.error", "回滚分组事务失败", "module", "group", "operation", "rollbackGroup", "operation", operation, "group_id", id, "error", err)
+		slog.With("error", err, "module", "group", "group_id", id).ErrorContext(ctx, "回滚分组事务失败")
 	}
 }

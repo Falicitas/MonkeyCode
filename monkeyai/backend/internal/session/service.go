@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -13,12 +12,13 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/session/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var ErrReportingDisabled = &resource.Error{Status: http.StatusForbidden, Code: "reporting_disabled", Message: "会话上报已关闭"}
+var ErrReportingDisabled = web.Reject(http.StatusForbidden, "reporting_disabled", "会话上报已关闭")
 
 type ReportingSettings interface {
 	GetValue(context.Context, string) (json.RawMessage, error)
@@ -143,14 +143,14 @@ type sessionRow struct {
 	HostVerified    bool       `json:"host_verified"`
 }
 
-func sessionFailure(status int, code, message string) error {
-	return &resource.Error{Status: status, Code: code, Message: message}
+func sessionFailure(status int, code, message string) *resource.Error {
+	return web.Reject(status, code, message)
 }
 
 func invalidSession(message string) error {
 	return sessionFailure(http.StatusBadRequest, "invalid_session", message)
 }
-func invalidState(message string) error {
+func invalidState(message string) *resource.Error {
 	return sessionFailure(http.StatusBadRequest, "invalid_state", message)
 }
 func conflict(code, message string) error { return sessionFailure(http.StatusConflict, code, message) }
@@ -174,7 +174,7 @@ func readSession(ctx context.Context, db sqlc.DBTX, id string, lock bool) (sessi
 
 func rollback(ctx context.Context, tx pgx.Tx) {
 	if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "session.operation.error", "回滚会话事务失败", "module", "session", "operation", "rollback", "error", err)
+		slog.With("error", err, "module", "session").ErrorContext(ctx, "回滚会话事务失败")
 	}
 }
 

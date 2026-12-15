@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/expert/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
@@ -55,11 +53,14 @@ func (s *Service) validate(ctx context.Context, tx pgx.Tx, in, old resource.Obje
 			Allow       []string `json:"tool_allowlist"`
 			Deny        []string `json:"tool_denylist"`
 		}
-		if err != nil || string(b) == "null" || json.Unmarshal(b, &links) != nil {
+		if err == nil && string(b) != "null" {
+			err = json.Unmarshal(b, &links)
+		}
+		if err != nil || string(b) == "null" {
 			if err != nil {
-				slog.WarnContext(ctx, "操作失败", "module", "expert", "operation", "validate", "error", err)
+				slog.With("error", err, "module", "expert").WarnContext(ctx, "校验专家配置失败")
 			}
-			return resource.InvalidCode("expert_dependencies_invalid", "连接依赖格式无效")
+			return resource.InvalidCode("expert_dependencies_invalid", "连接依赖格式无效").WithCause(err)
 		}
 		for _, link := range links {
 			if link.ConnectorID == "" {
@@ -145,12 +146,12 @@ func (s *Service) RegisterAgent(r chi.Router) {
 func connectorLinks(v any) []resource.Object {
 	b, err := json.Marshal(v)
 	if err != nil {
-		logging.Event(context.Background(), slog.Default(), slog.LevelError, "expert.operation.error", "专家连接依赖编码失败", "module", "expert", "operation", "connectorLinks", "error", err)
+		slog.With("error", err, "module", "expert").Error("专家连接依赖编码失败")
 		return nil
 	}
 	out := []resource.Object{}
 	if err := json.Unmarshal(b, &out); err != nil {
-		logging.Event(context.Background(), slog.Default(), slog.LevelError, "expert.operation.error", "专家连接依赖解码失败", "module", "expert", "operation", "connectorLinks", "error", err)
+		slog.With("error", err, "module", "expert").Error("专家连接依赖解码失败")
 		return nil
 	}
 	return out

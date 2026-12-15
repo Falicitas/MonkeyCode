@@ -2,12 +2,14 @@ package model
 
 import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -54,7 +56,7 @@ func (s *Service) discoverModels(w http.ResponseWriter, r *http.Request) {
 		modelError(r.Context(), w, status, message)
 		return
 	}
-	modelJSON(w, http.StatusOK, map[string]any{"models": models})
+	modelJSON(r.Context(), w, http.StatusOK, map[string]any{"models": models})
 }
 
 // DiscoverModels uses administrator-supplied credentials on the server only.
@@ -63,8 +65,8 @@ func (s *Service) DiscoverModels(ctx context.Context, input DiscoverInput) ([]Di
 	if !slices.Contains([]Protocol{ProtocolOpenAIChat, ProtocolOpenAIResponses, ProtocolAnthropic}, input.Protocol) {
 		return nil, errors.New("仅支持查询大语言模型协议")
 	}
-	upstream, err := url.Parse(strings.TrimSpace(input.BaseURL))
-	if err != nil || (upstream.Scheme != "http" && upstream.Scheme != "https") || upstream.Hostname() == "" || upstream.User != nil || upstream.Fragment != "" {
+	endpoint, err := url.Parse(strings.TrimSpace(input.BaseURL))
+	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" {
 		return nil, errors.New("base_url 必须是有效的 HTTP(S) 地址")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -108,19 +110,19 @@ func (s *Service) DiscoverModels(ctx context.Context, input DiscoverInput) ([]Di
 	}
 	ctx = netpolicy.WithModelOwner(ctx, "system")
 	client := &http.Client{Transport: netpolicy.Wrap(transport, s.network), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	upstream.Path = llmurl.JoinPath(upstream.Path, "models", input.Protocol == ProtocolAnthropic)
-	upstream.RawPath = ""
+	endpoint.Path = llmurl.JoinPath(endpoint.Path, "models", input.Protocol == ProtocolAnthropic)
+	endpoint.RawPath = ""
 	if input.Protocol == ProtocolAnthropic {
-		query := upstream.Query()
+		query := endpoint.Query()
 		query.Set("limit", "1000")
-		upstream.RawQuery = query.Encode()
+		endpoint.RawQuery = query.Encode()
 	}
 	models := make([]DiscoveredModel, 0)
 	seen := make(map[string]bool)
 	cursors := make(map[string]bool)
 	remaining := int64(2 << 20)
 	for page := 0; page < 20; page++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream.String(), nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 		if err != nil {
 			return nil, errors.New("base_url 无效")
 		}
@@ -133,6 +135,7 @@ func (s *Service) DiscoverModels(ctx context.Context, input DiscoverInput) ([]Di
 		}
 		response, err := client.Do(req)
 		if err != nil {
+			slog.With("module", "model", slog.GroupAttrs("", upstream.TransportAttrs(err, key)...)).WarnContext(ctx, "获取模型列表失败")
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -142,12 +145,18 @@ func (s *Service) DiscoverModels(ctx context.Context, input DiscoverInput) ([]Di
 			return nil, fmt.Errorf("%w，请检查 Base URL 和网络代理", errDiscoveryUpstream)
 		}
 		if response.StatusCode != http.StatusOK {
+			if slog.Default().Enabled(ctx, slog.LevelWarn) {
+				slog.With("event", "upstream.failed", "module", "model", upstream.Response(ctx, response, upstream.BodyAttrs, key)).WarnContext(ctx, "获取模型列表失败")
+			}
 			response.Body.Close()
 			return nil, fmt.Errorf("%w：上游返回 HTTP %d，请检查协议和密钥", errDiscoveryUpstream, response.StatusCode)
 		}
 		data, err := io.ReadAll(io.LimitReader(response.Body, remaining+1))
 		response.Body.Close()
 		if err != nil || int64(len(data)) > remaining {
+			if err != nil {
+				slog.With("error", err).WarnContext(ctx, "读取模型列表失败")
+			}
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -160,6 +169,11 @@ func (s *Service) DiscoverModels(ctx context.Context, input DiscoverInput) ([]Di
 			LastID  string            `json:"last_id"`
 		}
 		if err := json.Unmarshal(data, &result); err != nil || result.Data == nil {
+			if err == nil {
+				err = errors.New("模型列表响应缺少 data 数组或其值为 null")
+			}
+			attrs := upstream.BusinessAttrs(data, key)
+			slog.With("event", "upstream.failed", "module", "model", "upstream_status", response.StatusCode, slog.GroupAttrs("", append(attrs, slog.Any("error", err))...)).WarnContext(ctx, "获取模型列表失败")
 			return nil, fmt.Errorf("%w：响应格式无效", errDiscoveryUpstream)
 		}
 		for _, item := range result.Data {
@@ -181,13 +195,13 @@ func (s *Service) DiscoverModels(ctx context.Context, input DiscoverInput) ([]Di
 			return nil, fmt.Errorf("%w：分页响应无效", errDiscoveryUpstream)
 		}
 		cursors[result.LastID] = true
-		query := upstream.Query()
+		query := endpoint.Query()
 		cursorKey := "after"
 		if input.Protocol == ProtocolAnthropic {
 			cursorKey = "after_id"
 		}
 		query.Set(cursorKey, result.LastID)
-		upstream.RawQuery = query.Encode()
+		endpoint.RawQuery = query.Encode()
 	}
 	return nil, fmt.Errorf("%w：分页超过限制", errDiscoveryUpstream)
 }

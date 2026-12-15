@@ -186,7 +186,7 @@ func siblingPosition(ctx context.Context, queries *sqlc.Queries, kbID string, pa
 		if decodeErr != nil {
 			return 0, decodeErr
 		}
-		return 0, resource.Invalid("相邻节点不存在")
+		return 0, resource.Invalid("相邻节点不存在").WithCause(err)
 	}
 	if err != nil {
 		return 0, err

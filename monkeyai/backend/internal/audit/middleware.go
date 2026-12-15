@@ -95,7 +95,7 @@ func (s *Service) middleware(actor func(*http.Request) Actor, captureBodies bool
 			var body, response capture
 			media, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if mediaErr != nil && r.Header.Get("Content-Type") != "" {
-				logging.Event(r.Context(), s.logger, slog.LevelWarn, "audit.operation.warn", "操作审计请求类型无法解析", "module", "audit", "operation", "Middleware", "error", mediaErr)
+				s.logger.With("error", mediaErr, "module", "audit").WarnContext(r.Context(), "操作审计请求类型无法解析")
 			}
 			if captureBodies && r.Body != nil && media == "application/json" {
 				r.Body = bodyReader{Reader: io.TeeReader(r.Body, &body), Closer: r.Body}
@@ -116,7 +116,7 @@ func (s *Service) middleware(actor func(*http.Request) Actor, captureBodies bool
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 				defer cancel()
 				if err := s.complete(ctx, r, state, &body, &response, media, status); err != nil {
-					logging.Event(ctx, s.logger, slog.LevelError, "audit.operation.error", "操作审计写入失败", "module", "audit", "operation", "Middleware", "event", "audit.write.failed", "request_id", state.id, "method", r.Method, "status", status, "error", err)
+					s.logger.With("error", err, "module", "audit", "event", "audit.write.failed", "method", r.Method, "status", status).ErrorContext(ctx, "操作审计写入失败")
 				}
 				if panicked != nil {
 					panic(panicked)
@@ -133,7 +133,7 @@ func ClientIP(r *http.Request) string {
 	peer, err := netip.ParseAddr(remote)
 	if err != nil || !peer.IsPrivate() {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "audit", "operation", "clientIP", "error", err)
+			slog.With("error", err, "module", "audit").WarnContext(r.Context(), "解析客户端地址失败")
 		}
 		return remote
 	}
@@ -144,7 +144,7 @@ func ClientIP(r *http.Request) string {
 	}
 	ip, err := netip.ParseAddr(values[0])
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "audit", "operation", "clientIP", "error", err)
+		slog.With("error", err, "module", "audit").WarnContext(r.Context(), "解析客户端地址失败")
 		return remote
 	}
 	return ip.WithZone("").Unmap().String()
@@ -153,12 +153,12 @@ func ClientIP(r *http.Request) string {
 func sourceIP(remote string) string {
 	host, _, err := net.SplitHostPort(remote)
 	if err != nil {
-		slog.Warn("操作失败", "module", "audit", "operation", "sourceIP", "error", err)
+		slog.With("error", err, "module", "audit").Warn("解析来源地址失败")
 		host = remote
 	}
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
-		slog.Warn("操作失败", "module", "audit", "operation", "sourceIP", "error", err)
+		slog.With("error", err, "module", "audit").Warn("解析来源地址失败")
 		return ""
 	}
 	return ip.WithZone("").Unmap().String()

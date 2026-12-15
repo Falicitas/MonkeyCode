@@ -16,8 +16,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/member"
@@ -60,7 +58,7 @@ func (s *Service) EnsureInitialAdmin(ctx context.Context, name, email, password 
 func (s *Service) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	methods, err := s.loginMethods(r.Context())
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "读取密码认证设置失败", "module", "identity", "operation", "passwordLogin", "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "读取密码认证设置失败")
 		writeError(r.Context(), w, 503, "settings_unavailable", "认证配置不可用")
 		return
 	}
@@ -75,7 +73,7 @@ func (s *Service) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input); err != nil || len(input.Password) > 1024 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "passwordLogin", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(r.Context(), "密码登录失败")
 		}
 		writeError(r.Context(), w, http.StatusBadRequest, "invalid_request", "请求格式无效")
 		return
@@ -93,14 +91,14 @@ func (s *Service) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, errPasswordNotSet) {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "查询密码登录用户失败", "module", "identity", "operation", "passwordLogin", "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "查询密码登录用户失败")
 		}
 		passwordHash = dummyPasswordHash
 	}
 	valid := verifyPassword(input.Password, passwordHash)
 	if err != nil || !valid {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "passwordLogin", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(r.Context(), "密码登录失败")
 		}
 		writeError(r.Context(), w, http.StatusUnauthorized, "invalid_credentials", "邮箱或密码错误")
 		return
@@ -111,13 +109,13 @@ func (s *Service) passwordLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Service) loginSession(w http.ResponseWriter, r *http.Request, user User, method, passwordHash string) {
 	err := s.writer.TouchLogin(r.Context(), user.ID)
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "更新登录时间失败", "module", "identity", "operation", "loginSession", "user_id", user.ID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", user.ID).ErrorContext(r.Context(), "更新登录时间失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "登录失败")
 		return
 	}
 	token, err := randomToken(32)
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "生成登录会话令牌失败", "module", "identity", "operation", "loginSession", "user_id", user.ID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", user.ID).ErrorContext(r.Context(), "生成登录会话令牌失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "登录失败")
 		return
 	}
@@ -131,7 +129,7 @@ func (s *Service) loginSession(w http.ResponseWriter, r *http.Request, user User
 		return
 	}
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "创建登录会话失败", "module", "identity", "operation", "loginSession", "user_id", user.ID, "method", method, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", user.ID, "method", method).ErrorContext(r.Context(), "创建登录会话失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "登录失败")
 		return
 	}
@@ -161,21 +159,21 @@ func verifyPassword(password, encoded string) bool {
 	iterations, err := strconv.Atoi(parts[2])
 	if err != nil || iterations < 100_000 || iterations > 2_000_000 {
 		if err != nil {
-			slog.Warn("操作失败", "module", "identity", "operation", "verifyPassword", "error", err)
+			slog.With("error", err, "module", "identity").Warn("校验密码失败")
 		}
 		return false
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[3])
 	if err != nil || len(salt) < 16 {
 		if err != nil {
-			slog.Warn("操作失败", "module", "identity", "operation", "verifyPassword", "error", err)
+			slog.With("error", err, "module", "identity").Warn("校验密码失败")
 		}
 		return false
 	}
 	expected, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil || len(expected) != 32 {
 		if err != nil {
-			slog.Warn("操作失败", "module", "identity", "operation", "verifyPassword", "error", err)
+			slog.With("error", err, "module", "identity").Warn("校验密码失败")
 		}
 		return false
 	}

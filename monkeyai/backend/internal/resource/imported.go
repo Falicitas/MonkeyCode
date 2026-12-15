@@ -5,10 +5,11 @@ import (
 	"errors"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 )
 
-var ImportedReadOnly = &Error{Status: 409, Code: "package_resource_read_only", Message: "资源由发布包管理，不允许人工修改"}
+var ImportedReadOnly = web.Reject(409, "package_resource_read_only", "资源由发布包管理，不允许人工修改")
 
 func Imported(ctx context.Context, q Queryer, kind, id string) (bool, error) {
 	_, err := sqlc.New(q).GetResourceImport(ctx, sqlc.GetResourceImportParams{ResourceType: kind, ResourceID: id})

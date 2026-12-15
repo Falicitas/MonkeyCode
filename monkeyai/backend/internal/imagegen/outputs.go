@@ -13,8 +13,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	_ "golang.org/x/image/webp"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/imagegen/sqlc"
@@ -69,8 +67,8 @@ func (s *Outputs) Save(ctx context.Context, jobID string, ordinal int32, img Ima
 	width, height := img.Width, img.Height
 	config, _, err := image.DecodeConfig(bytes.NewReader(img.Data))
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "imagegen", "operation", "Save", "error", err)
-		return SavedOutput{}, resource.Invalid("生成图片无法解析")
+		slog.With("error", err, "module", "imagegen").WarnContext(ctx, "保存生成图片失败")
+		return SavedOutput{}, resource.Invalid("生成图片无法解析").WithCause(err)
 	}
 	if width > 0 && height > 0 && (width != config.Width || height != config.Height) {
 		return SavedOutput{}, resource.Invalid("生成图片尺寸与响应不一致")
@@ -96,7 +94,7 @@ func (s *Outputs) Save(ctx context.Context, jobID string, ordinal int32, img Ima
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if cleanupErr := s.storage.Delete(cleanupCtx, key); cleanupErr != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "imagegen.operation.error", "清理未登记生图结果失败", "module", "imagegen", "operation", "Save", "operation", "delete_output", "job_id", jobID, "ordinal", ordinal, "error_type", providerErrorType(cleanupErr), "error", cleanupErr)
+			slog.With("error", cleanupErr, "module", "imagegen", "job_id", jobID, "ordinal", ordinal).ErrorContext(ctx, "清理未登记生图结果失败")
 		}
 		return SavedOutput{}, err
 	}
@@ -109,7 +107,7 @@ func (s *Outputs) Save(ctx context.Context, jobID string, ordinal int32, img Ima
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			if cleanupErr := s.storage.Delete(cleanupCtx, key); cleanupErr != nil {
-				logging.Event(ctx, slog.Default(), slog.LevelError, "imagegen.operation.error", "清理冲突生图结果失败", "module", "imagegen", "operation", "Save", "operation", "delete_output", "job_id", jobID, "ordinal", ordinal, "error_type", providerErrorType(cleanupErr), "error", cleanupErr)
+				slog.With("error", cleanupErr, "module", "imagegen", "job_id", jobID, "ordinal", ordinal).ErrorContext(ctx, "清理冲突生图结果失败")
 			}
 			return SavedOutput{}, errors.New("生成图片结果不一致")
 		}
@@ -148,7 +146,7 @@ func (s *Outputs) Open(ctx context.Context, userID, outputID string) ([]byte, st
 	}
 	defer func() {
 		if closeErr := body.Close(); closeErr != nil && ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "imagegen.operation.warn", "关闭生图结果存储流失败", "module", "imagegen", "operation", "Open", "operation", "close_reader", "file_id", outputID, "error_type", providerErrorType(closeErr), "error", closeErr)
+			slog.With("error", closeErr, "module", "imagegen", "file_id", outputID).WarnContext(ctx, "关闭生图结果存储流失败")
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(body, maxOutputBytes+1))

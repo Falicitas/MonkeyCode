@@ -8,13 +8,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 )
 
 const (
@@ -48,7 +48,7 @@ func NewService(store Store) *Service {
 func (s *Service) Create(ctx context.Context, userID string, input CreateInput) (CreatedKey, error) {
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" {
-		return CreatedKey{}, web.BadRequest("api_key_name_required")
+		return CreatedKey{}, web.BadRequest("api_key_name_required").WithCause(errors.New("调用密钥名称为空"))
 	}
 	if len(input.Scopes) == 0 {
 		input.Scopes = []string{ScopeModelInvoke}
@@ -87,7 +87,7 @@ func (s *Service) Create(ctx context.Context, userID string, input CreateInput) 
 	}
 	stored, err := s.store.Create(ctx, key, hash(raw))
 	if err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "apikey.request.failed", "保存调用密钥失败", "module", "apikey", "operation", "Create", "user_id", userID, "error", err)
+		slog.With("error", err, "event", "apikey.request.failed", "module", "apikey", "user_id", userID).ErrorContext(ctx, "保存调用密钥失败")
 		return CreatedKey{}, err
 	}
 	return CreatedKey{Key: stored, APIKey: raw}, nil
@@ -121,7 +121,7 @@ func (s *Service) Rotate(ctx context.Context, userID, id string) (CreatedKey, er
 	}
 	if err := s.store.Revoke(ctx, id, userID); err != nil {
 		if rollbackErr := s.store.Revoke(ctx, created.ID, userID); rollbackErr != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "apikey.request.failed", "轮换调用密钥失败后撤销新密钥失败", "module", "apikey", "operation", "Rotate", "key_id", created.ID, "user_id", userID, "error", rollbackErr)
+			slog.With("error", rollbackErr, "event", "apikey.request.failed", "module", "apikey", "key_id", created.ID, "user_id", userID).ErrorContext(ctx, "轮换调用密钥失败后撤销新密钥失败")
 		}
 		return CreatedKey{}, err
 	}
@@ -178,7 +178,7 @@ func (s *Service) authenticate(ctx context.Context, raw, scope string, recordUse
 			return "", err
 		}
 		if !errors.Is(err, ErrInvalidKey) {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "apikey.request.failed", "验证调用密钥失败", "module", "apikey", "operation", "Authenticate", "scope", scope, "error", err)
+			slog.With("error", err, "event", "apikey.request.failed", "module", "apikey", "scope", scope).ErrorContext(ctx, "验证调用密钥失败")
 		}
 		return "", ErrInvalidKey
 	}

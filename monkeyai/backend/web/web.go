@@ -8,6 +8,8 @@ import (
 
 type Error = core.Error
 
+func Reject(status int, code, message string) *Error { return core.Reject(status, code, message) }
+
 func Message(ctx context.Context, code, source string) string { return core.Message(ctx, code, source) }
 func Body(ctx context.Context, code, message string) map[string]any {
 	return core.Body(ctx, code, message)

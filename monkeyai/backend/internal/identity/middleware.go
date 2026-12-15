@@ -36,13 +36,13 @@ func (s *Service) BrowserUser(r *http.Request) (User, bool) {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil || cookie.Value == "" {
 		if err != nil && !errors.Is(err, http.ErrNoCookie) {
-			slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "BrowserUser", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(r.Context(), "读取浏览器用户失败")
 		}
 		return User{}, false
 	}
 	user, _, err := s.userByBrowserToken(r.Context(), tokenHash(cookie.Value))
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "查询浏览器会话失败", "module", "identity", "operation", "BrowserUser", "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "查询浏览器会话失败")
 	}
 	return user, err == nil
 }
@@ -91,7 +91,7 @@ func (s *Service) requireAdmin(next http.Handler, allowSupervisor bool) http.Han
 			if allowSupervisor {
 				entryUser, err := s.webUser(r.Context(), user)
 				if err != nil {
-					logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "查询主管身份失败", "module", "identity", "user_id", user.ID, "error", err)
+					slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", user.ID).ErrorContext(r.Context(), "查询主管身份失败")
 					writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "读取会话失败")
 					return
 				}
@@ -142,7 +142,7 @@ func (s *Service) RequireAgent(next http.Handler) http.Handler {
 		}
 		if err != nil {
 			stats := s.db.Stat()
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "Agent 认证查询失败", "module", "identity", "operation", "RequireAgent", "request_id", logging.RequestID(r.Context()), "method", r.Method, "path", r.URL.Path, "duration", duration, "error", err, "db_pool_acquired_conns", stats.AcquiredConns(), "db_pool_idle_conns", stats.IdleConns(), "db_pool_total_conns", stats.TotalConns(), "db_pool_max_conns", stats.MaxConns(), "db_pool_empty_acquire_count", stats.EmptyAcquireCount(), "db_pool_canceled_acquire_count", stats.CanceledAcquireCount())
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "method", r.Method, "path", r.URL.Path, "duration", duration, "db_pool_acquired_conns", stats.AcquiredConns(), "db_pool_idle_conns", stats.IdleConns(), "db_pool_total_conns", stats.TotalConns(), "db_pool_max_conns", stats.MaxConns(), "db_pool_empty_acquire_count", stats.EmptyAcquireCount(), "db_pool_canceled_acquire_count", stats.CanceledAcquireCount()).ErrorContext(r.Context(), "Agent 认证查询失败")
 			writeError(r.Context(), w, http.StatusServiceUnavailable, "service_unavailable", "认证服务暂不可用")
 			return
 		}
@@ -168,12 +168,18 @@ func (s *Service) RequireAgent(next http.Handler) http.Handler {
 				machine = *row.RequestedMachineID
 			}
 			allowed, err := s.runtimeAllowed(ctx, nil, p.UserID, machine)
-			if err != nil {
-				writeError(r.Context(), w, 503, "service_unavailable", "环境状态暂不可用")
-				return
-			}
-			if !allowed {
-				writeError(r.Context(), w, 503, "authorization_state_unavailable", "云环境当前不可访问")
+			if err != nil || !allowed {
+				logging.Bind(ctx, slog.String("phase", "runtime_access"), slog.String("machine_id", machine))
+				if err != nil {
+					logging.ResponseDetail(ctx, "查询云环境授权状态失败", err)
+					writeError(ctx, w, http.StatusServiceUnavailable, "service_unavailable", "环境状态暂不可用")
+					return
+				}
+				if s.runtimeAccess == nil {
+					logging.ResponseDetail(ctx, "当前服务未启用云环境访问模块", nil)
+				}
+				logging.Expected(ctx)
+				writeError(ctx, w, http.StatusServiceUnavailable, "authorization_state_unavailable", "云环境当前不可访问")
 				return
 			}
 		}
@@ -207,7 +213,7 @@ func writeJSON(ctx context.Context, w http.ResponseWriter, status int, value any
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(value); err != nil {
 		if ctx.Err() == nil {
-			logging.Diagnostic(ctx, slog.Default(), slog.LevelWarn, "http.response.failed", err, slog.Int("status", status))
+			slog.With("error", err, "event", "http.response.failed", slog.Int("status", status)).WarnContext(ctx, "写入 HTTP 响应失败")
 		}
 	}
 }

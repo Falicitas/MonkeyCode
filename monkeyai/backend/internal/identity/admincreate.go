@@ -23,7 +23,7 @@ func normalizeCreationGroups(ids []string) ([]string, error) {
 		var value pgtype.UUID
 		if err := value.Scan(id); err != nil || !value.Valid {
 			if err != nil {
-				slog.Warn("操作失败", "module", "identity", "operation", "normalizeCreationGroups", "error", err)
+				slog.With("error", err, "module", "identity").Warn("校验用户初始分组失败")
 			}
 			return nil, errors.New("group_ids 必须包含有效的分组 UUID")
 		}

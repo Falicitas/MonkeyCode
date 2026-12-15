@@ -22,6 +22,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resourceimport/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/rootgroup"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -41,17 +42,17 @@ func decodeHistoryCursor(value string) ([]byte, error) {
 	data, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil || len(data) > 256 {
 		if err != nil {
-			slog.Warn("操作失败", "module", "resourceimport", "operation", "decodeHistoryCursor", "error", err)
+			slog.With("error", err, "module", "resourceimport").Warn("解析导入历史游标失败")
 		}
-		return nil, resource.Invalid("分页游标无效")
+		return nil, resource.Invalid("分页游标无效").WithCause(err)
 	}
 	var cursor historyCursor
-	if json.Unmarshal(data, &cursor) != nil || cursor.CreatedAt.IsZero() {
-		return nil, resource.Invalid("分页游标无效")
+	if err := json.Unmarshal(data, &cursor); err != nil || cursor.CreatedAt.IsZero() {
+		return nil, resource.Invalid("分页游标无效").WithCause(err)
 	}
 	if _, err = uuid.Parse(cursor.ID); err != nil {
-		slog.Warn("操作失败", "module", "resourceimport", "operation", "decodeHistoryCursor", "error", err)
-		return nil, resource.Invalid("分页游标无效")
+		slog.With("error", err, "module", "resourceimport").Warn("解析导入历史游标失败")
+		return nil, resource.Invalid("分页游标无效").WithCause(err)
 	}
 	return json.Marshal(cursor)
 }
@@ -80,7 +81,7 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 		}
 		out, err := s.Evaluate(r.Context(), s.Pool, loaded.pkg, loaded.items, loaded.input.Options, loaded.sha)
 		if err != nil {
-			resource.Fail(r.Context(), w, &resource.Error{Status: 409, Code: "import_conflict", Message: err.Error()})
+			resource.Fail(r.Context(), w, resource.Error{Status: 409, Code: "import_conflict", Message: err.Error()}.WithCause(err))
 			return
 		}
 		resource.JSON(r.Context(), w, http.StatusOK, out)
@@ -103,11 +104,11 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 				return
 			}
 			if status >= 400 {
-				resource.Fail(r.Context(), w, &resource.Error{Status: status, Code: "import_failed", Message: "所选分区导入失败，请检查分区结果", References: out})
+				resource.Fail(r.Context(), w, web.Reject(status, "import_failed", "所选分区导入失败，请检查分区结果").WithReferences(out))
 				return
 			}
 			if err = s.finishSections(r.Context(), loaded); err != nil {
-				slog.Warn("操作失败", "module", "resourceimport", "operation", "RegisterAdmin", "error", err)
+				slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "处理资源导入请求失败")
 				out.Warning = "分区已提交，上传状态未更新；请刷新恢复"
 			}
 			resource.JSON(r.Context(), w, status, out)
@@ -122,10 +123,10 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 			logging.Bind(r.Context(), slog.String("phase", "finish_upload"))
 			err = loaded.finish(r.Context())
 			if err != nil {
-				logging.Diagnostic(r.Context(), slog.Default(), slog.LevelError, "resource.import.finish.failed", err)
+				slog.With("error", err, "event", "resource.import.finish.failed").ErrorContext(r.Context(), "完成资源导入失败")
 			}
 			if err == nil && !out.AlreadyImported {
-				logging.Event(r.Context(), slog.Default(), slog.LevelInfo, "resource.import.completed", "资源包导入已完成")
+				slog.With("event", "resource.import.completed").InfoContext(r.Context(), "资源包导入已完成")
 			}
 		}
 		if err != nil {
@@ -140,9 +141,9 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 1 || n > 500 {
 				if err != nil {
-					slog.Warn("操作失败", "module", "resourceimport", "operation", "RegisterAdmin", "error", err)
+					slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "处理资源导入请求失败")
 				}
-				resource.Fail(r.Context(), w, resource.Invalid("limit 必须为 1 至 500"))
+				resource.Fail(r.Context(), w, resource.Invalid("limit 必须为 1 至 500").WithCause(err))
 				return
 			}
 			limit = n
@@ -190,7 +191,7 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 	router.Get("/resource-imports/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		if _, err := uuid.Parse(id); err != nil {
-			slog.Warn("操作失败", "module", "resourceimport", "operation", "RegisterAdmin", "error", err)
+			slog.With("error", err, "module", "resourceimport").WarnContext(r.Context(), "处理资源导入请求失败")
 			resource.Fail(r.Context(), w, resource.NotFound)
 			return
 		}
@@ -213,7 +214,7 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 }
 
 func conflict(message string) error {
-	return &resource.Error{Status: 409, Code: "import_conflict", Message: message}
+	return web.Reject(409, "import_conflict", message)
 }
 
 func publisherLock(name string) int64 {
@@ -263,7 +264,7 @@ func (s *Service) prepareObjects(ctx context.Context, pkg Package, p Preview, r 
 	cleanup := func() {
 		for _, key := range written {
 			if err := s.Storage.Delete(context.WithoutCancel(ctx), key); err != nil {
-				logging.Event(ctx, slog.Default(), slog.LevelWarn, "resource.import.compensation.failed", "导入对象存储补偿失败", "module", "resourceimport", "operation", "prepareObjects", "phase", "compensation", "error", err)
+				slog.With("error", err, "event", "resource.import.compensation.failed", "module", "resourceimport", "phase", "compensation").WarnContext(ctx, "导入对象存储补偿失败")
 			}
 		}
 	}
@@ -380,7 +381,7 @@ func (s *Service) apply(ctx context.Context, p Package, r Resources, opts Option
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "resourceimport", "operation", "apply", "error", err)
+			slog.With("error", err, "module", "resourceimport").ErrorContext(ctx, "回滚事务失败")
 		}
 	}()
 	if err = s.lockBindings(ctx, tx, pre.Publisher); err != nil {
@@ -473,7 +474,7 @@ func (s *Service) apply(ctx context.Context, p Package, r Resources, opts Option
 		return pre, err
 	}
 	committed = true
-	logging.Event(ctx, slog.Default(), slog.LevelInfo, "resource.import.applied", "资源包事务已提交", "import_id", importID)
+	slog.With("event", "resource.import.applied", "import_id", importID).InfoContext(ctx, "资源包事务已提交")
 	return locked, nil
 }
 
@@ -690,7 +691,7 @@ func mapOrEmpty(value map[string]string) map[string]string {
 func payload(value any) []byte {
 	data, err := json.Marshal(value)
 	if err != nil {
-		slog.Error("编码资源数据失败", "error", err)
+		slog.With("error", err).Error("编码资源数据失败")
 		return nil
 	}
 	return data

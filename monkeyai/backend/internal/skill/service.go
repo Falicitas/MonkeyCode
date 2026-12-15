@@ -3,14 +3,13 @@ package skill
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
-
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
@@ -75,7 +74,7 @@ func (s *Service) read(ctx context.Context, object resource.Object) (Package, er
 	}
 	defer func() {
 		if err := r.Close(); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "skill.operation.error", "关闭技能包读取流失败", "module", "skill", "operation", "read", "skill_id", object.String("id"), "error", err)
+			slog.With("error", err, "module", "skill", "skill_id", object.String("id")).ErrorContext(ctx, "关闭技能包读取流失败")
 		}
 	}()
 	b, err := io.ReadAll(io.LimitReader(r, MaxPackage+1))
@@ -83,11 +82,14 @@ func (s *Service) read(ctx context.Context, object resource.Object) (Package, er
 		return Package{}, err
 	}
 	p, err := Parse(b)
-	if err != nil || int64(len(b)) != object.Int("package_size_bytes") || p.SHA != object.String("package_sha256") {
-		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "skill", "operation", "read", "error", err)
-		}
-		return Package{}, &resource.Error{Status: 502, Code: "storage_corrupted", Message: "技能包大小或摘要不一致，请重新上传"}
+	if err == nil && int64(len(b)) != object.Int("package_size_bytes") {
+		err = fmt.Errorf("技能包大小不符：预期 %d 字节，实际 %d 字节", object.Int("package_size_bytes"), len(b))
+	}
+	if err == nil && p.SHA != object.String("package_sha256") {
+		err = errors.New("技能包 SHA-256 摘要不符")
+	}
+	if err != nil {
+		return Package{}, (&resource.Error{Status: 502, Code: "storage_corrupted", Message: "技能包大小或摘要不一致，请重新上传"}).WithCause(err)
 	}
 	return p, nil
 }
@@ -106,7 +108,7 @@ func (s *Service) validate(ctx context.Context, tx pgx.Tx, in, old resource.Obje
 		return resource.InvalidCode("skill_package_required", "请上传技能 ZIP")
 	}
 	if err != nil {
-		return resource.InvalidCode("skill_package_invalid", err.Error())
+		return resource.InvalidCode("skill_package_invalid", err.Error()).WithCause(err)
 	}
 	if !uploaded {
 		if _, ok := in["description"]; !ok {
@@ -119,7 +121,7 @@ func (s *Service) validate(ctx context.Context, tx pgx.Tx, in, old resource.Obje
 		if in.String("name") != p.Name || in.String("description") != p.Description || content != p.Content {
 			p, err = p.Rewrite(in.String("name"), in.String("description"), content)
 			if err != nil {
-				return resource.InvalidCode("skill_package_invalid", err.Error())
+				return resource.InvalidCode("skill_package_invalid", err.Error()).WithCause(err)
 			}
 		}
 	}
@@ -190,7 +192,7 @@ func (s *Service) AuditPrompt(ctx context.Context, id string) (string, error) {
 	}
 	p, err := s.read(ctx, o)
 	if err != nil {
-		return "", &resource.Error{Status: 502, Code: "audit_source_unavailable", Message: "无法读取技能正文，请重试"}
+		return "", (&resource.Error{Status: 502, Code: "audit_source_unavailable", Message: "无法读取技能正文，请重试"}).WithCause(err)
 	}
 	return p.Content, nil
 }
@@ -247,24 +249,24 @@ func (s *Service) manifest(w http.ResponseWriter, r *http.Request, personal bool
 func (s *Service) upload(w http.ResponseWriter, r *http.Request, personal bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, MaxPackage+(1<<20))
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "skill", "operation", "upload", "error", err)
-		resource.Fail(r.Context(), w, resource.InvalidCode("skill_package_invalid", "技能包上传无效或超限"))
+		slog.With("error", err, "module", "skill").WarnContext(r.Context(), "上传技能包失败")
+		resource.Fail(r.Context(), w, resource.InvalidCode("skill_package_invalid", "技能包上传无效或超限").WithCause(err))
 		return
 	}
 	defer func() {
 		if err := r.MultipartForm.RemoveAll(); err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "skill.operation.error", "清理技能包上传临时文件失败", "module", "skill", "operation", "upload", "error", err)
+			slog.With("error", err, "module", "skill").ErrorContext(r.Context(), "清理技能包上传临时文件失败")
 		}
 	}()
 	f, _, err := r.FormFile("package")
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "skill", "operation", "upload", "error", err)
-		resource.Fail(r.Context(), w, resource.InvalidCode("skill_package_required", "缺少 package"))
+		slog.With("error", err, "module", "skill").WarnContext(r.Context(), "上传技能包失败")
+		resource.Fail(r.Context(), w, resource.InvalidCode("skill_package_required", "缺少 package").WithCause(err))
 		return
 	}
 	defer func() {
 		if err := f.Close(); err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "skill.operation.error", "关闭技能包上传文件失败", "module", "skill", "operation", "upload", "error", err)
+			slog.With("error", err, "module", "skill").ErrorContext(r.Context(), "关闭技能包上传文件失败")
 		}
 	}()
 	b, err := io.ReadAll(io.LimitReader(f, MaxPackage+1))
@@ -274,16 +276,16 @@ func (s *Service) upload(w http.ResponseWriter, r *http.Request, personal bool) 
 	}
 	p, err := Parse(b)
 	if err != nil {
-		resource.Fail(r.Context(), w, resource.InvalidCode("skill_package_invalid", err.Error()))
+		resource.Fail(r.Context(), w, resource.InvalidCode("skill_package_invalid", err.Error()).WithCause(err))
 		return
 	}
 	in := resource.Object{}
 	if meta := r.FormValue("metadata"); meta != "" {
 		if err = json.Unmarshal([]byte(meta), &in); err != nil || in == nil {
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "skill", "operation", "upload", "error", err)
+				slog.With("error", err, "module", "skill").WarnContext(r.Context(), "上传技能包失败")
 			}
-			resource.Fail(r.Context(), w, resource.InvalidCode("skill_metadata_invalid", "元数据格式无效"))
+			resource.Fail(r.Context(), w, resource.InvalidCode("skill_metadata_invalid", "元数据格式无效").WithCause(err))
 			return
 		}
 	}
@@ -332,6 +334,6 @@ func (s *Service) ServePackage(w http.ResponseWriter, r *http.Request, o resourc
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-SHA256", o.String("package_sha256"))
 	if _, err := w.Write(p.Bytes); err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "skill.operation.error", "技能包下载写入失败", "module", "skill", "operation", "ServePackage", "skill_id", o.String("id"), "error", err)
+		slog.With("error", err, "module", "skill", "skill_id", o.String("id")).ErrorContext(r.Context(), "技能包下载写入失败")
 	}
 }

@@ -20,7 +20,7 @@ func (s *Service) runLedgerPartitions(ctx context.Context) {
 			cancel()
 			if err != nil {
 				if ctx.Err() == nil {
-					slog.ErrorContext(ctx, "预建账本周分区失败，将重试", "error", err)
+					slog.With("error", err).ErrorContext(ctx, "预建账本周分区失败，将重试")
 				}
 			} else if ok {
 				nextCheck = s.now().Add(24 * time.Hour)
@@ -28,9 +28,9 @@ func (s *Service) runLedgerPartitions(ctx context.Context) {
 				count, err := sqlc.New(s.pool).LedgerDefaultCount(c)
 				cancel()
 				if err != nil && ctx.Err() == nil {
-					slog.ErrorContext(ctx, "检查账本默认分区失败", "error", err)
+					slog.With("error", err).ErrorContext(ctx, "检查账本默认分区失败")
 				} else if count > 0 {
-					slog.WarnContext(ctx, "账本默认分区仍有流水，请检查分区维护", "rows_at_least", count)
+					slog.With("rows_at_least", count).WarnContext(ctx, "账本默认分区仍有流水，请检查分区维护")
 				}
 			}
 		}
@@ -39,7 +39,7 @@ func (s *Service) runLedgerPartitions(ctx context.Context) {
 		cancel()
 		if err != nil {
 			if ctx.Err() == nil {
-				slog.ErrorContext(ctx, "分批回填账本失败，保留旧账本并重试", "error", err)
+				slog.With("error", err).ErrorContext(ctx, "分批回填账本失败，保留旧账本并重试")
 			}
 		} else if copied > 0 {
 			delay = 10 * time.Millisecond
@@ -49,7 +49,7 @@ func (s *Service) runLedgerPartitions(ctx context.Context) {
 			ok, err := sqlc.New(s.pool).CutoverLedger(c)
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				slog.ErrorContext(ctx, "切换账本周分区失败，保留旧账本并重试", "error", err)
+				slog.With("error", err).ErrorContext(ctx, "切换账本周分区失败，保留旧账本并重试")
 			} else if ok {
 				slog.InfoContext(ctx, "账本周分区回填校验及切换完成，旧账本保持事务内镜像")
 			}

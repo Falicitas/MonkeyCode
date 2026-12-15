@@ -7,11 +7,10 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
-	"github.com/jackc/pgx/v5/pgtype"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/member"
@@ -29,7 +28,7 @@ func (s *Service) RegisterSharedAdminReads(get func(string, http.HandlerFunc)) {
 		}
 		users, err := s.listUsers(r.Context())
 		if err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "读取用户列表失败", "module", "identity", "operation", "listUsers", "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "读取用户列表失败")
 			writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "读取用户失败")
 			return
 		}
@@ -83,7 +82,7 @@ func (s *Service) getUser(w http.ResponseWriter, r *http.Request, scope membersc
 		return
 	}
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "读取用户失败", "module", "identity", "operation", "getUser", "user_id", userID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", userID).ErrorContext(r.Context(), "读取用户失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "读取用户失败")
 		return
 	}
@@ -97,7 +96,7 @@ func (s *Service) patchUser(w http.ResponseWriter, r *http.Request) {
 		Status string `json:"status"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "patchUser", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "更新用户失败")
 		writeError(r.Context(), w, http.StatusBadRequest, "invalid_request", "请求格式无效")
 		return
 	}
@@ -123,7 +122,7 @@ func (s *Service) patchUser(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, member.ErrWriterUnavailable):
 			writeError(r.Context(), w, http.StatusServiceUnavailable, "member_writer_unavailable", "成员写入能力不可用")
 		default:
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "更新用户失败", "module", "identity", "operation", "patchUser", "user_id", chi.URLParam(r, "userID"), "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", chi.URLParam(r, "userID")).ErrorContext(r.Context(), "更新用户失败")
 			writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "更新用户失败")
 		}
 		return
@@ -135,26 +134,26 @@ func (s *Service) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	password, err := generatePassword()
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "生成重置密码失败", "module", "identity", "operation", "resetUserPassword", "user_id", chi.URLParam(r, "userID"), "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", chi.URLParam(r, "userID")).ErrorContext(r.Context(), "生成重置密码失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "生成密码失败")
 		return
 	}
 	hash, err := hashPassword(password)
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "重置用户密码失败", "module", "identity", "operation", "resetUserPassword", "user_id", chi.URLParam(r, "userID"), "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", chi.URLParam(r, "userID")).ErrorContext(r.Context(), "重置用户密码失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "重置密码失败")
 		return
 	}
 	ctx := r.Context()
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "重置用户密码失败", "module", "identity", "operation", "resetUserPassword", "user_id", chi.URLParam(r, "userID"), "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", chi.URLParam(r, "userID")).ErrorContext(r.Context(), "重置用户密码失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "重置密码失败")
 		return
 	}
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "回滚重置用户密码事务失败", "module", "identity", "operation", "resetUserPassword", "user_id", chi.URLParam(r, "userID"), "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", chi.URLParam(r, "userID")).ErrorContext(ctx, "回滚重置用户密码事务失败")
 		}
 	}()
 	q := sqlc.New(tx)
@@ -164,7 +163,7 @@ func (s *Service) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "重置用户密码失败", "module", "identity", "operation", "resetUserPassword", "user_id", chi.URLParam(r, "userID"), "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", chi.URLParam(r, "userID")).ErrorContext(r.Context(), "重置用户密码失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "重置密码失败")
 		return
 	}
@@ -173,23 +172,23 @@ func (s *Service) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, member.ErrWriterUnavailable) {
 			writeError(r.Context(), w, http.StatusServiceUnavailable, "member_writer_unavailable", "成员写入能力不可用")
 		} else {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "更新用户密码失败", "module", "identity", "operation", "resetUserPassword", "user_id", user.ID, "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", user.ID).ErrorContext(ctx, "更新用户密码失败")
 			writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "重置密码失败")
 		}
 		return
 	}
 	if err := revokePasswordAccess(ctx, q, user.ID, user.Email); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "撤销用户旧凭据失败", "module", "identity", "operation", "resetUserPassword", "user_id", user.ID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", user.ID).ErrorContext(ctx, "撤销用户旧凭据失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "重置密码失败")
 		return
 	}
 	if err := q.DeleteEmailCode(ctx, sqlc.DeleteEmailCodeParams{Email: user.Email, Purpose: "reset"}); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "删除用户重置验证码失败", "module", "identity", "operation", "resetUserPassword", "user_id", user.ID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", user.ID).ErrorContext(ctx, "删除用户重置验证码失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "重置密码失败")
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "提交用户密码重置失败", "module", "identity", "operation", "resetUserPassword", "user_id", user.ID, "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", user.ID).ErrorContext(ctx, "提交用户密码重置失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "重置密码失败")
 		return
 	}
@@ -206,7 +205,7 @@ func (s *Service) createUser(w http.ResponseWriter, r *http.Request) {
 		GroupIDs []string `json:"group_ids"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "createUser", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(r.Context(), "创建用户失败")
 		writeError(r.Context(), w, http.StatusBadRequest, "invalid_request", "请求格式无效")
 		return
 	}
@@ -229,7 +228,7 @@ func (s *Service) createUser(w http.ResponseWriter, r *http.Request) {
 	if input.Role == "user" {
 		password, err = generatePassword()
 		if err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "生成初始密码失败", "module", "identity", "operation", "createUser", "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "生成初始密码失败")
 			writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "生成密码失败")
 			return
 		}

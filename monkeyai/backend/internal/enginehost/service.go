@@ -10,18 +10,20 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/hostname"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/enginehost/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/license"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5"
@@ -137,6 +139,7 @@ func (s *Service) enrollment(w http.ResponseWriter, r *http.Request, renew bool)
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
 		if _, _, err := s.manifest(s.version, arch); err != nil {
+			logging.FromContext(r.Context()).With("error", err, "version", s.version, "arch", arch).ErrorContext(r.Context(), "读取 Engine 安装清单失败")
 			fail(w, r, 503, "服务器缺少完整的 engine 安装资源，请安装包含双架构 engine 的 server 安装包")
 			return
 		}

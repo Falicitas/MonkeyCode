@@ -5,8 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/imagegen"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
@@ -86,6 +89,7 @@ func (p *Provider) call(ctx context.Context, target proxy.Target, req imagegen.P
 		return imagegen.ProviderResult{}, err
 	}
 	if len(response.Data) == 0 || strings.TrimSpace(response.Data[0].Base64) == "" {
+		slog.With("event", "upstream.failed", "module", "imagegen", "model_id", target.ModelID, "upstream_status", status, slog.GroupAttrs("", upstream.BusinessAttrs(content, target.APIKey)...)).WarnContext(ctx, "上游未生成图片")
 		return imagegen.ProviderResult{Status: "failed", ErrorCode: "image_not_generated"}, nil
 	}
 	images := make([]imagegen.Image, 0, len(response.Data))

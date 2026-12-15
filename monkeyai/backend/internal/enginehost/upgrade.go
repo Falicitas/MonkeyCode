@@ -1,11 +1,12 @@
 package enginehost
 
 import (
+	"errors"
 	"net/http"
-
 	"net/url"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 func (s *Service) upgradeCommand(w http.ResponseWriter, r *http.Request) {
@@ -15,7 +16,11 @@ func (s *Service) upgradeCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
 		m, _, err := s.manifest(s.version, arch)
-		if err != nil || m.Files["dockerd"] == "" || m.Files["installer"] == "" {
+		if err == nil && (m.Files["dockerd"] == "" || !hasInstaller(m.Files)) {
+			err = errors.New("升级清单缺少 dockerd 或 installer")
+		}
+		if err != nil {
+			logging.FromContext(r.Context()).With("error", err, "version", s.version, "arch", arch).ErrorContext(r.Context(), "读取 Engine 升级清单失败")
 			fail(w, r, 503, "服务器缺少完整的 Docker engine 升级资源")
 			return
 		}

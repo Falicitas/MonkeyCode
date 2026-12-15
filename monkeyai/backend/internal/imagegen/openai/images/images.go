@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/imagegen"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 )
@@ -86,14 +88,14 @@ func (p *Provider) Generate(ctx context.Context, target proxy.Target, req imageg
 	}
 	size, err := Size(target.UpstreamModel, req.Quality, req.AspectRatio)
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "images", "operation", "Generate", "error", err)
+		slog.With("error", err, "module", "images").WarnContext(ctx, "生成图片失败")
 		return imagegen.ProviderResult{Status: "failed", ErrorCode: "unsupported_image_size"}, nil
 	}
 	response, status, err := imagegen.Call(ctx, p.client, target, "images/generations", map[string]any{
 		"model": target.UpstreamModel, "prompt": req.Prompt, "size": size,
 		"quality": "medium", "output_format": "png", "n": req.Count,
 	})
-	return decode(response, status, err)
+	return decode(ctx, target, response, status, err)
 }
 
 func (p *Provider) Edit(ctx context.Context, target proxy.Target, req imagegen.ProviderRequest) (imagegen.ProviderResult, error) {
@@ -102,7 +104,7 @@ func (p *Provider) Edit(ctx context.Context, target proxy.Target, req imagegen.P
 	}
 	size, err := Size(target.UpstreamModel, req.Quality, req.AspectRatio)
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "images", "operation", "Edit", "error", err)
+		slog.With("error", err, "module", "images").WarnContext(ctx, "编辑图片失败")
 		return imagegen.ProviderResult{Status: "failed", ErrorCode: "unsupported_image_size"}, nil
 	}
 	var body bytes.Buffer
@@ -144,10 +146,10 @@ func (p *Provider) Edit(ctx context.Context, target proxy.Target, req imagegen.P
 		return imagegen.ProviderResult{}, err
 	}
 	response, status, err := imagegen.CallBody(ctx, p.client, target, "images/edits", body.Bytes(), form.FormDataContentType())
-	return decode(response, status, err)
+	return decode(ctx, target, response, status, err)
 }
 
-func decode(body []byte, status int, err error) (imagegen.ProviderResult, error) {
+func decode(ctx context.Context, target proxy.Target, body []byte, status int, err error) (imagegen.ProviderResult, error) {
 	if err != nil {
 		return imagegen.ProviderResult{}, err
 	}
@@ -166,6 +168,7 @@ func decode(body []byte, status int, err error) (imagegen.ProviderResult, error)
 		return imagegen.ProviderResult{}, err
 	}
 	if len(payload.Data) == 0 {
+		slog.With("event", "upstream.failed", "module", "imagegen", "model_id", target.ModelID, "upstream_status", status, slog.GroupAttrs("", upstream.BusinessAttrs(body, target.APIKey)...)).WarnContext(ctx, "上游未生成图片")
 		return imagegen.ProviderResult{Status: "failed", ErrorCode: "content_rejected"}, nil
 	}
 	images := make([]imagegen.Image, 0, len(payload.Data))

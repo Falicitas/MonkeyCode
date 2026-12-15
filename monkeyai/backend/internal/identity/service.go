@@ -306,7 +306,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, redirectURI, code,
 		return Token{}, oauthError("invalid_client", "客户端信息无效")
 	}
 	if _, err := s.validateRedirectURI(clientID, redirectURI); err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "identity", "operation", "ExchangeCode", "error", err)
+		slog.With("error", err, "module", "identity").WarnContext(ctx, "交换授权码失败")
 		return Token{}, oauthError("invalid_grant", "授权回调地址无效")
 	}
 	if !verifierPattern.MatchString(verifier) {
@@ -318,7 +318,7 @@ func (s *Service) ExchangeCode(ctx context.Context, clientID, redirectURI, code,
 	}
 	if err != nil || stored.ClientID != clientID || stored.RedirectURI != redirectURI || stored.RedeemedAt != nil || !s.now().Before(stored.ExpiresAt) {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "identity", "operation", "ExchangeCode", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(ctx, "交换授权码失败")
 		}
 		return Token{}, oauthError("invalid_grant", "授权码无效或已过期")
 	}
@@ -369,9 +369,6 @@ func (s *Service) Refresh(ctx context.Context, clientID, refreshToken string) (T
 	token := Token{AccessToken: access, RefreshToken: refresh, TokenType: "Bearer", ExpiresIn: int64(s.accessTTL.Seconds()), ExpiresAt: s.now().Add(s.accessTTL)}
 	grant, err := s.rotateToken(ctx, tokenHash(refreshToken), clientID, tokenHash(access), tokenHash(refresh), token.ExpiresAt, s.now().Add(s.refreshTTL))
 	if err != nil {
-		if errors.Is(err, errInvalidGrant) {
-			return Token{}, oauthError("invalid_grant", "refresh_token 无效或已过期")
-		}
 		return Token{}, err
 	}
 	token.GrantID, token.Scope = grant.ID, strings.Join(grant.Scopes, " ")
@@ -418,9 +415,11 @@ func tokenHash(value string) string {
 type protocolError struct {
 	Code        string `json:"error"`
 	Description string `json:"error_description"`
+	reason      string
 }
 
-func (e protocolError) Error() string { return e.Description }
+func (e protocolError) Error() string          { return e.Description }
+func (e protocolError) DiagnosticCode() string { return e.Code }
 
 func oauthError(code, description string) error {
 	return protocolError{Code: code, Description: description}

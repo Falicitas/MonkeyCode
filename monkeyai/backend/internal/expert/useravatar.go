@@ -30,14 +30,14 @@ func readUserAvatar(value any) (*avatarChange, error) {
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
 	if err != nil || len(data) == 0 {
-		return nil, resource.InvalidCode("expert_avatar_invalid", "头像编码无效")
+		return nil, resource.InvalidCode("expert_avatar_invalid", "头像编码无效").WithCause(err)
 	}
 	if len(data) > userAvatarLimit {
 		return nil, resource.InvalidCode("expert_avatar_too_large", "头像大小不能超过 256 KiB")
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width <= 0 || config.Height <= 0 {
-		return nil, resource.InvalidCode("expert_avatar_invalid", "头像图片无效")
+		return nil, resource.InvalidCode("expert_avatar_invalid", "头像图片无效").WithCause(err)
 	}
 	if config.Width > userAvatarMaxEdge || config.Height > userAvatarMaxEdge {
 		return nil, resource.InvalidCode("expert_avatar_too_large", "头像宽高不能超过 512 像素")

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp/sqlc/connector"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
@@ -33,7 +33,7 @@ func (s *Service) ensureOAuthClient(ctx context.Context, tx pgx.Tx, c resource.O
 		requestedScopes := o.Scopes
 		o, err = discoverOAuthWithClient(ctx, c.String("url"), h)
 		if err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "OAuth 自动发现失败", "module", "mcp", "operation", "ensureOAuthClient", "connector_id", c.String("id"), "operation", "discovery", "error", err)
+			slog.With("error", err, "module", "mcp", "connector_id", c.String("id")).WarnContext(ctx, "OAuth 自动发现失败")
 			return upstreamFailure(err, "oauth_discovery_failed")
 		}
 		if requestedScopes != "" {
@@ -42,7 +42,7 @@ func (s *Service) ensureOAuthClient(ctx context.Context, tx pgx.Tx, c resource.O
 	}
 	registered, err := registerOAuthClientWithClient(ctx, o, redirect, h)
 	if err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "OAuth 客户端注册失败", "module", "mcp", "operation", "ensureOAuthClient", "connector_id", c.String("id"), "operation", "registration", "error", err)
+		slog.With("error", err, "module", "mcp", "connector_id", c.String("id")).WarnContext(ctx, "OAuth 客户端注册失败")
 		return upstreamFailure(err, "oauth_registration_failed")
 	}
 	revision := c.Int("config_revision")
@@ -104,7 +104,7 @@ func registerOAuthClientWithClient(ctx context.Context, o oauthConfig, redirect 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.RegistrationURL, bytes.NewReader(data))
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "registerOAuthClientWithClient", "error", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "注册授权客户端失败")
 		return fail()
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -116,10 +116,13 @@ func registerOAuthClientWithClient(ctx context.Context, o oauthConfig, redirect 
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "关闭 OAuth 注册响应失败", "module", "mcp", "operation", "registerOAuthClientWithClient", "operation", "register_client", "failure", err)
+			slog.With("error", err, "module", "mcp").WarnContext(ctx, "关闭 OAuth 注册响应失败")
 		}
 	}()
 	if resp.StatusCode != http.StatusCreated {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "mcp", upstream.Response(ctx, resp, upstream.AuthAttrs)).WarnContext(ctx, "MCP 客户端注册失败")
+		}
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 			return oauthRegistration{}, failure("oauth_registration_unsupported", remoteStatus(resp.StatusCode))
 		}

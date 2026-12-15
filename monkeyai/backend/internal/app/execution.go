@@ -111,7 +111,9 @@ func (s executionServices) attachRelay(cfg config.Config, logger *slog.Logger, r
 	s.runtimeFeatures()
 	s.sessions.WithRuntimeStatus(r)
 	endpoints.WithRuntimeDirectory(r.Directory())
-	store.WithExecutionRevoker(r.InvalidateDevice)
+	store.WithExecutionRevoker(func(_ context.Context, user, machine string, version int64) {
+		r.InvalidateDevice(user, machine, version)
+	})
 	if cfg.Role == config.RoleProxy {
 		r.RegisterTunnel(router)
 	} else {
@@ -133,7 +135,7 @@ func revokeGrant(notify func(string), keys *apikey.Service) func(string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := keys.RevokeRuntimeKeys(ctx, id); err != nil {
-			slog.WarnContext(ctx, "撤销独立执行密钥标记失败", "grant_id", id, "error", err)
+			slog.With("error", err, "grant_id", id).WarnContext(ctx, "撤销独立执行密钥标记失败")
 		}
 	}
 }
@@ -150,14 +152,14 @@ func (s executionServices) remoteRuntime(cfg config.Config, logger *slog.Logger)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := client.RevokeGrant(ctx, id); err != nil {
-			logger.WarnContext(ctx, "通知 Relay 撤销授权失败", "grant_id", id, "error", err)
+			logger.With("error", err, "grant_id", id).WarnContext(ctx, "通知 Relay 撤销授权失败")
 		}
 	}, s.keys))
 	return client, extension.Runtime{ServerID: s.identities.DeviceServerID, Authorizer: s.identities, Readiness: client, Disconnect: func(user, machine string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := client.Disconnect(ctx, user, machine); err != nil {
-			logger.WarnContext(ctx, "通知 Relay 关闭云环境连接失败", "machine_id", machine, "error", err)
+			logger.With("error", err, "machine_id", machine).WarnContext(ctx, "通知 Relay 关闭云环境连接失败")
 		}
 	}}
 }

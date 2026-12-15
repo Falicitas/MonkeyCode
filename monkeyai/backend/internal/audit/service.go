@@ -5,14 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
@@ -77,7 +76,7 @@ func uuid(value string) *string {
 	var id pgtype.UUID
 	if err := id.Scan(value); err != nil || !id.Valid {
 		if err != nil {
-			slog.Warn("操作失败", "module", "audit", "operation", "uuid", "error", err)
+			slog.With("error", err, "module", "audit").Warn("解析审计标识失败")
 		}
 		return nil
 	}
@@ -115,7 +114,7 @@ func filters(r *http.Request) (sqlc.PageParams, int, error) {
 		if q.Has(key) {
 			at, err := time.Parse(time.RFC3339, q.Get(key))
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "audit", "operation", "filters", "error", err)
+				slog.With("error", err, "module", "audit").WarnContext(r.Context(), "解析审计筛选条件失败")
 				return in, 0, invalid
 			}
 			*target = &at
@@ -139,7 +138,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, scope memberscope
 	in.VisibleUsers = scope.IDs()
 	data, err := sqlc.New(s.pool).Page(ctx, in)
 	if err != nil {
-		logging.Event(r.Context(), s.logger, slog.LevelError, "audit.operation.error", "读取操作审计失败", "module", "audit", "operation", "list", "request_id", logging.RequestID(r.Context()), "error", err)
+		s.logger.With("error", err, "module", "audit").ErrorContext(r.Context(), "读取操作审计失败")
 		failure(r.Context(), w, 500, "server_error", "读取操作审计失败")
 		return
 	}
@@ -152,7 +151,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, scope memberscope
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err = decoder.Decode(&out); err != nil {
-		logging.Event(r.Context(), s.logger, slog.LevelError, "audit.operation.error", "读取操作审计失败", "module", "audit", "operation", "list", "request_id", logging.RequestID(r.Context()), "error", err)
+		s.logger.With("error", err, "module", "audit").ErrorContext(r.Context(), "读取操作审计失败")
 		failure(r.Context(), w, 500, "server_error", "读取操作审计失败")
 		return
 	}
@@ -162,7 +161,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, scope memberscope
 	out.Page, out.PageSize = page, in.PageSize
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if err := json.NewEncoder(w).Encode(out); err != nil {
-		logging.Event(r.Context(), s.logger, slog.LevelError, "audit.operation.error", "操作审计响应写入失败", "module", "audit", "operation", "list", "request_id", logging.RequestID(r.Context()), "error", err)
+		s.logger.With("error", err, "module", "audit").ErrorContext(r.Context(), "操作审计响应写入失败")
 	}
 }
 
@@ -170,6 +169,6 @@ func failure(ctx context.Context, w http.ResponseWriter, status int, code, messa
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(map[string]any{"error": web.Body(ctx, code, message)}); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "audit.operation.error", "操作审计错误响应写入失败", "module", "audit", "operation", "failure", "request_id", logging.RequestID(ctx), "status", status, "code", code, "error", err)
+		slog.With("error", err, "module", "audit", "status", status, "code", code).ErrorContext(ctx, "操作审计错误响应写入失败")
 	}
 }

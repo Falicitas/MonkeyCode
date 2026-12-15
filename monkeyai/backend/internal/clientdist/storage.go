@@ -11,13 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/aws/aws-sdk-go-v2/service/s3/types"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-	"golang.org/x/net/idna"
 	"io"
 	"log/slog"
 	"net"
@@ -29,6 +22,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"golang.org/x/net/idna"
 )
 
 type Destination struct {
@@ -162,7 +163,6 @@ func (s *store) remove(ctx context.Context, key string) error {
 	return err
 }
 
-// 只记录已知阶段、错误分类和状态码，不回显可能携带凭据的上游错误或 URL。
 func storageFailure(ctx context.Context, phase, code string, cause error, status int) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -192,7 +192,15 @@ func storageFailure(ctx context.Context, phase, code string, cause error, status
 	if status != 0 {
 		logging.Bind(ctx, slog.Int("upstream_status", status))
 	}
-	return resource.InvalidCode(code, "")
+	if cause != nil {
+		// 探测地址包含私有对象路径，日志仅记录传输层原因。
+		detail := cause
+		if requestErr, ok := errors.AsType[*url.Error](cause); ok {
+			detail = requestErr.Err
+		}
+		logging.FromContext(ctx).With("error", detail, "event", "clientdist.storage.failed", "code", code).WarnContext(ctx, "客户端对象存储检查失败")
+	}
+	return resource.InvalidCode(code, "").WithCause(cause)
 }
 
 func (s *store) probe(ctx context.Context) (result error) {

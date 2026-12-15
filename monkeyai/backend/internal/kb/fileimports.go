@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -126,7 +128,7 @@ func readImportMultipartLimit(w http.ResponseWriter, r *http.Request, limit int6
 		defer r.MultipartForm.RemoveAll()
 	}
 	if e != nil || r.MultipartForm == nil {
-		return "", nil, resource.Invalid("请上传不超过 100 MiB 的文件")
+		return "", nil, resource.Invalid("请上传不超过 100 MiB 的文件").WithCause(e)
 	}
 	files := r.MultipartForm.File["file"]
 	if len(files) != 1 || len(r.MultipartForm.File) != 1 {
@@ -175,7 +177,7 @@ func (s *Service) handleFileImport(w http.ResponseWriter, r *http.Request, admin
 	}
 	_, ok = s.storage.(ImportStorage)
 	if !ok {
-		e = &resource.Error{Status: 503, Code: "storage_unavailable", Message: "文件对象存储未配置"}
+		e = web.Reject(503, "storage_unavailable", "文件对象存储未配置")
 		return
 	}
 	if op == "upload" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
@@ -190,7 +192,7 @@ func (s *Service) handleFileImport(w http.ResponseWriter, r *http.Request, admin
 	var in fileImportInput
 	r.Body = http.MaxBytesReader(w, r.Body, documentRequestLimit)
 	if e = json.NewDecoder(r.Body).Decode(&in); e != nil {
-		e = resource.Invalid("请求格式无效")
+		e = resource.Invalid("请求格式无效").WithCause(e)
 		return
 	}
 	token, purpose := in.ImportContext, "import"
@@ -245,7 +247,7 @@ func multipartDocumentID(c importContext, key, name string, data []byte) (string
 	}
 	nonce, err := hex.DecodeString(key)
 	if err != nil || len(nonce) != 16 {
-		return "", resource.Invalid("Invalid upload key")
+		return "", resource.Invalid("Invalid upload key").WithCause(err)
 	}
 	scope, err := json.Marshal([]any{c.KB, c.Actor, c.Admin, nonce, name, sha256.Sum256(data)})
 	if err != nil {
@@ -282,7 +284,7 @@ func (s *Service) uploadFileImport(ctx context.Context, c importContext, name st
 	c.Key = "knowledge/" + c.KB + "/imports/" + c.ID + "/original." + c.Type
 	storage, ok := s.storage.(ImportStorage)
 	if !ok {
-		return nil, &resource.Error{Status: 503, Code: "storage_unavailable", Message: "文件对象存储未配置"}
+		return nil, web.Reject(503, "storage_unavailable", "文件对象存储未配置")
 	}
 	tx, err := s.store.Pool.Begin(ctx)
 	if err != nil {
@@ -318,7 +320,7 @@ func (s *Service) fileImportOperation(ctx context.Context, c importContext, op s
 	}
 	_, ok := s.storage.(ImportStorage)
 	if !ok {
-		e = &resource.Error{Status: 503, Code: "storage_unavailable", Message: "文件对象存储未配置"}
+		e = web.Reject(503, "storage_unavailable", "文件对象存储未配置")
 		return
 	}
 	var token string
@@ -355,6 +357,7 @@ func (s *Service) fileImportOperation(ctx context.Context, c importContext, op s
 		case "in_process":
 			out = resource.Object{"status": "pending"}
 		case "failed":
+			slog.With("error", task.Err, "module", "anydoc", "job_id", task.TaskID).WarnContext(ctx, "AnyDoc 转换失败")
 			out = resource.Object{"status": "failed", "restart_required": true, "error": "文件转换失败，请检查文件后重新导入"}
 		case "completed":
 			if task.Markdown == nil {

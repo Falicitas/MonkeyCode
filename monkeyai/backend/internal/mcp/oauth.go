@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
@@ -47,17 +49,17 @@ func oauthSettings(c resource.Object) oauthConfig {
 	b, err := json.Marshal(c["oauth_config"])
 	if err != nil {
 		if unsupported, ok := errors.AsType[*json.UnsupportedTypeError](err); ok {
-			logging.Event(context.Background(), slog.Default(), slog.LevelError, "mcp.operation.error", "编码 OAuth 配置失败", "module", "mcp", "operation", "oauthSettings", "connector_id", c.String("id"), "operation", "encode_config", "error", unsupported)
+			slog.With("error", unsupported, "module", "mcp", "connector_id", c.String("id")).Error("编码 OAuth 配置失败")
 		} else {
 			// 自定义 JSON 错误可能回显配置中的客户端密钥。
-			logging.Event(context.Background(), slog.Default(), slog.LevelError, "mcp.operation.error", "编码 OAuth 配置失败", "module", "mcp", "operation", "oauthSettings", "connector_id", c.String("id"), "operation", "encode_config", "failure_reason", "invalid_config_encoding")
+			slog.With("module", "mcp", "connector_id", c.String("id"), "failure_reason", "invalid_config_encoding").Error("编码 OAuth 配置失败")
 		}
 		return oauthConfig{}
 	}
 	var o oauthConfig
 	if err := json.Unmarshal(b, &o); err != nil {
-		slog.Warn("操作失败", "module", "mcp", "operation", "oauthSettings", "error", err)
-		logging.Event(context.Background(), slog.Default(), slog.LevelError, "mcp.operation.error", "解析 OAuth 配置失败", "module", "mcp", "operation", "oauthSettings", "connector_id", c.String("id"), "operation", "decode_config", "failure_reason", "invalid_config_format")
+		slog.With("error", err, "module", "mcp").Warn("读取授权配置失败")
+		slog.With("module", "mcp", "connector_id", c.String("id"), "failure_reason", "invalid_config_format").Error("解析 OAuth 配置失败")
 		return oauthConfig{}
 	}
 	return o
@@ -81,7 +83,7 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request, admin bool) 
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollbackMCP(ctx, tx, chi.URLParam(r, "id"), chi.URLParam(r, "credentialID"), "authorize")
+	defer rollbackMCP(ctx, tx, chi.URLParam(r, "id"), chi.URLParam(r, "credentialID"))
 	c, err := s.lockConnector(ctx, tx, chi.URLParam(r, "id"), u.ID, admin)
 	if err == nil {
 		err = manageCredential(c, admin)
@@ -167,9 +169,9 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request, admin bool) 
 	target, err := url.Parse(o.AuthorizationURL)
 	if err != nil || target == nil || target.Scheme == "" || target.Host == "" {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "mcp", "operation", "authorize", "error", err)
+			slog.With("error", err, "module", "mcp").WarnContext(r.Context(), "发起连接器授权失败")
 		}
-		resource.Fail(r.Context(), w, resource.InvalidCode("oauth_authorization_url_invalid", "OAuth 授权地址无效"))
+		resource.Fail(r.Context(), w, resource.InvalidCode("oauth_authorization_url_invalid", "OAuth 授权地址无效").WithCause(err))
 		return
 	}
 	q := target.Query()
@@ -240,9 +242,9 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	request, err := resource.DecodeObject(sqlc.New(s.Store.Pool).ConsumeOAuthRequest(ctx, sqlc.ConsumeOAuthRequestParams{StateHash: hash(state), ConnectorID: id}))
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "mcp.operation.error", "消费 OAuth 授权事务失败", "module", "mcp", "operation", "Callback", "connector_id", id, "operation", "consume", "failure", err)
+			slog.With("error", err, "module", "mcp", "connector_id", id).ErrorContext(ctx, "消费 OAuth 授权事务失败")
 		}
-		resource.Fail(r.Context(), w, resource.InvalidCode("oauth_authorization_invalid", "授权事务无效或已使用"))
+		resource.Fail(r.Context(), w, resource.InvalidCode("oauth_authorization_invalid", "授权事务无效或已使用").WithCause(err))
 		return
 	}
 	success := false
@@ -253,7 +255,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		if _, err := sqlc.New(s.Store.Pool).FinishOAuthRequest(cleanup, sqlc.FinishOAuthRequestParams{ID: request.String("id"), Status: "failed", CredentialID: ""}); err != nil {
-			logging.Event(cleanup, slog.Default(), slog.LevelError, "mcp.operation.error", "标记 OAuth 授权失败事务失败", "module", "mcp", "operation", "Callback", "connector_id", id, "operation", "finish_failed", "error", err)
+			slog.With("error", err, "module", "mcp", "connector_id", id).ErrorContext(cleanup, "标记 OAuth 授权失败事务失败")
 		}
 	}()
 	if providerError := r.URL.Query().Get("error"); providerError != "" || r.URL.Query().Get("code") == "" {
@@ -278,7 +280,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			err = rollbackErr
 		} else {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "释放 OAuth 授权事务失败", "module", "mcp", "operation", "Callback", "connector_id", id, "operation", "rollback", "error", rollbackErr)
+			slog.With("error", rollbackErr, "module", "mcp", "connector_id", id).WarnContext(ctx, "释放 OAuth 授权事务失败")
 		}
 	}
 	if err != nil {
@@ -287,7 +289,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.exchange(ctx, c, url.Values{"grant_type": {"authorization_code"}, "code": {r.URL.Query().Get("code")}, "redirect_uri": {request.String("redirect_uri")}, "code_verifier": {request.String("verifier")}})
 	if err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "OAuth Token 交换失败", "module", "mcp", "operation", "Callback", "connector_id", id, "operation", "exchange", "failure", err)
+		slog.With("error", err, "module", "mcp", "connector_id", id).WarnContext(ctx, "OAuth Token 交换失败")
 		err = exchangeFailure(err, "oauth_exchange_failed")
 		resource.Fail(r.Context(), w, err)
 		return
@@ -297,7 +299,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollbackMCP(ctx, tx, id, request.String("credential_id"), "callback")
+	defer rollbackMCP(ctx, tx, id, request.String("credential_id"))
 	c, err = s.oauthContext(ctx, tx, request)
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
@@ -348,7 +350,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	_, testErr := s.testConnection(check, c, cred, request.String("user_id"), c.String("authorization_mode") == "centralized")
 	if testErr != nil {
-		logging.Event(check, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "OAuth 授权后连接测试失败", "module", "mcp", "operation", "Callback", "connector_id", id, "credential_id", credential, "failure", testErr)
+		slog.With("error", testErr, "module", "mcp", "connector_id", id, "credential_id", credential).WarnContext(check, "OAuth 授权后连接测试失败")
 	}
 	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer stop()
@@ -367,7 +369,7 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if _, err := fmt.Fprintf(w, "<!doctype html><html lang=\"%s\"><meta charset=\"utf-8\"><title>MonkeyAI OAuth</title><p>%s</p></html>", web.Locale(ctx), html.EscapeString(message)); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "写入 OAuth 授权结果失败", "module", "mcp", "operation", "Callback", "connector_id", id, "credential_id", credential, "failure_reason", "response_write_failed", "error_type", fmt.Sprintf("%T", err), "error", err)
+		slog.With("error", err, "module", "mcp", "connector_id", id, "credential_id", credential, "failure_reason", "response_write_failed").WarnContext(ctx, "写入 OAuth 授权结果失败")
 	}
 }
 
@@ -456,7 +458,7 @@ func exchangeWithProxy(ctx context.Context, c resource.Object, v url.Values, pro
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", o.TokenURL, strings.NewReader(v.Encode()))
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "exchangeWithProxy", "error", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "交换连接器令牌失败")
 		return tokens{}, tokenExchangeError{reason: "invalid_token_url"}
 	}
 	if o.TokenAuthMethod == "client_secret_basic" {
@@ -482,12 +484,12 @@ func exchangeWithProxy(ctx context.Context, c resource.Object, v url.Values, pro
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "关闭 OAuth Token 响应失败", "module", "mcp", "operation", "exchangeWithProxy", "operation", "exchange", "failure", err)
+			slog.With("error", err, "module", "mcp").WarnContext(ctx, "关闭 OAuth Token 响应失败")
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "exchangeWithProxy", "error", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "交换连接器令牌失败")
 		return tokens{}, tokenExchangeError{reason: "response_read_error", status: resp.StatusCode}
 	}
 	if len(data) > 1<<20 {
@@ -504,13 +506,17 @@ func exchangeWithProxy(ctx context.Context, c resource.Object, v url.Values, pro
 	if json.Unmarshal(data, &payload) != nil {
 		form, err = url.ParseQuery(string(data))
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "exchangeWithProxy", "error", err)
+			slog.With("error", err, "module", "mcp").WarnContext(ctx, "交换连接器令牌失败")
 			return tokens{}, tokenExchangeError{reason: "invalid_token_response", status: resp.StatusCode}
 		}
 		payload.Access = form.Get("access_token")
 		payload.Refresh = form.Get("refresh_token")
 		payload.Type = form.Get("token_type")
 		payload.Error = form.Get("error")
+	}
+	if resp.StatusCode != http.StatusOK || payload.Error != "" {
+		attrs := upstream.AuthAttrs(data, secret, v.Get("code"), v.Get("refresh_token"), payload.Access, payload.Refresh)
+		slog.With("event", "upstream.failed", "module", "mcp", "upstream_status", resp.StatusCode, slog.GroupAttrs("", attrs...)).WarnContext(ctx, "MCP 令牌交换失败")
 	}
 	if resp.StatusCode == 400 && payload.Error == "invalid_grant" {
 		return tokens{}, invalidGrant
@@ -525,7 +531,7 @@ func exchangeWithProxy(ctx context.Context, c resource.Object, v url.Values, pro
 		if expires := form.Get("expires_in"); expires != "" {
 			seconds, err := strconv.ParseInt(expires, 10, 64)
 			if err != nil {
-				slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "exchangeWithProxy", "error", err)
+				slog.With("error", err, "module", "mcp").WarnContext(ctx, "交换连接器令牌失败")
 				return tokens{}, tokenExchangeError{reason: "invalid_expires_in", status: resp.StatusCode}
 			}
 			payload.Expires = seconds
@@ -543,7 +549,7 @@ func (s *Service) refresh(ctx context.Context, c, cred resource.Object) (resourc
 	if err != nil {
 		return nil, err
 	}
-	defer rollbackMCP(ctx, tx, c.String("id"), cred.String("id"), "refresh")
+	defer rollbackMCP(ctx, tx, c.String("id"), cred.String("id"))
 	current, err := resource.DecodeObject(sqlc.New(tx).LockConnector(ctx, c.String("id")))
 	if err != nil {
 		return nil, err
@@ -578,7 +584,7 @@ func (s *Service) refresh(ctx context.Context, c, cred resource.Object) (resourc
 		return nil, authorizationRequired
 	}
 	if err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "刷新 OAuth 凭证失败", "module", "mcp", "operation", "refresh", "connector_id", c.String("id"), "credential_id", cred.String("id"), "operation", "refresh", "failure", err)
+		slog.With("error", err, "module", "mcp", "connector_id", c.String("id"), "credential_id", cred.String("id")).WarnContext(ctx, "刷新 OAuth 凭证失败")
 		return nil, exchangeFailure(err, "oauth_refresh_failed")
 	}
 	if result.Refresh == "" {
@@ -612,16 +618,16 @@ func (s *Service) refreshCredentials(ctx context.Context) error {
 			defer stop()
 			c, err := resource.DecodeObject(item.Connector, nil)
 			if err != nil {
-				logging.Event(refresh, slog.Default(), slog.LevelError, "mcp.operation.error", "解析待刷新 Connector 数据失败", "module", "mcp", "operation", "refreshCredentials", "operation", "decode_connector", "error", err)
+				slog.With("error", err, "module", "mcp").ErrorContext(refresh, "解析待刷新 Connector 数据失败")
 				return
 			}
 			cred, err := resource.DecodeObject(item.Credential, nil)
 			if err != nil {
-				logging.Event(refresh, slog.Default(), slog.LevelError, "mcp.operation.error", "解析待刷新凭证数据失败", "module", "mcp", "operation", "refreshCredentials", "connector_id", c.String("id"), "operation", "decode_credential", "error", err)
+				slog.With("error", err, "module", "mcp", "connector_id", c.String("id")).ErrorContext(refresh, "解析待刷新凭证数据失败")
 				return
 			}
 			if _, err = s.refresh(refresh, c, cred); err != nil && ctx.Err() == nil && !errors.Is(err, authorizationRequired) && !isOAuthRefreshFailure(err) {
-				logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.credential.retry", "Connector OAuth 自动刷新失败", "module", "mcp", "operation", "refreshCredentials", "connector_id", c.String("id"), "credential_id", cred.String("id"), "error", err)
+				slog.With("error", err, "event", "mcp.credential.retry", "module", "mcp", "connector_id", c.String("id"), "credential_id", cred.String("id")).WarnContext(ctx, "Connector OAuth 自动刷新失败")
 			}
 		})
 	}
@@ -631,13 +637,21 @@ func (s *Service) refreshCredentials(ctx context.Context) error {
 func (s *Service) RunCredentials(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
-	cleanupWorker := logging.NewWorker(slog.Default(), "mcp", "cleanup_oauth", "database")
-	refreshWorker := logging.NewWorker(slog.Default(), "mcp", "scan_credentials", "database")
+	cleanupWorker := logging.NewWorker("mcp", "database")
+	refreshWorker := logging.NewWorker("mcp", "database")
 	for {
 		cleanup, cancel := context.WithTimeout(ctx, 10*time.Second)
-		cleanupWorker.Report(ctx, sqlc.New(s.Store.Pool).CleanupOAuthRequests(cleanup))
+		if failure, recovery := cleanupWorker.Check(ctx, sqlc.New(s.Store.Pool).CleanupOAuthRequests(cleanup)); failure != nil {
+			slog.With(slog.GroupAttrs("", failure...)).WarnContext(ctx, "清理 OAuth 授权请求失败")
+		} else if recovery != nil {
+			slog.With(slog.GroupAttrs("", recovery...)).InfoContext(ctx, "清理 OAuth 授权请求已恢复")
+		}
 		cancel()
-		refreshWorker.Report(ctx, s.refreshCredentials(ctx))
+		if failure, recovery := refreshWorker.Check(ctx, s.refreshCredentials(ctx)); failure != nil {
+			slog.With(slog.GroupAttrs("", failure...)).WarnContext(ctx, "扫描待刷新凭证失败")
+		} else if recovery != nil {
+			slog.With(slog.GroupAttrs("", recovery...)).InfoContext(ctx, "扫描待刷新凭证已恢复")
+		}
 		select {
 		case <-ctx.Done():
 			return

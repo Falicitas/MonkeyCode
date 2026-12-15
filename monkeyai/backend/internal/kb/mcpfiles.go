@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -19,13 +20,13 @@ func (s *Service) registerMCPFileUpload(router chi.Router, keys MCPKeyAuthentica
 		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || strings.TrimSpace(token) == "" {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="mcp"`)
-			resource.Fail(r.Context(), w, &resource.Error{Status: 401, Code: "invalid_key", Message: "缺少上传临时密钥或 MCP 调用密钥"})
+			resource.Fail(r.Context(), w, web.Reject(401, "invalid_key", "缺少上传临时密钥或 MCP 调用密钥"))
 			return
 		}
 		actor, err := s.authenticateFileUpload(r.Context(), keys, strings.TrimSpace(token), chi.URLParam(r, "id"))
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="mcp", error="invalid_token"`)
-			resource.Fail(r.Context(), w, &resource.Error{Status: 401, Code: "invalid_key", Message: "上传凭证无效、已过期或权限不足"})
+			resource.Fail(r.Context(), w, resource.Error{Status: 401, Code: "invalid_key", Message: "上传凭证无效、已过期或权限不足"}.WithCause(err))
 			return
 		}
 		c := importContext{Actor: actor, KB: chi.URLParam(r, "id")}
@@ -71,11 +72,11 @@ func (s *Service) callMCPFileImport(ctx context.Context, actor, tool string, arg
 	}
 	data, err := json.Marshal(args)
 	if err != nil {
-		return nil, resource.Invalid("文件导入参数无效")
+		return nil, resource.Invalid("文件导入参数无效").WithCause(err)
 	}
 	var in mcpFileInput
-	if json.Unmarshal(data, &in) != nil || strings.TrimSpace(in.KB) == "" {
-		return nil, resource.Invalid("文件导入参数无效，kb_id 必填")
+	if err := json.Unmarshal(data, &in); err != nil || strings.TrimSpace(in.KB) == "" {
+		return nil, resource.Invalid("文件导入参数无效，kb_id 必填").WithCause(err)
 	}
 	in.KB = strings.TrimSpace(in.KB)
 	if tool == "kb_get_file_import_status" {
@@ -112,7 +113,7 @@ func (s *Service) callMCPFileImport(ctx context.Context, actor, tool string, arg
 		}
 		original, err := base64.StdEncoding.Strict().DecodeString(in.Data)
 		if err != nil {
-			return nil, resource.Invalid("文件必须使用标准 Base64，不包含 data URL 前缀")
+			return nil, resource.Invalid("文件必须使用标准 Base64，不包含 data URL 前缀").WithCause(err)
 		}
 		uploadContext := importContext{Actor: actor, KB: in.KB}
 		uploadContext.DocumentID, err = multipartDocumentID(uploadContext, in.UploadKey, in.Name, original)
@@ -204,7 +205,7 @@ func (s *Service) authenticateFileUpload(ctx context.Context, keys MCPKeyAuthent
 func (s *Service) fileUploadURL(kb string) (string, error) {
 	base, err := url.Parse(s.publicURL)
 	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return "", &resource.Error{Status: 503, Code: "import_unavailable", Message: "文件上传外部地址 PublicURL 未配置或无效"}
+		return "", web.Reject(503, "import_unavailable", "文件上传外部地址 PublicURL 未配置或无效").WithCause(err)
 	}
 	return strings.TrimRight(base.String(), "/") + "/mcp/kb/" + url.PathEscape(kb) + "/files/upload", nil
 }

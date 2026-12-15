@@ -10,7 +10,30 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
+
+func TestSlowRejectionDoesNotConsumeReconciliationDeadline(t *testing.T) {
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(original) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	result, err := NewResponseReconciler().Reconcile(ctx, Target{BaseURL: server.URL, Protocol: "openai_responses"}, "resp_slow")
+	deadline, _ := ctx.Deadline()
+	if err != nil || result.State != ResponseReconciliationUnsupported || result.Reason != "upstream_rejected" || result.UpstreamStatus != 401 || time.Until(deadline) < time.Second || !strings.Contains(logs.String(), "deadline exceeded") {
+		t.Fatalf("对账应保留状态和结算时间: %+v %v %v %s", result, err, ctx.Err(), logs.String())
+	}
+}
 
 func TestResponseReconcilerRetrievesUsage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,7 +126,7 @@ func TestResponseReconciliationCloseLogIsSafe(t *testing.T) {
 				t.Fatalf("响应关闭不能改变对账结果: %+v %v", result, err)
 			}
 			text := logs.String()
-			if tc.logged && !strings.Contains(text, tc.closeErr.Error()) || tc.logged && (!strings.Contains(text, "close_reconciliation_response") || !strings.Contains(text, "model-1")) || !tc.logged && text != "" {
+			if tc.logged && (!strings.Contains(text, tc.closeErr.Error()) || !strings.Contains(text, "关闭上游对账响应失败") || !strings.Contains(text, "model-1")) || !tc.logged && text != "" {
 				t.Fatalf("关闭响应时的日志不安全或有误报: %s", text)
 			}
 		})
@@ -111,12 +134,17 @@ func TestResponseReconciliationCloseLogIsSafe(t *testing.T) {
 }
 
 func TestResponseReconciliationExplainsPendingAndStopped(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	for _, tc := range []struct {
 		status       int
 		body, reason string
 	}{
 		{404, `{}`, "upstream_http_error"},
 		{401, `{}`, "upstream_rejected"},
+		{202, `{"output_text":"private-result"}`, "upstream_rejected"},
 		{200, `{"id":"resp_test","status":"in_progress"}`, "response_pending"},
 		{200, `{"id":"resp_test","status":"completed"}`, "usage_missing"},
 	} {
@@ -125,6 +153,9 @@ func TestResponseReconciliationExplainsPendingAndStopped(t *testing.T) {
 		server.Close()
 		if err != nil || result.Reason != tc.reason || result.UpstreamStatus != tc.status {
 			t.Fatalf("对账原因丢失: %+v %v", result, err)
+		}
+		if tc.status == 202 && (!strings.Contains(logs.String(), `"upstream_status":202`) || strings.Contains(logs.String(), "private-result")) {
+			t.Fatalf("对账日志应只保留异常成功状态：%s", logs.String())
 		}
 	}
 }

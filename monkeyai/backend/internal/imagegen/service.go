@@ -5,10 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log/slog"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +19,8 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 )
 
 type Capabilities struct {
@@ -190,7 +189,7 @@ func (s *Service) submit(ctx context.Context, target proxy.Target, operation, re
 	select {
 	case s.slots <- struct{}{}:
 	default:
-		return imageproxy.Task{}, &resource.Error{Status: 429, Code: "image_concurrency_limit", Message: "生图任务繁忙，请稍后重试"}
+		return imageproxy.Task{}, web.Reject(429, "image_concurrency_limit", "生图任务繁忙，请稍后重试")
 	}
 	held := true
 	defer func() {
@@ -244,7 +243,7 @@ func (s *Service) submit(ctx context.Context, target proxy.Target, operation, re
 	if item.OwnershipType != "user" {
 		unit, err = Quote(item, operation, quality, aspect)
 		if err != nil {
-			return imageproxy.Task{}, resource.Invalid(err.Error())
+			return imageproxy.Task{}, resource.Invalid(err.Error()).WithCause(err)
 		}
 	}
 	images := make([]Input, 0, len(references))
@@ -331,7 +330,7 @@ func (s *Service) submit(ctx context.Context, target proxy.Target, operation, re
 		return imageproxy.Task{}, err
 	}
 	logging.Bind(ctx, slog.String("job_id", job.ID), slog.String("transaction_id", reservationID), slog.String("model_id", item.ID))
-	logging.Event(ctx, slog.Default(), slog.LevelInfo, "image.job.accepted", "生图任务已受理", "job_id", job.ID, "transaction_id", reservationID)
+	slog.With("event", "image.job.accepted", "job_id", job.ID, "transaction_id", reservationID).InfoContext(ctx, "生图任务已受理")
 	held = false
 	s.active.Go(func() {
 		defer func() { <-s.slots }()
@@ -346,6 +345,7 @@ func (s *Service) submit(ctx context.Context, target proxy.Target, operation, re
 			result, err = adapter.Editor.Edit(callCtx, target, request)
 		}
 		if code := netpolicy.ModelErrorCode(err); code != "" {
+			slog.With("event", "image.provider.denied", "job_id", job.ID, slog.GroupAttrs("", upstream.TransportAttrs(err, target.APIKey)...)).WarnContext(callCtx, "生图上游请求被拒绝")
 			s.failUnsubmitted(callCtx, job, code)
 			return
 		}
@@ -359,11 +359,11 @@ func (s *Service) failUnsubmitted(ctx context.Context, job Job, code string) {
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := s.jobs.Finish(finishCtx, job.ID, "failed", code, 0, map[string]any{}); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "image.job.persist.failed", "生图任务预留失败后的状态写入失败", "module", "imagegen", "operation", "failUnsubmitted", "job_id", job.ID, "error", err)
+		slog.With("error", err, "event", "image.job.persist.failed", "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "生图任务预留失败后的状态写入失败")
 	}
 	if job.BillingTransactionID != nil {
 		if err := s.billing.Finish(finishCtx, *job.BillingTransactionID, billing.Usage{Known: true, Result: "failed", ErrorCode: code}); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "billing.release.failed", "生图任务预留失败后释放积分失败", "module", "imagegen", "operation", "failUnsubmitted", "job_id", job.ID, "error", err)
+			slog.With("error", err, "event", "billing.release.failed", "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "生图任务预留失败后释放积分失败")
 		}
 	}
 	s.linkImageCall(finishCtx, job)
@@ -375,22 +375,13 @@ func (s *Service) linkImageCall(ctx context.Context, job Job) {
 		return
 	}
 	if err := linker.LinkImageCall(ctx, job); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "imagegen.operation.error", "绑定生图调用归属失败", "module", "imagegen", "operation", "linkImageCall", "job_id", job.ID, "error", err)
+		slog.With("error", err, "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "绑定生图调用归属失败")
 	}
-}
-
-func providerErrorType(err error) string {
-	if _, ok := errors.AsType[*url.Error](err); ok {
-		return "url_error"
-	}
-	return fmt.Sprintf("%T", err)
 }
 
 func (s *Service) handleResult(ctx context.Context, job Job, result ProviderResult, err error) {
 	if err != nil {
-		if ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "imagegen.operation.warn", "生图上游请求失败，任务状态待确认", "module", "imagegen", "operation", "handleResult", "job_id", job.ID, "operation", job.Operation, "error_type", providerErrorType(err), "error", err)
-		}
+		slog.With("module", "imagegen", "job_id", job.ID, slog.GroupAttrs("", upstream.TransportAttrs(err)...)).WarnContext(ctx, "生图上游请求失败，任务状态待确认")
 		s.markUnknown(ctx, job, "provider_status_unknown")
 		return
 	}
@@ -399,7 +390,7 @@ func (s *Service) handleResult(ctx context.Context, job Job, result ProviderResu
 		if result.ID == "" {
 			s.markUnknown(ctx, job, "provider_job_id_missing")
 		} else if err := s.jobs.Running(ctx, job.ID, result.ID); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "imagegen.operation.error", "记录生图任务运行状态失败", "module", "imagegen", "operation", "handleResult", "job_id", job.ID, "operation", "running", "error", err)
+			slog.With("error", err, "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "记录生图任务运行状态失败")
 			s.markUnknown(ctx, job, "provider_job_id_missing")
 		}
 	case "failed":
@@ -419,7 +410,7 @@ func (s *Service) finish(ctx context.Context, job Job, status, code string, imag
 		}
 		for i, image := range images {
 			if _, err := s.outputs.Save(ctx, job.ID, int32(i), image); err != nil {
-				logging.Event(ctx, slog.Default(), slog.LevelError, "imagegen.operation.error", "生图结果归档失败", "module", "imagegen", "operation", "finish", "job_id", job.ID, "error", err)
+				slog.With("error", err, "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "生图结果归档失败")
 				s.markUnknown(ctx, job, "image_archive_failed")
 				return
 			}
@@ -428,7 +419,7 @@ func (s *Service) finish(ctx context.Context, job Job, status, code string, imag
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := s.jobs.Finish(finishCtx, job.ID, status, code, int32(len(images)), map[string]any{"generated_images": len(images)}); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "image.job.persist.failed", "生图任务结算状态写入失败", "module", "imagegen", "operation", "finish", "job_id", job.ID, "error", err)
+		slog.With("error", err, "event", "image.job.persist.failed", "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "生图任务结算状态写入失败")
 		return
 	}
 	if job.Status != status {
@@ -436,12 +427,16 @@ func (s *Service) finish(ctx context.Context, job Job, status, code string, imag
 		if status == "failed" {
 			level = slog.LevelError
 		}
-		logging.Event(ctx, slog.Default(), level, "image.job.completed", "生图任务已结束", "job_id", job.ID, "result", status, "error_code", code)
+		logger := slog.With("event", "image.job.completed", "job_id", job.ID, "result", status)
+		if code != "" {
+			logger = logger.With("code", code)
+		}
+		logger.Log(ctx, level, "生图任务已结束")
 	}
 	if job.BillingTransactionID != nil {
 		if err := s.billing.Finish(finishCtx, *job.BillingTransactionID,
 			billing.Usage{Known: true, Result: status, Images: int64(len(images)), ErrorCode: code, RequestID: requestID}); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "billing.settlement.pending", "生图积分结算失败，等待恢复", "module", "imagegen", "operation", "finish", "job_id", job.ID, "error", err)
+			slog.With("error", err, "event", "billing.settlement.pending", "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "生图积分结算失败，等待恢复")
 		}
 	}
 	s.linkImageCall(finishCtx, job)
@@ -451,14 +446,14 @@ func (s *Service) markUnknown(ctx context.Context, job Job, code string) {
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := s.jobs.Unknown(finishCtx, job.ID, code); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "imagegen.operation.error", "生图任务未知状态写入失败", "module", "imagegen", "operation", "markUnknown", "job_id", job.ID, "error", err)
+		slog.With("error", err, "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "生图任务未知状态写入失败")
 	} else if job.Status != "unknown" {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "image.job.unknown", "生图任务进入待核查状态", "job_id", job.ID, "error_code", code)
+		slog.With("event", "image.job.unknown", "job_id", job.ID, "code", code).WarnContext(ctx, "生图任务进入待核查状态")
 	}
 	if job.BillingTransactionID != nil {
 		if err := s.billing.Finish(finishCtx, *job.BillingTransactionID,
 			billing.Usage{Known: false, Result: "failed", ErrorCode: code}); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "imagegen.operation.error", "生图未知状态计费记录失败", "module", "imagegen", "operation", "markUnknown", "job_id", job.ID, "error", err)
+			slog.With("error", err, "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "生图未知状态计费记录失败")
 		}
 		s.linkImageCall(finishCtx, job)
 	}
@@ -493,7 +488,7 @@ func (s *Service) Get(ctx context.Context, userID, jobID string) (imageproxy.Tas
 		if amount, err := s.billing.ImageCharge(ctx, *job.BillingTransactionID, userID); err == nil {
 			usage.Credits = amount.String()
 		} else if ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "imagegen.operation.warn", "读取生图积分用量失败", "module", "imagegen", "operation", "Get", "job_id", job.ID, "operation", "image_charge", "error", err)
+			slog.With("error", err, "module", "imagegen", "job_id", job.ID).WarnContext(ctx, "读取生图积分用量失败")
 		}
 	}
 	return imageproxy.Task{ID: job.ID, UserID: job.UserID, Operation: job.Operation, Status: status,
@@ -503,14 +498,17 @@ func (s *Service) Get(ctx context.Context, userID, jobID string) (imageproxy.Tas
 func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
-	worker := logging.NewWorker(slog.Default(), "imagegen", "recover_jobs", "database")
-	worker.Report(ctx, s.recover(ctx))
+	worker := logging.NewWorker("imagegen", "database")
 	for {
+		if failure, recovery := worker.Check(ctx, s.recover(ctx)); failure != nil {
+			slog.With(slog.GroupAttrs("", failure...)).WarnContext(ctx, "恢复生图任务失败")
+		} else if recovery != nil {
+			slog.With(slog.GroupAttrs("", recovery...)).InfoContext(ctx, "恢复生图任务已恢复")
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			worker.Report(ctx, s.recover(ctx))
 		}
 	}
 }
@@ -537,7 +535,7 @@ func (s *Service) recover(ctx context.Context) error {
 			item, err := s.models.Get(ctx, job.ModelID)
 			if err != nil {
 				if ctx.Err() == nil {
-					logging.Event(ctx, slog.Default(), slog.LevelWarn, "image.job.retry", "加载待恢复生图模型失败", "module", "imagegen", "operation", "recover", "job_id", job.ID, "operation", "recover_model", "error", err)
+					slog.With("error", err, "event", "image.job.retry", "module", "imagegen", "job_id", job.ID).WarnContext(ctx, "加载待恢复生图模型失败")
 				}
 				continue
 			}
@@ -548,12 +546,12 @@ func (s *Service) recover(ctx context.Context) error {
 			proxyURL := ""
 			if item.ProxyID != "" {
 				if s.proxies == nil {
-					logging.Event(ctx, slog.Default(), slog.LevelWarn, "image.job.retry", "系统代理不可用", "module", "imagegen", "operation", "recover", "job_id", job.ID)
+					slog.With("event", "image.job.retry", "module", "imagegen", "job_id", job.ID).WarnContext(ctx, "系统代理不可用")
 					continue
 				}
 				proxyURL, err = s.proxies.ProxyURL(ctx, item.ProxyID)
 				if err != nil {
-					logging.Event(ctx, slog.Default(), slog.LevelWarn, "image.job.retry", "读取系统代理失败", "module", "imagegen", "operation", "recover", "job_id", job.ID, "error", err)
+					slog.With("error", err, "event", "image.job.retry", "module", "imagegen", "job_id", job.ID).WarnContext(ctx, "读取系统代理失败")
 					continue
 				}
 			}
@@ -563,7 +561,7 @@ func (s *Service) recover(ctx context.Context) error {
 			result, err := adapter.TaskQuerier.QueryTask(callCtx, target, *job.ProviderJobID)
 			if err != nil {
 				if ctx.Err() == nil {
-					logging.Event(ctx, slog.Default(), slog.LevelWarn, "image.job.retry", "查询待恢复生图任务失败", "module", "imagegen", "operation", "recover", "job_id", job.ID, "operation", "query_task", "error_type", providerErrorType(err), "error", err)
+					slog.With("event", "image.job.retry", "module", "imagegen", "job_id", job.ID, slog.GroupAttrs("", upstream.TransportAttrs(err, target.APIKey)...)).WarnContext(ctx, "查询待恢复生图任务失败")
 				}
 			} else if result.Status != "running" && result.Status != "pending" {
 				s.handleResult(callCtx, job, result, nil)
@@ -581,7 +579,7 @@ func (s *Service) recover(ctx context.Context) error {
 		}
 		u := billing.Usage{Known: true, Result: job.Status, Images: int64(job.GeneratedImages)}
 		if err := s.billing.Finish(ctx, *job.BillingTransactionID, u); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "image.job.retry", "恢复生图积分结算失败", "module", "imagegen", "operation", "recover", "job_id", job.ID, "error", err)
+			slog.With("error", err, "event", "image.job.retry", "module", "imagegen", "job_id", job.ID).ErrorContext(ctx, "恢复生图积分结算失败")
 		}
 		s.linkImageCall(ctx, job)
 	}

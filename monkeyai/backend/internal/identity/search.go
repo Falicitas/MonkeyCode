@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
 )
 
@@ -27,7 +25,7 @@ func (s *Service) searchUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil || limit < 1 || limit > 100 || query == "" || len(query) > 200 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "identity", "operation", "searchUsers", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(r.Context(), "搜索用户失败")
 		}
 		writeError(r.Context(), w, http.StatusBadRequest, "invalid_request", "q 必须为 1—200 字节，limit 必须为 1—100")
 		return
@@ -35,7 +33,7 @@ func (s *Service) searchUsers(w http.ResponseWriter, r *http.Request) {
 	user, _ := UserFromContext(r.Context())
 	users, err := s.SearchUsers(r.Context(), user.ID, query, limit)
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "查找用户失败", "module", "identity", "operation", "searchUsers", "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "查找用户失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "查找用户失败")
 		return
 	}

@@ -15,7 +15,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/relay/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -75,7 +75,7 @@ func FileGrantBytes(grant FileGrant) ([]byte, error) {
 }
 
 func (s *Service) verifyFileV1(ctx context.Context, machine, raw, requested string) (FileGrant, *route, error) {
-	denied := &resource.Error{Status: 403, Code: "permission_denied", Message: "文件授权无效"}
+	denied := web.Reject(403, "permission_denied", "文件授权无效")
 	parts := strings.Split(raw, ".")
 	if len(parts) != 3 || parts[0] != "fg1" || len(raw) > 12<<10 {
 		return FileGrant{}, nil, denied
@@ -84,7 +84,7 @@ func (s *Service) verifyFileV1(ctx context.Context, machine, raw, requested stri
 	var in FileGrantV1
 	if err != nil || len(payload) > 8<<10 || decodeMessage(payload, &in) != nil || in.Type != "monkeyai.file-grant.v1" || in.Version != 1 || in.KeyID == "" || in.SessionID == "" || in.Path == "" || (in.Purpose != "resource" && in.Purpose != "download") {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "relay", "operation", "verifyFileV1", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(ctx, "校验旧版文件凭证失败")
 		}
 		return FileGrant{}, nil, denied
 	}
@@ -118,7 +118,7 @@ func (s *Service) verifyFileV1(ctx context.Context, machine, raw, requested stri
 	}
 	if err != nil || len(state.PublicKey) != ed25519.PublicKeySize || in.KeyID != state.KeyID || !ed25519.Verify(state.PublicKey, message, signature) {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "relay", "operation", "verifyFileV1", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(ctx, "校验旧版文件凭证失败")
 		}
 		return FileGrant{}, nil, denied
 	}
@@ -139,7 +139,7 @@ func (s *Service) verifyFileV1(ctx context.Context, machine, raw, requested stri
 	}
 	current := s.current(target{auth.OwnerUserID, machine})
 	if current == nil {
-		return FileGrant{}, nil, &resource.Error{Status: 503, Code: "device_offline", Message: "目标执行端离线"}
+		return FileGrant{}, nil, web.Reject(503, "device_offline", "目标执行端离线")
 	}
 	valid, err := s.identity.VerifyGrant(ctx, current.principal)
 	if err != nil {
@@ -155,7 +155,7 @@ func (s *Service) verifyFile(ctx context.Context, machine, raw, requested string
 	if strings.HasPrefix(raw, "fg1.") {
 		return s.verifyFileV1(ctx, machine, raw, requested)
 	}
-	denied := &resource.Error{Status: 403, Code: "permission_denied", Message: "文件授权无效"}
+	denied := web.Reject(403, "permission_denied", "文件授权无效")
 	parts := strings.Split(raw, ".")
 	if len(parts) != 2 || len(raw) > 8192 {
 		return FileGrant{}, nil, denied
@@ -164,7 +164,7 @@ func (s *Service) verifyFile(ctx context.Context, machine, raw, requested string
 	var grant FileGrant
 	if err != nil || decodeMessage(payload, &grant) != nil || grant.Version != 1 || grant.ServerID != s.config.ServerID || grant.MachineID != machine || !validUUID(grant.OwnerUserID) || !validUUID(grant.SessionID) {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "relay", "operation", "verifyFile", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(ctx, "校验文件凭证失败")
 		}
 		return grant, nil, denied
 	}
@@ -183,7 +183,7 @@ func (s *Service) verifyFile(ctx context.Context, machine, raw, requested string
 	}
 	if err != nil || len(state.PublicKey) != ed25519.PublicKeySize || grant.KeyID != state.KeyID || !ed25519.Verify(state.PublicKey, message, signature) {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "relay", "operation", "verifyFile", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(ctx, "校验文件凭证失败")
 		}
 		return grant, nil, denied
 	}
@@ -196,7 +196,7 @@ func (s *Service) verifyFile(ctx context.Context, machine, raw, requested string
 	}
 	current := s.current(target{grant.OwnerUserID, machine})
 	if current == nil {
-		return grant, nil, &resource.Error{Status: 503, Code: "device_offline", Message: "目标执行端离线"}
+		return grant, nil, web.Reject(503, "device_offline", "目标执行端离线")
 	}
 	valid, err := s.identity.VerifyGrant(ctx, current.principal)
 	if err != nil {
@@ -211,7 +211,7 @@ func (s *Service) verifyFile(ctx context.Context, machine, raw, requested string
 func (s *Service) file(w http.ResponseWriter, r *http.Request) {
 	origin, err := url.Parse(s.config.FilesOrigin)
 	if err != nil {
-		logging.Diagnostic(r.Context(), s.logger, slog.LevelError, "relay.file.failed", err)
+		s.logger.With("error", err, "event", "relay.file.failed").ErrorContext(r.Context(), "文件中转失败")
 		failure(r.Context(), w, 500, "internal_error")
 		return
 	}
@@ -223,7 +223,7 @@ func (s *Service) file(w http.ResponseWriter, r *http.Request) {
 	requested, pathErr := requestPath(r, "/"+chi.URLParam(r, "*"))
 	if pathErr != nil || !safePath(requested) {
 		if pathErr != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "file", "error", pathErr)
+			slog.With("error", pathErr, "module", "relay").WarnContext(r.Context(), "处理中转文件请求失败")
 		}
 		failure(r.Context(), w, 400, "invalid_request")
 		return
@@ -242,7 +242,7 @@ func (s *Service) file(w http.ResponseWriter, r *http.Request) {
 			"authorization": map[string]any{"server_id": s.config.ServerID, "owner_user_id": grant.OwnerUserID, "machine_id": machine, "connection_id": grant.ConnectionID, "client_grant_id": grant.ClientGrantID,
 				"grant_version": grant.GrantVersion, "access_version": grant.AccessVersion, "lease_epoch": grant.LeaseEpoch, "scopes": grant.Scopes}, "expires_at": grant.ExpiresAt.UTC().Format(time.RFC3339Nano)})
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "file", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(r.Context(), "处理中转文件请求失败")
 			failure(r.Context(), w, 503, "authorization_state_unavailable")
 			return
 		}

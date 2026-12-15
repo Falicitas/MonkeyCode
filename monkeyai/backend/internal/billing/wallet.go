@@ -9,8 +9,6 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 
@@ -146,12 +144,13 @@ func (s *Service) reserveRemote(ctx context.Context, id string) error {
 	defer finish()
 	if err != nil {
 		code, trace := walletFailure(err)
+		slog.With("error", err, "transaction_id", id, "code", code, "upstream_trace_id", trace).WarnContext(ctx, "百智云钱包预扣失败")
 		definite := errors.Is(err, ErrWalletInsufficientBalance) || errors.Is(err, ErrWalletAccountSuspended)
 		tx, e := s.pool.Begin(finalCtx)
 		if e != nil {
 			return e
 		}
-		defer rollback(finalCtx, tx, "mark_wallet_reservation_failed", id)
+		defer rollback(finalCtx, tx, id)
 		state := "unknown"
 		if definite {
 			state = "rejected"
@@ -171,13 +170,13 @@ func (s *Service) reserveRemote(ctx context.Context, id string) error {
 		if definite {
 			status = 402
 		}
-		return fail(status, code, "百智云预扣未完成，请查看交易状态")
+		return (&resource.Error{Status: status, Code: code, Message: "百智云预扣未完成，请查看交易状态"}).WithCause(err)
 	}
 	tx, err := s.pool.Begin(finalCtx)
 	if err != nil {
 		return err
 	}
-	defer rollback(finalCtx, tx, "mark_wallet_reserved", id)
+	defer rollback(finalCtx, tx, id)
 	_, err = sqlc.New(tx).MarkWalletReserved(finalCtx, id)
 	if err != nil {
 		return err
@@ -229,13 +228,14 @@ func (s *Service) confirmRemote(ctx context.Context, conn *pgxpool.Conn, id stri
 	err = wallet.Client.ConfirmBillingCharge(ctx, &WalletConfirmation{BizID: biz, UserID: user, TeamSlug: team, Status: "success", ActualAmountCreditCents: quotaAmount(amount, false), Subject: item})
 	if err != nil {
 		code, trace := walletFailure(err)
+		slog.With("error", err, "transaction_id", id, "code", code, "upstream_trace_id", trace).ErrorContext(ctx, "百智云钱包交易确认失败，等待重试")
 		if _, markErr := sqlc.New(conn).SetWalletError(ctx, sqlc.SetWalletErrorParams{TransactionID: id, ErrorCode: code, TraceID: trace}); markErr != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "billing.operation.error", "记录钱包确认错误失败", "module", "billing", "operation", "confirmRemote", "transaction_id", id, "operation", "set_wallet_error", "error", markErr)
+			slog.With("error", markErr, "module", "billing", "transaction_id", id).ErrorContext(ctx, "记录钱包确认错误失败")
 		}
 		if _, markErr := sqlc.New(conn).SetTransactionError(ctx, sqlc.SetTransactionErrorParams{ID: id, ErrorCode: code}); markErr != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "billing.operation.error", "记录交易确认错误失败", "module", "billing", "operation", "confirmRemote", "transaction_id", id, "operation", "set_transaction_error", "error", markErr)
+			slog.With("error", markErr, "module", "billing", "transaction_id", id).ErrorContext(ctx, "记录交易确认错误失败")
 		}
-		return fail(503, code, "百智云确认待重试")
+		return (&resource.Error{Status: 503, Code: code, Message: "百智云确认待重试"}).WithCause(err)
 	}
 	_, err = sqlc.New(conn).MarkWalletConfirmed(ctx, id)
 	return err
@@ -262,8 +262,8 @@ func (s *Service) BindWallet(ctx context.Context, actor, user, external string) 
 	defer cancel()
 	profile, err := wallet.Client.GetUserByID(c, external)
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "billing", "operation", "BindWallet", "error", err)
-		return fail(422, "wallet_user_invalid", "无法核实百智云用户")
+		slog.With("error", err, "module", "billing").WarnContext(ctx, "绑定钱包失败")
+		return resource.Error{Status: 422, Code: "wallet_user_invalid", Message: "无法核实百智云用户"}.WithCause(err)
 	}
 	if profile.ID != external {
 		return resource.Invalid("百智云用户 ID 不匹配")
@@ -272,7 +272,7 @@ func (s *Service) BindWallet(ctx context.Context, actor, user, external string) 
 	if err != nil {
 		return err
 	}
-	defer rollback(ctx, tx, "bind_wallet", "")
+	defer rollback(ctx, tx, "")
 	_, err = sqlc.New(tx).LockUser(ctx, user)
 	if err != nil {
 		return err

@@ -1,7 +1,9 @@
 package enginehost
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -9,8 +11,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 )
+
+func TestManifestFailureKeepsInternalCause(t *testing.T) {
+	root := fixture(t)
+	if err := os.WriteFile(filepath.Join(root, "v1", "amd64", "manifest.json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(nil).WithInstallation("https://server.example", root, "v1").WithLicense(installationLicense(true))
+	var logs bytes.Buffer
+	r := chi.NewRouter()
+	r.Use(web.New(logging.New(&logs, slog.LevelWarn)).Middleware)
+	registerAdmin(r, s)
+	s.Register(r)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/engine-upgrade"}, {http.MethodPost, "/engine-host-enrollments"}, {http.MethodGet, "/api/host/v1/install.sh"},
+	} {
+		logs.Reset()
+		w := call(r, tc.method, tc.path, struct{}{})
+		if w.Code != 503 || strings.Contains(w.Body.String(), "manifest.json") || strings.Contains(w.Body.String(), "unexpected end") {
+			t.Fatalf("%s 响应异常：%d %s", tc.path, w.Code, w.Body.String())
+		}
+		if !strings.Contains(logs.String(), "unexpected end of JSON input") || !strings.Contains(logs.String(), `"arch":"amd64"`) || !strings.Contains(logs.String(), `"version":"v1"`) {
+			t.Fatalf("%s 清单错误详情丢失：%s", tc.path, logs.String())
+		}
+	}
+}
 
 func TestUpgradeCommandAndScript(t *testing.T) {
 	root := fixture(t)

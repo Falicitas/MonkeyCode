@@ -28,7 +28,7 @@ func ResetAdminPassword(ctx context.Context, db *pgxpool.Pool, email string) (st
 	}
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "identity", "operation", "ResetAdminPassword", "error", err)
+			slog.With("error", err, "module", "identity").ErrorContext(ctx, "回滚事务失败")
 		}
 	}()
 	q := sqlc.New(tx)

@@ -7,16 +7,23 @@ import (
 	"testing"
 )
 
-func TestWorkerReportsEveryFailureAndRecovery(t *testing.T) {
+func TestWorkerTracksEveryFailureAndRecovery(t *testing.T) {
 	logger, out := testLogger()
-	worker := NewWorker(logger, "resourceimport", "cleanup_uploads", "object_storage")
-	worker.Report(context.Background(), io.ErrUnexpectedEOF)
-	worker.Report(context.Background(), io.ErrUnexpectedEOF)
-	worker.Report(context.Background(), nil)
-	worker.Report(context.Background(), nil)
-	worker.Report(context.Background(), io.ErrUnexpectedEOF)
+	worker := NewWorker("resourceimport", "object_storage")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if failure, recovery := worker.Check(ctx, ctx.Err()); failure != nil || recovery != nil {
+		t.Fatal("取消不应计入依赖失败")
+	}
+	for _, err := range []error{io.ErrUnexpectedEOF, io.ErrUnexpectedEOF, nil, nil, io.ErrUnexpectedEOF} {
+		if failure, recovery := worker.Check(t.Context(), err); failure != nil {
+			logger.LogAttrs(t.Context(), slog.LevelWarn, "后台依赖检查失败", failure...)
+		} else if recovery != nil {
+			logger.LogAttrs(t.Context(), slog.LevelInfo, "后台依赖已恢复", recovery...)
+		}
+	}
 	rows := records(t, out)
-	if len(rows) != 4 || rows[1]["event"] != "worker.scan.failed" || rows[1]["error_message"] != io.ErrUnexpectedEOF.Error() || rows[2]["event"] != "dependency.recovered" || rows[2]["failure_count"] != float64(2) {
+	if len(rows) != 4 || rows[1]["event"] != "worker.scan.failed" || rows[1]["error"] != io.ErrUnexpectedEOF.Error() || rows[2]["event"] != "dependency.recovered" || rows[2]["failure_count"] != float64(2) {
 		t.Fatalf("恢复顺序或计数错误: %v", rows)
 	}
 }
@@ -28,7 +35,7 @@ func BenchmarkLoggerDistribution(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				logger.Error("故障", "event", "model.call.completed", "model_id", stringID(i%count), "operation", "proxy_request")
+				logger.Error("故障", "event", "model.call.completed", "model_id", stringID(i%count))
 			}
 		})
 	}
@@ -50,6 +57,6 @@ func BenchmarkSlogBaseline(b *testing.B) {
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		logger.Error("故障", "event", "model.call.completed", "model_id", "m1", "operation", "proxy_request")
+		logger.Error("故障", "event", "model.call.completed", "model_id", "m1")
 	}
 }

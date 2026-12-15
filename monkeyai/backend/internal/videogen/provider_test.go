@@ -1,9 +1,11 @@
 package videogen
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,11 +13,26 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestVideoFailureLog(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"task":{"status":"failed","error":{"message":"参考帧不匹配"},"content":{"url":"private-url"}}}`))}, nil
+	})}
+	result, err := queryProvider(logging.JobContext(t.Context(), "job-1", "model-1", "txn-1"), client, proxy.Target{BaseURL: "https://example.test", UpstreamModel: "MiniMax-H3"}, "video-1")
+	if err != nil || result.Status != "failed" || !strings.Contains(logs.String(), "参考帧不匹配") || !strings.Contains(logs.String(), "job-1") || strings.Contains(logs.String(), "private-url") {
+		t.Fatalf("结果=%v 错误=%v 日志=%s", result, err, logs.String())
+	}
+}
 
 func TestDownloadClientTimeout(t *testing.T) {
 	client := &http.Client{Timeout: 45 * time.Second}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/imageproxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 type modelReaderFunc func(context.Context, string) (model.Model, error)
@@ -316,6 +318,52 @@ type testCloseBody struct {
 
 func (b testCloseBody) Close() error { return b.err }
 
+func TestImageSlowRejectionKeepsStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, status, err := Call(ctx, server.Client(), proxy.Target{BaseURL: server.URL}, "images/generations", nil)
+	if err != nil || status != http.StatusForbidden || ctx.Err() != nil {
+		t.Fatalf("错误采集改变了拒绝结果: %d %v %v", status, err, ctx.Err())
+	}
+}
+
+func TestImageRejectionSkipsReadWhenWarnDisabled(t *testing.T) {
+	previous := slog.Default()
+	slog.SetDefault(logging.New(io.Discard, slog.LevelError))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	body := strings.NewReader("upstream rejection")
+	client := &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(body)}, nil
+	})}
+	_, status, err := Call(t.Context(), client, proxy.Target{BaseURL: "https://example.test"}, "images/generations", nil)
+	if err != nil || status != http.StatusForbidden || int64(body.Len()) != body.Size() {
+		t.Fatalf("关闭 WARN 后不应读取拒绝正文或改变状态：%d %v", status, err)
+	}
+}
+
+func TestImageRejectionLog(t *testing.T) {
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(original) })
+	client := &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 429, Header: http.Header{"X-Request-Id": {"req-img"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"quota","message":"额度已用完 private-key"}}`))}, nil
+	})}
+	_, status, err := Call(t.Context(), client, proxy.Target{BaseURL: "https://example.test", APIKey: "private-key"}, "images/generations", nil)
+	if !strings.Contains(logs.String(), `"module":"imagegen"`) || !strings.Contains(logs.String(), `"event":"upstream.failed"`) {
+		t.Fatalf("缺少生图上游失败事件: %s", logs.String())
+	}
+	if err != nil || status != 429 || !strings.Contains(logs.String(), "额度已用完") || !strings.Contains(logs.String(), "req-img") || strings.Contains(logs.String(), "private-key") {
+		t.Fatalf("状态=%d 错误=%v 日志=%s", status, err, logs.String())
+	}
+}
+
 func TestProviderErrorLogsPreserveWrappedError(t *testing.T) {
 	const secret = "private-token-123"
 	var logs bytes.Buffer
@@ -333,8 +381,8 @@ func TestProviderErrorLogsPreserveWrappedError(t *testing.T) {
 	jobs := &testJobs{}
 	svc := NewService(nil, jobs, nil, nil, nil)
 	svc.handleResult(context.Background(), Job{ID: "job-1", Operation: "generate"}, ProviderResult{}, wrapped)
-	if jobs.job.Status != "unknown" || !strings.Contains(logs.String(), "error_type=url_error") ||
-		!strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), "api_key=") {
+	if jobs.job.Status != "unknown" || strings.Contains(logs.String(), "error_type=") || !strings.Contains(logs.String(), "code=provider_status_unknown") ||
+		strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), "api_key=[REDACTED]") || !strings.Contains(logs.String(), "failure") {
 		t.Fatalf("上游错误日志包含敏感详情或状态错误: %s", logs.String())
 	}
 
@@ -348,8 +396,8 @@ func TestProviderErrorLogsPreserveWrappedError(t *testing.T) {
 	if err != nil || status != http.StatusOK || string(content) != "{}" {
 		t.Fatalf("上游响应异常: status=%d error=%v", status, err)
 	}
-	if !strings.Contains(logs.String(), "error_type=url_error") || !strings.Contains(logs.String(), "status=200") ||
-		!strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), "token=") {
+	if strings.Contains(logs.String(), "error_type=") || !strings.Contains(logs.String(), "status=200") ||
+		strings.Contains(logs.String(), secret) || !strings.Contains(logs.String(), "token=[REDACTED]") || !strings.Contains(logs.String(), "failure") {
 		t.Fatalf("上游关闭日志包含敏感详情: %s", logs.String())
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"mime"
 	"net/http"
 	"slices"
@@ -127,7 +126,7 @@ func (s *Service) callMCPTool(ctx context.Context, userID string, params json.Ra
 	decoder := json.NewDecoder(bytes.NewReader(params))
 	decoder.UseNumber()
 	if err := decoder.Decode(&call); err != nil || call.Name == "" {
-		return nil, resource.Invalid("工具参数无效")
+		return nil, resource.Invalid("工具参数无效").WithCause(err)
 	}
 	if call.Arguments == nil {
 		call.Arguments = map[string]any{}
@@ -203,11 +202,11 @@ func (s *Service) callMCPTool(ctx context.Context, userID string, params json.Ra
 	case "kb_search":
 		data, err := json.Marshal(call.Arguments)
 		if err != nil {
-			return nil, resource.Invalid("工具参数无效")
+			return nil, resource.Invalid("工具参数无效").WithCause(err)
 		}
 		var input SearchInput
 		if err := json.Unmarshal(data, &input); err != nil {
-			return nil, resource.Invalid("检索参数无效")
+			return nil, resource.Invalid("检索参数无效").WithCause(err)
 		}
 		response, err := s.SearchLearnedWithResponse(ctx, userID, input)
 		if err != nil {
@@ -345,7 +344,7 @@ func (s *Service) mcpListKnowledgeBases(ctx context.Context, userID string, argu
 func mcpKBListInput(arguments map[string]any) (resource.CatalogFilter, int, int, []string, error) {
 	data, err := json.Marshal(arguments)
 	if err != nil {
-		return resource.CatalogFilter{}, 0, 0, nil, resource.Invalid("知识库列表参数无效")
+		return resource.CatalogFilter{}, 0, 0, nil, resource.Invalid("知识库列表参数无效").WithCause(err)
 	}
 	var input struct {
 		Query    string   `json:"q"`
@@ -356,7 +355,7 @@ func mcpKBListInput(arguments map[string]any) (resource.CatalogFilter, int, int,
 		PageSize *int     `json:"page_size"`
 	}
 	if err := json.Unmarshal(data, &input); err != nil {
-		return resource.CatalogFilter{}, 0, 0, nil, resource.Invalid("知识库列表参数无效")
+		return resource.CatalogFilter{}, 0, 0, nil, resource.Invalid("知识库列表参数无效").WithCause(err)
 	}
 	filter, err := resource.NewCatalogFilter(input.Owner, input.Query)
 	if err != nil {
@@ -402,7 +401,7 @@ func mcpRequiredString(arguments map[string]any, key string) (string, error) {
 func mcpDocumentListFilter(arguments map[string]any) (string, DocumentListFilter, error) {
 	data, err := json.Marshal(arguments)
 	if err != nil {
-		return "", DocumentListFilter{}, resource.Invalid("文档列表参数无效")
+		return "", DocumentListFilter{}, resource.Invalid("文档列表参数无效").WithCause(err)
 	}
 	var input struct {
 		KbID       string `json:"kb_id"`
@@ -413,7 +412,7 @@ func mcpDocumentListFilter(arguments map[string]any) (string, DocumentListFilter
 		PageSize   int    `json:"page_size"`
 	}
 	if err := json.Unmarshal(data, &input); err != nil {
-		return "", DocumentListFilter{}, resource.Invalid("文档列表参数无效")
+		return "", DocumentListFilter{}, resource.Invalid("文档列表参数无效").WithCause(err)
 	}
 	kbID := strings.TrimSpace(input.KbID)
 	if kbID == "" {
@@ -431,11 +430,11 @@ func mcpDocumentListFilter(arguments map[string]any) (string, DocumentListFilter
 func mcpDocumentInput(arguments map[string]any) (DocumentInput, error) {
 	data, err := json.Marshal(arguments)
 	if err != nil {
-		return DocumentInput{}, resource.Invalid("文档参数无效")
+		return DocumentInput{}, resource.Invalid("文档参数无效").WithCause(err)
 	}
 	var input DocumentInput
 	if err := json.Unmarshal(data, &input); err != nil {
-		return DocumentInput{}, resource.Invalid("文档参数无效")
+		return DocumentInput{}, resource.Invalid("文档参数无效").WithCause(err)
 	}
 	return input, nil
 }
@@ -501,14 +500,14 @@ func writeMCPReply(ctx context.Context, w http.ResponseWriter, status int, id js
 func writeMCPToolError(ctx context.Context, w http.ResponseWriter, id json.RawMessage, err error) {
 	failure := resource.AsError(err)
 	if failure.Status >= http.StatusInternalServerError {
-		failure = &resource.Error{Status: http.StatusInternalServerError, Code: "mcp_internal_error", Message: "MCP 请求处理失败"}
+		failure = resource.Error{Status: http.StatusInternalServerError, Code: "mcp_internal_error", Message: "MCP 请求处理失败"}.WithCause(err)
 	}
 	code := failure.Code
 	if code == "not_found" {
 		code = "kb_not_found"
 	}
 	if failure.Status >= 500 {
-		logging.Diagnostic(ctx, slog.Default(), slog.LevelError, "kb.mcp.tool.failed", err, slog.String("module", "kb"), slog.String("operation", "tools/call"))
+		logging.FromContext(ctx).With("error", web.Cause(err), "event", "kb.mcp.tool.failed", "module", "kb").ErrorContext(ctx, "知识库工具调用失败")
 	}
 	payload := resource.Object{"code": code, "message": web.Message(ctx, code, failure.Message), "references": failure.References}
 	data, _ := json.Marshal(payload)

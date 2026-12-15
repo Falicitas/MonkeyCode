@@ -25,7 +25,7 @@ func validatePreviewTemplate(template, control, files string) error {
 	u, err := url.Parse(strings.Replace(template, "{artifact}", strings.Repeat("a", 32), 1))
 	if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Port() != "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "relay", "operation", "validatePreviewTemplate", "error", err)
+			slog.With("error", err, "module", "relay").Warn("校验预览地址模板失败")
 		}
 		return errors.New("预览 origin 模板不能包含端口、路径或凭据")
 	}
@@ -57,7 +57,7 @@ func previewHost(template, host string) bool {
 	}
 	u, err := url.Parse(strings.Replace(template, "{artifact}", "artifact", 1))
 	if err != nil {
-		slog.Error("解析预览域名失败", "error", err)
+		slog.With("error", err).Error("解析预览域名失败")
 		return false
 	}
 	base := strings.TrimPrefix(u.Host, "artifact.")
@@ -79,7 +79,7 @@ func previewDomain(template, host string) bool {
 	}
 	u, err := url.Parse(strings.Replace(template, "{artifact}", "artifact", 1))
 	if err != nil {
-		slog.Warn("操作失败", "module", "relay", "operation", "previewDomain", "error", err)
+		slog.With("error", err, "module", "relay").Warn("解析预览域名失败")
 		return false
 	}
 	base := strings.TrimPrefix(u.Host, "artifact.")
@@ -113,7 +113,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawPath != "" {
 		decoded, err := url.PathUnescape(requested)
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "preview", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(r.Context(), "处理预览请求失败")
 			failure(r.Context(), w, 400, "invalid_request")
 			return
 		}
@@ -130,7 +130,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	u, err := url.Parse(expected)
 	if err != nil || !validUUID(grant.ArtifactID) || grant.PreviewOrigin != expected || r.Host != u.Host || grant.Scope != "directory" {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "preview", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(r.Context(), "处理预览请求失败")
 		}
 		failure(r.Context(), w, 403, "permission_denied")
 		return

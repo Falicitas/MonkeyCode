@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberpolicy"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource/sqlc"
-	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberpolicy"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 )
 
 type Approval struct {
@@ -39,7 +41,7 @@ func readApproval(b []byte, err error) (a Approval, e error) {
 	return a, err
 }
 
-var policyDenied = &Error{Status: 403, Code: "member_resource_denied", Message: "安全策略禁止此资源操作"}
+var policyDenied = web.Reject(403, "member_resource_denied", "安全策略禁止此资源操作")
 
 func effectiveMemberPolicy(ctx context.Context, q Queryer, actor string) (memberpolicy.Policy, error) {
 	v, err := sqlc.New(q).ReviewPolicy(ctx, actor)
@@ -189,7 +191,7 @@ func (s *Store) Decide(ctx context.Context, admin, id, status, reason string, pu
 		return a, err
 	}
 	if a.Status != "pending" {
-		return a, &Error{Status: 409, Code: "approval_decided", Message: "申请已经处理"}
+		return a, web.Reject(409, "approval_decided", "申请已经处理")
 	}
 	if status == "approved" {
 		var payload Object
@@ -236,12 +238,12 @@ func (s *Store) getMemberPolicy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	u, ok := identity.UserFromContext(ctx)
 	if !ok {
-		Fail(ctx, w, &Error{Status: http.StatusUnauthorized, Code: "invalid_token", Message: "缺少有效的访问凭据"})
+		Fail(ctx, w, web.Reject(http.StatusUnauthorized, "invalid_token", "缺少有效的访问凭据"))
 		return
 	}
 	p, err := effectiveMemberPolicy(ctx, s.Pool, u.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		Fail(ctx, w, &Error{Status: http.StatusUnauthorized, Code: "invalid_token", Message: "访问凭据无效"})
+		Fail(ctx, w, Error{Status: http.StatusUnauthorized, Code: "invalid_token", Message: "访问凭据无效"}.WithCause(err))
 		return
 	}
 	if err != nil {

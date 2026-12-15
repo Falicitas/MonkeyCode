@@ -12,7 +12,10 @@ import (
 	"time"
 )
 
-const defaultLogLevel = slog.LevelWarn
+const (
+	defaultLogLevel  = slog.LevelWarn
+	defaultLogFormat = "text"
+)
 
 type HTTP struct {
 	Addr            string
@@ -60,6 +63,7 @@ type Config struct {
 	InitialAdminEmail            string
 	InitialAdminPassword         string
 	LogLevel                     slog.Level
+	LogFormat                    string
 }
 
 func Load(args []string) (Config, error) {
@@ -79,11 +83,6 @@ func Load(args []string) (Config, error) {
 			return Config{}, fmt.Errorf("解析 MONKEYAI_SHUTDOWN_TIMEOUT: %w", err)
 		}
 		shutdownTimeout = parsed
-	}
-
-	logLevel := os.Getenv("MONKEYAI_LOG_LEVEL")
-	if logLevel == "" {
-		logLevel = defaultLogLevel.String()
 	}
 
 	endpointMax, err := strconv.Atoi(envOr("MONKEYAI_ENDPOINT_MAX_CONNECTIONS", "1000"))
@@ -141,7 +140,7 @@ func Load(args []string) (Config, error) {
 			return Config{}, fmt.Errorf("%s 必须为无凭据、查询或片段的 HTTP(S) 地址", name)
 		}
 	}
-	if err := parseFlags(args, &cfg, &logLevel); err != nil {
+	if err := parseFlags(args, &cfg); err != nil {
 		return Config{}, fmt.Errorf("解析启动参数: %w", err)
 	}
 	cfg.OAuthRedirectOrigins, err = parseRedirectOrigins(os.Getenv("MONKEYAI_OAUTH_REDIRECT_ORIGINS"))
@@ -168,7 +167,7 @@ func Load(args []string) (Config, error) {
 	parsed, err := url.Parse(cfg.PublicURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "config", "operation", "Load", "error", err)
+			slog.With("error", err, "module", "config").Warn("加载服务配置失败")
 		}
 		return Config{}, errors.New("public-url 必须是无凭据、查询或片段的绝对 HTTP(S) 地址")
 	}
@@ -188,10 +187,6 @@ func Load(args []string) (Config, error) {
 	if cfg.ShutdownTimeout <= 0 {
 		return Config{}, errors.New("优雅退出超时时间必须大于 0")
 	}
-	if err := cfg.LogLevel.UnmarshalText([]byte(logLevel)); err != nil {
-		return Config{}, fmt.Errorf("解析日志级别: %w", err)
-	}
-
 	return cfg, nil
 }
 

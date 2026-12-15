@@ -434,7 +434,10 @@ func TestProxyErrorHandlerLogsUpstreamError(t *testing.T) {
 		t.Fatalf("代理错误响应不正确: %d %q", recorder.Code, recorder.Body.String())
 	}
 	text := logs.String()
-	if !strings.Contains(text, "model-1") || !strings.Contains(text, "transaction-1") || !strings.Contains(text, "proxy_request") || !strings.Contains(text, "upstream-token-and-private-response") {
+	if !strings.Contains(text, "model-1") || !strings.Contains(text, "transaction-1") || !strings.Contains(text, "event=model.call.completed") || !strings.Contains(text, "upstream-token-and-private-response") {
 		t.Fatalf("代理日志缺少上下文或原始错误: %s", text)
+	}
+	if strings.Contains(text, "operation=") || strings.Count(text, "module=proxy") != 1 || strings.Contains(text, "error_code=") || !strings.Contains(text, "code=upstream_connection_failed") {
+		t.Fatalf("代理日志字段重复或包含操作名: %s", text)
 	}
 }

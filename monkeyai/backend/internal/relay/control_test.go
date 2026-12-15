@@ -392,7 +392,7 @@ func TestControlBlackholeClosesRoute(t *testing.T) {
 	s := &Service{routes: map[target]*route{r.target: r}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	stop := make(chan struct{})
 	defer close(stop)
-	go s.probe(r, stop)
+	go s.probe(t.Context(), r, stop)
 	select {
 	case <-time.After(17 * time.Second):
 		if s.current(r.target) != r {

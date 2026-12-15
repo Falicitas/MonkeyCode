@@ -42,7 +42,7 @@ func environmentListParams(r *http.Request) (sqlc.ListMemberEnvironmentsParams, 
 		if v := q.Get(key); v != "" {
 			var id pgtype.UUID
 			if err := id.Scan(v); err != nil || !id.Valid {
-				return p, 0, 0, resource.Invalid(key + " 无效")
+				return p, 0, 0, resource.Invalid(key + " 无效").WithCause(err)
 			}
 			*dst = &v
 		}

@@ -57,13 +57,13 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	if r.MultipartForm != nil {
 		defer func() {
 			if err := r.MultipartForm.RemoveAll(); err != nil {
-				logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "feedback.operation.warn", "清理反馈上传临时文件失败", "module", "feedback", "operation", "create", "error", err)
+				slog.With("error", err, "module", "feedback").WarnContext(r.Context(), "清理反馈上传临时文件失败")
 			}
 		}()
 	}
 	if parseErr != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "feedback", "operation", "create", "error", parseErr)
-		resource.Fail(r.Context(), w, resource.Invalid("反馈请求无效或超过 16 MiB"))
+		slog.With("error", parseErr, "module", "feedback").WarnContext(r.Context(), "创建反馈失败")
+		resource.Fail(r.Context(), w, resource.Invalid("反馈请求无效或超过 16 MiB").WithCause(parseErr))
 		return
 	}
 
@@ -117,9 +117,9 @@ func parseRating(value string) (*int32, error) {
 	n, err := strconv.ParseInt(value, 10, 32)
 	if err != nil || n < 1 || n > 5 {
 		if err != nil {
-			slog.Warn("操作失败", "module", "feedback", "operation", "parseRating", "error", err)
+			slog.With("error", err, "module", "feedback").Warn("解析评分失败")
 		}
-		return nil, resource.Invalid("评分必须为 1 至 5")
+		return nil, resource.Invalid("评分必须为 1 至 5").WithCause(err)
 	}
 	rating := int32(n)
 	return &rating, nil
@@ -131,20 +131,20 @@ func readImage(header *multipart.FileHeader) (Image, error) {
 	}
 	file, err := header.Open()
 	if err != nil {
-		slog.Warn("操作失败", "module", "feedback", "operation", "readImage", "error", err)
-		return Image{}, resource.Invalid("读取图片失败")
+		slog.With("error", err, "module", "feedback").Warn("读取反馈图片失败")
+		return Image{}, resource.Invalid("读取图片失败").WithCause(err)
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "feedback", "operation", "readImage", "error", err)
+			slog.With("error", err, "module", "feedback").Error("关闭资源失败")
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(file, maxImageBytes+1))
 	if err != nil || len(data) == 0 || len(data) > maxImageBytes {
 		if err != nil {
-			slog.Warn("操作失败", "module", "feedback", "operation", "readImage", "error", err)
+			slog.With("error", err, "module", "feedback").Warn("读取反馈图片失败")
 		}
-		return Image{}, resource.Invalid("单张图片不能超过 5 MiB")
+		return Image{}, resource.Invalid("单张图片不能超过 5 MiB").WithCause(err)
 	}
 	return decodeImage(data)
 }
@@ -153,16 +153,16 @@ func decodeImage(data []byte) (Image, error) {
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > maxImagePixels {
 		if err != nil {
-			slog.Warn("操作失败", "module", "feedback", "operation", "decodeImage", "error", err)
+			slog.With("error", err, "module", "feedback").Warn("解码反馈图片失败")
 		}
-		return Image{}, resource.Invalid("图片格式、尺寸或像素数无效")
+		return Image{}, resource.Invalid("图片格式、尺寸或像素数无效").WithCause(err)
 	}
 	decoded, format, err := image.Decode(bytes.NewReader(data))
 	if err != nil || decoded.Bounds().Dx() != config.Width || decoded.Bounds().Dy() != config.Height {
 		if err != nil {
-			slog.Warn("操作失败", "module", "feedback", "operation", "decodeImage", "error", err)
+			slog.With("error", err, "module", "feedback").Warn("解码反馈图片失败")
 		}
-		return Image{}, resource.Invalid("图片内容无效")
+		return Image{}, resource.Invalid("图片内容无效").WithCause(err)
 	}
 	if format != "png" && format != "jpeg" && format != "webp" {
 		return Image{}, resource.Invalid("图片仅支持 PNG、JPEG 或 WebP")

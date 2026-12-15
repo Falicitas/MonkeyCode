@@ -2,11 +2,8 @@ package proxy
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"time"
-
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 )
@@ -56,12 +53,12 @@ func (p *Proxy) finish(ctx context.Context, pc *proxyContext, call Call) {
 					call.ErrorCode = "usage_unknown"
 				}
 				if err := p.recorder.Record(c, call); err != nil {
-					logging.Event(c, p.logger, slog.LevelError, "proxy.operation.error", "记录自配模型用量失败", "module", "proxy", "operation", "finish", "model_id", call.ModelID, "error", err)
+					p.logger.With("error", err, "model_id", call.ModelID).ErrorContext(c, "记录自配模型用量失败")
 				}
 				return
 			}
 			if err := p.billing.Finish(c, pc.reservation.ID, call); err != nil {
-				logging.Event(c, p.logger, slog.LevelError, "billing.settlement.pending", "模型计费结算待恢复", "module", "proxy", "operation", "finish", "transaction_id", pc.reservation.ID, "error", err)
+				p.logger.With("error", err, "event", "billing.settlement.pending", "transaction_id", pc.reservation.ID).ErrorContext(c, "模型计费结算待恢复")
 			}
 		})
 	})

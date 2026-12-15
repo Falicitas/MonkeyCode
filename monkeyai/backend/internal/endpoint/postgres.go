@@ -3,11 +3,8 @@ package endpoint
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
-
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/endpoint/sqlc"
@@ -57,12 +54,12 @@ type Postgres struct {
 	names            nameReader
 	pool             *pgxpool.Pool
 	auth             DeviceAuthorizer
-	executionRevoker func(string, string, int64)
+	executionRevoker func(context.Context, string, string, int64)
 }
 
 func (p *Postgres) WithDeviceAuthorizer(auth DeviceAuthorizer) *Postgres { p.auth = auth; return p }
 
-func (p *Postgres) WithExecutionRevoker(revoke func(string, string, int64)) *Postgres {
+func (p *Postgres) WithExecutionRevoker(revoke func(context.Context, string, string, int64)) *Postgres {
 	p.executionRevoker = revoke
 	return p
 }
@@ -129,11 +126,11 @@ func (p *Postgres) Get(ctx context.Context, user, machine string) (Endpoint, err
 	}
 	return namedEndpoint(rows[0], names), nil
 }
-func rollback(ctx context.Context, tx pgx.Tx, user, operation string) {
+func rollback(ctx context.Context, tx pgx.Tx, user string) {
 	if err := tx.Rollback(ctx); err != nil && ctx.Err() == nil &&
 		!errors.Is(err, pgx.ErrTxClosed) && !errors.Is(err, context.Canceled) &&
 		!errors.Is(err, context.DeadlineExceeded) {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "endpoint.operation.warn", "端点事务回滚失败", "module", "endpoint", "operation", "rollback", "user_id", user, "operation", operation, "error_type", fmt.Sprintf("%T", err), "error", err)
+		slog.With("error", err, "module", "endpoint", "user_id", user).WarnContext(ctx, "端点事务回滚失败")
 	}
 }
 
@@ -142,7 +139,7 @@ func (p *Postgres) Page(ctx context.Context, user string, page, size int) (Page,
 	if err != nil {
 		return Page{}, err
 	}
-	defer rollback(ctx, tx, user, "page")
+	defer rollback(ctx, tx, user)
 	q := sqlc.New(tx)
 	total, err := q.Count(ctx, user)
 	if err != nil {
@@ -168,7 +165,7 @@ func (p *Postgres) transaction(ctx context.Context, user string, fn func(*sqlc.Q
 	if err != nil {
 		return Endpoint{}, err
 	}
-	defer rollback(ctx, tx, user, "transaction")
+	defer rollback(ctx, tx, user)
 	q := sqlc.New(tx)
 	if _, err = q.LockUser(ctx, user); err != nil {
 		return Endpoint{}, missing(err)
@@ -310,7 +307,7 @@ func (p *Postgres) Update(ctx context.Context, user, machine, action string, ali
 		}
 	}
 	if err == nil && action == "revoke" && p.executionRevoker != nil {
-		p.executionRevoker(user, machine, result.grantVersion)
+		p.executionRevoker(ctx, user, machine, result.grantVersion)
 	}
 	return result, err
 }

@@ -81,7 +81,7 @@ func (r *parser) copy(dst io.Writer, f *zip.File) (int64, error) {
 	}
 	defer func() {
 		if err := src.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "designcatalog", "operation", "copy", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(r.ctx, "关闭资源失败")
 		}
 	}()
 	remaining := MaxExpanded - r.bytes
@@ -137,7 +137,7 @@ func (r *parser) capture(f *zip.File) (string, int64, error) {
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "designcatalog", "operation", "capture", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(r.ctx, "关闭资源失败")
 		}
 	}()
 	h := sha256.New()
@@ -164,7 +164,7 @@ func ParseFile(ctx context.Context, name string) (*Package, error) {
 	}
 	defer func() {
 		if err := f.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "designcatalog", "operation", "ParseFile", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(ctx, "关闭资源失败")
 		}
 	}()
 	stat, err := f.Stat()
@@ -192,7 +192,7 @@ func Parse(ctx context.Context, reader io.ReaderAt, size int64) (_ *Package, err
 	defer func() {
 		if err != nil {
 			if err := p.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "designcatalog", "operation", "Parse", "error", err)
+				slog.With("error", err, "module", "designcatalog").ErrorContext(ctx, "关闭资源失败")
 			}
 		}
 	}()
@@ -380,12 +380,12 @@ func (r *parser) nested(outer *archive, e *Entry) error {
 	}
 	defer func() {
 		if err := os.Remove(file.Name()); err != nil && !os.IsNotExist(err) {
-			slog.Error("清理临时文件失败", "module", "designcatalog", "operation", "nested", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(r.ctx, "清理临时文件失败")
 		}
 	}()
 	defer func() {
 		if err := file.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "designcatalog", "operation", "nested", "error", err)
+			slog.With("error", err, "module", "designcatalog").ErrorContext(r.ctx, "关闭资源失败")
 		}
 	}()
 	if _, err = r.copy(file, outer.files[e.Artifact.Path]); err != nil {
@@ -507,11 +507,11 @@ func (r *parser) nested(outer *archive, e *Entry) error {
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(e.Metadata, &fields); err != nil {
-		slog.Error("解析数据失败", "module", "designcatalog", "operation", "nested", "error", err)
+		slog.With("error", err, "module", "designcatalog").ErrorContext(r.ctx, "解析数据失败")
 	}
 	var export map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &export); err != nil {
-		slog.Error("解析数据失败", "module", "designcatalog", "operation", "nested", "error", err)
+		slog.With("error", err, "module", "designcatalog").ErrorContext(r.ctx, "解析数据失败")
 	}
 	if e.Kind == "design-system" {
 		body, err := r.read(nz, meta.Body)
@@ -550,7 +550,7 @@ func (r *parser) nested(outer *archive, e *Entry) error {
 				want, err := Canonical(fields[pair[1]])
 				if err != nil || a != Hash(want) {
 					if err != nil {
-						slog.Warn("操作失败", "module", "designcatalog", "operation", "nested", "error", err)
+						slog.With("error", err, "module", "designcatalog").WarnContext(r.ctx, "解析嵌套资源包失败")
 					}
 					return errors.New("外置提示词不符")
 				}

@@ -53,6 +53,6 @@ func (s *Service) clientAccessPolicy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	slog.ErrorContext(ctx, "读写客户端登录策略失败", "error", err)
+	slog.With("error", err).ErrorContext(ctx, "读写客户端登录策略失败")
 	_ = web.InternalResponse(ctx, w)
 }

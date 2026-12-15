@@ -2,11 +2,12 @@ package kb
 
 import (
 	"context"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 )
 
 // Extract and validate before any model calls. The final pass uses only cached
@@ -96,7 +97,7 @@ func describeImageWithRetries(ctx context.Context, index int, describe func(cont
 		if err == nil {
 			return result, nil
 		}
-		slog.WarnContext(ctx, "文档图片识别失败", "image_index", index, "attempt", attempt, "error", err)
+		slog.With("error", err, "image_index", index, "attempt", attempt).WarnContext(ctx, "文档图片识别失败")
 	}
 	return "图片识别失败：已尝试 3 次，未生成描述", nil
 }

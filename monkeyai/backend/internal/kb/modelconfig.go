@@ -139,7 +139,7 @@ func validateKnowledgeModel(in *knowledgeModelInput) error {
 	}
 	base, err := url.Parse(in.BaseURL)
 	if err != nil || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" || (base.Scheme != "https" && base.Scheme != "http") {
-		return resource.Invalid("模型地址无效")
+		return resource.Invalid("模型地址无效").WithCause(err)
 	}
 	if in.ModelID == "" || len(in.BaseURL) > 4096 || len(in.ProxyID) > 256 || len(in.ModelID) > 1024 || len(in.APIKey) > 16384 || strings.ContainsAny(in.APIKey, "\r\n") {
 		return resource.Invalid("模型名称或密钥无效")
@@ -201,7 +201,7 @@ func (s *Service) saveKnowledgeModel(ctx context.Context, in knowledgeModelInput
 	m := model.Model{ID: previous.ID, OwnershipType: "system", ModelID: in.ModelID, BaseURL: in.BaseURL, APIKey: in.APIKey, ProxyID: in.ProxyID, Protocol: model.Protocol(in.Protocol), Kind: model.KindEmbedding, Enabled: true}
 	if s.modelClient != nil {
 		if err := s.modelClient.ValidateConfiguredProxy(ctx, in.ProxyID); err != nil {
-			return nil, resource.Invalid(err.Error())
+			return nil, resource.Invalid(err.Error()).WithCause(err)
 		}
 	}
 	dimension := 0
@@ -215,7 +215,7 @@ func (s *Service) saveKnowledgeModel(ctx context.Context, in knowledgeModelInput
 			dimension, err = s.modelClient.ProbeConfiguredEmbedding(ctx, m)
 		}
 		if err != nil {
-			return nil, resource.Invalid("向量维度探测失败: " + err.Error())
+			return nil, resource.Invalid("向量维度探测失败: " + err.Error()).WithCause(err)
 		}
 	}
 	oldDimension := 0

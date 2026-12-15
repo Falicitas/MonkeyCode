@@ -30,7 +30,7 @@ func (s *Service) Cleanup(ctx context.Context) error {
 		}
 		if err != nil {
 			if err := transaction.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-				slog.Error("回滚事务失败", "module", "videogen", "operation", "Cleanup", "error", err)
+				slog.With("error", err, "module", "videogen").ErrorContext(ctx, "回滚事务失败")
 			}
 			return err
 		}

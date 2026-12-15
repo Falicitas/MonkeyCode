@@ -14,6 +14,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
@@ -29,13 +30,13 @@ func readContentImage(data []byte) (string, string, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	ext := map[string]string{"png": "png", "jpeg": "jpg", "gif": "gif", "webp": "webp", "bmp": "bmp", "tiff": "tiff"}[format]
 	if err != nil || ext == "" || config.Width <= 0 || config.Height <= 0 {
-		return "", "", resource.Invalid("请选择有效的 PNG、JPEG、GIF、WebP、BMP 或 TIFF 图片")
+		return "", "", resource.Invalid("请选择有效的 PNG、JPEG、GIF、WebP、BMP 或 TIFF 图片").WithCause(err)
 	}
 	if int64(config.Width)*int64(config.Height) > 25_000_000 {
 		return "", "", resource.Invalid("图片不能超过 2500 万像素")
 	}
 	if _, _, err = image.Decode(bytes.NewReader(data)); err != nil {
-		return "", "", resource.Invalid("图片文件损坏")
+		return "", "", resource.Invalid("图片文件损坏").WithCause(err)
 	}
 	return strings.TrimPrefix(imageHash(data), "sha256:") + "." + ext, assetMIME(data), nil
 }
@@ -54,7 +55,7 @@ func (s *Service) uploadContentImage(w http.ResponseWriter, r *http.Request, adm
 			defer r.MultipartForm.RemoveAll()
 		}
 		if parseErr != nil || r.MultipartForm == nil {
-			return nil, resource.Invalid("请通过 multipart/form-data 上传不超过 100 MiB 的图片")
+			return nil, resource.Invalid("请通过 multipart/form-data 上传不超过 100 MiB 的图片").WithCause(parseErr)
 		}
 		files := r.MultipartForm.File["file"]
 		if len(files) != 1 || len(r.MultipartForm.File) != 1 {
@@ -87,7 +88,7 @@ func (s *Service) storeContentImage(ctx context.Context, actor, id string, admin
 		return nil, resource.NotFound
 	}
 	if s.storage == nil {
-		return nil, &resource.Error{Status: 503, Code: "storage_unavailable", Message: "知识库图片存储未配置"}
+		return nil, web.Reject(503, "storage_unavailable", "知识库图片存储未配置")
 	}
 	tx, err := s.store.Pool.Begin(ctx)
 	if err != nil {

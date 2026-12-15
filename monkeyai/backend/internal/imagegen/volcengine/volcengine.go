@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/imagegen"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 )
@@ -48,7 +50,7 @@ func (p *Provider) Edit(ctx context.Context, target proxy.Target, req imagegen.P
 func (p *Provider) call(ctx context.Context, target proxy.Target, req imagegen.ProviderRequest) (imagegen.ProviderResult, error) {
 	if _, err := p.Capabilities(target.UpstreamModel); err != nil || req.Count != 1 || req.Mask != nil {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "volcengine", "operation", "call", "error", err)
+			slog.With("error", err, "module", "volcengine").WarnContext(ctx, "调用图片生成服务失败")
 		}
 		return imagegen.ProviderResult{Status: "failed", ErrorCode: "unsupported_image_parameter"}, nil
 	}
@@ -87,6 +89,7 @@ func (p *Provider) call(ctx context.Context, target proxy.Target, req imagegen.P
 		return imagegen.ProviderResult{}, err
 	}
 	if len(response.Data) == 0 {
+		slog.With("event", "upstream.failed", "module", "imagegen", "model_id", target.ModelID, "upstream_status", status, slog.GroupAttrs("", upstream.BusinessAttrs(content, target.APIKey)...)).WarnContext(ctx, "上游未生成图片")
 		return imagegen.ProviderResult{Status: "failed", ErrorCode: "content_rejected"}, nil
 	}
 	images := make([]imagegen.Image, 0, len(response.Data))

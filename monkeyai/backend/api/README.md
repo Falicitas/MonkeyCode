@@ -32,7 +32,7 @@ OpenAPI 源文件按调用方分为 `admin.yaml` 和 `agent.yaml`。管理后台
 
 Agent 与管理资源 API 沿用 `{error: {code, message, references}}`，不新增 `reason`。`code` 是稳定的业务错误分类，供调用方做业务判断；`message` 由服务端完成国际化，可直接展示，不需要客户端再次翻译，也不能匹配其文本判断业务。细分 OAuth 元数据缺失/无效、不支持动态注册、注册被拒绝、Token 响应异常，以及 MCP 超时、DNS、TLS、地址限制、上游认证/权限/限流/服务故障。未识别的内部错误由服务端转换为通用的本地化提示，不透传请求 URL 或上游正文。
 
-`Accept-Language` 支持简体中文和英文（同语种变体归并），缺省或不支持的语言回退 `zh-CN`；响应提供 `Content-Language` 和 `Vary: Accept-Language`。错误文案末尾追加 `[trace_id: <Trace ID>]`，客户端仅展示 message 也能提供链路编号。编号直接采用当前 OTel Trace ID；日志记录同一 `trace_id` 和对应的 `span_id`，并保留既有的 `request_id` 和 `X-Request-ID`。现有 `references` 继续承载各接口约定的恢复字段。
+`Accept-Language` 支持简体中文和英文（同语种变体归并），缺省或不支持的语言回退 `zh-CN`；响应提供 `Content-Language` 和 `Vary: Accept-Language`。错误文案末尾追加 `[trace_id: <Trace ID>]`，客户端仅展示 message 也能提供链路编号。编号直接采用当前 OTel Trace ID；日志记录同一 `trace_id` 和本次请求的 `request_id`，响应头 `X-Request-ID` 返回该请求编号。现有 `references` 继续承载各接口约定的恢复字段。
 
 服务端生成的业务错误统一通过 `internal/web` 构造和渲染，i18n 词表与语言协商位于其内部；普通资源、认证、设备、设计资源、模型、设置、审计、计费及统计共用该运行时。OAuth 的 `error_description`、MCP JSON-RPC 和设备消息帧保留原协议结构。服务生成的模型/媒体网关错误及 404、405、未提交响应前的 500 错误也统一接入。
 

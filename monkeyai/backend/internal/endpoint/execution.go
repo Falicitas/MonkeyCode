@@ -1,5 +1,5 @@
 // [INPUT]: 依赖 PostgreSQL 设备记录、OAuth 设备授权与审计事件。
-// [OUTPUT]: 提供执行设备状态读取、登记、身份核验与撤销。
+// [OUTPUT]: 提供执行设备状态读取、登记、身份核验与撤销；上报身份拒绝原因只写入响应日志。
 // [POS]: endpoint 的执行设备持久化入口，为 relay 提供登记版本、授权版本和租约代次。
 // [PROTOCOL]: 变更时更新此头部，然后检查 guidelines.md
 package endpoint
@@ -20,7 +20,8 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/endpoint/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -85,7 +86,7 @@ func executionState(row sqlc.Endpoint) ExecutionState {
 		RegistrationVersion: row.RegistrationVersion, GrantVersion: row.GrantVersion, LeaseEpoch: row.LeaseEpoch,
 		LastSeenAt: row.LastSeenAt, RuntimeVersion: row.RuntimeVersion, EngineVersion: row.EngineVersion}
 	if err := json.Unmarshal(row.ExecutionProtocols, &out.Protocols); err != nil {
-		slog.Error("解析数据失败", "module", "endpoint", "operation", "executionState", "error", err)
+		slog.With("error", err, "module", "endpoint").Error("解析数据失败")
 	}
 	if row.Alias != nil {
 		out.DisplayName = *row.Alias
@@ -108,7 +109,7 @@ func executionFailure(status int, code string) error {
 		"device_not_found": "设备不存在", "device_revoked": "远程访问已撤销",
 		"device_registration_conflict": "设备公钥或授权绑定冲突", "device_registration_changed": "设备登记版本已变化，请重新证明",
 	}
-	return &resource.Error{Status: status, Code: code, Message: messages[code]}
+	return web.Reject(status, code, messages[code])
 }
 
 func (e *Execution) Snapshot(ctx context.Context, userID string, executeOnly bool) ([]ExecutionState, error) {
@@ -181,7 +182,7 @@ func (e *Execution) Enroll(ctx context.Context, p identity.Principal, in Enrollm
 	if err != nil {
 		return ExecutionState{}, err
 	}
-	defer rollback(context.WithoutCancel(ctx), tx, p.UserID, "execution_enroll")
+	defer rollback(context.WithoutCancel(ctx), tx, p.UserID)
 	q := sqlc.New(tx)
 	if _, err := q.LockUser(ctx, p.UserID); err != nil {
 		return ExecutionState{}, err
@@ -289,7 +290,9 @@ func (e *Execution) AuthenticateHost(ctx context.Context, tx pgx.Tx, p identity.
 			return false, executionFailure(http.StatusForbidden, "permission_denied")
 		}
 		if p.MachineID == "" {
-			return false, &resource.Error{Status: http.StatusForbidden, Code: "device_identity_required", Message: "需要先证明本机身份"}
+			logging.Bind(ctx, slog.String("phase", "authenticate_host"))
+			logging.ResponseDetail(ctx, "当前授权未绑定机器标识", nil)
+			return false, web.Reject(http.StatusForbidden, "device_identity_required", "需要先证明本机身份")
 		}
 		scope = "session:report"
 	}
@@ -310,10 +313,22 @@ func (e *Execution) AuthenticateHost(ctx context.Context, tx pgx.Tx, p identity.
 	if !verified && row.KeyID == nil {
 		return false, nil
 	}
-	if p.MachineID != machineID || row.KeyID == nil || p.KeyID != *row.KeyID {
-		return false, &resource.Error{Status: http.StatusForbidden, Code: "device_identity_required", Message: "已验证设备不能使用自报身份上报"}
+	var reason string
+	switch {
+	case p.MachineID == "" && machineID != "":
+		reason = "已登记密钥的设备不允许仅凭自报机器标识上报"
+	case p.MachineID != machineID:
+		reason = "授权绑定的机器标识与上报机器不一致"
+	case row.KeyID == nil:
+		reason = "设备未登记执行密钥"
+	case p.KeyID != *row.KeyID:
+		reason = "授权绑定的密钥与设备登记密钥不一致"
+	default:
+		return true, nil
 	}
-	return true, nil
+	logging.Bind(ctx, slog.String("phase", "authenticate_host"))
+	logging.ResponseDetail(ctx, reason, nil)
+	return false, web.Reject(http.StatusForbidden, "device_identity_required", "已验证设备不能使用自报身份上报")
 }
 
 func (e *Execution) Revoke(ctx context.Context, p identity.Principal, machineID string) (ExecutionState, error) {
@@ -324,7 +339,7 @@ func (e *Execution) Revoke(ctx context.Context, p identity.Principal, machineID 
 	if err != nil {
 		return ExecutionState{}, err
 	}
-	defer rollback(context.WithoutCancel(ctx), tx, p.UserID, "execution_revoke")
+	defer rollback(context.WithoutCancel(ctx), tx, p.UserID)
 	q := sqlc.New(tx)
 	if _, err := q.LockUser(ctx, p.UserID); err != nil {
 		return ExecutionState{}, err

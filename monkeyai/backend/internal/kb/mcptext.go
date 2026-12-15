@@ -2,8 +2,10 @@ package kb
 
 import (
 	"context"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"strings"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 )
 
 const mcpTextPageDefault = 4000
@@ -40,7 +42,7 @@ func (s *Service) readMCPDocument(ctx context.Context, actor string, arguments m
 		return nil, resource.Invalid("offset 必须非负，limit 必须为 1 到 16000")
 	}
 	if input.Offset > 0 && input.ExpectedRevision == 0 {
-		return nil, &resource.Error{Status: 428, Code: "precondition_required", Message: "继续读取须提供首页返回的 revision，避免拼接不同版本"}
+		return nil, web.Reject(428, "precondition_required", "继续读取须提供首页返回的 revision，避免拼接不同版本")
 	}
 	item, err := s.GetAccessibleDocumentInKB(ctx, actor, input.KbID, input.DocumentID)
 	if err != nil {

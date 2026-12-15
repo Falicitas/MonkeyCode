@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 )
 
 const mcpAvatarRequestLimit = (avatarUploadLimit+2)/3*4 + (1 << 20)
@@ -18,7 +19,7 @@ const mcpAvatarRequestLimit = (avatarUploadLimit+2)/3*4 + (1 << 20)
 func decodeMCPArguments(arguments map[string]any, target any) error {
 	data, err := json.Marshal(arguments)
 	if err != nil {
-		return resource.Invalid("工具参数无效")
+		return resource.Invalid("工具参数无效").WithCause(err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -27,7 +28,7 @@ func decodeMCPArguments(arguments map[string]any, target any) error {
 		if errors.As(err, &detail) {
 			return detail
 		}
-		return resource.Invalid("工具参数无效")
+		return resource.Invalid("工具参数无效").WithCause(err)
 	}
 	return nil
 }
@@ -52,7 +53,7 @@ func (s *Service) updateMCPKnowledgeBase(ctx context.Context, actor string, argu
 		return nil, resource.Invalid("kb_id 必填")
 	}
 	if input.ExpectedRevision <= 0 {
-		return nil, &resource.Error{Status: 428, Code: "precondition_required", Message: "请先读取知识库并提供 expected_revision"}
+		return nil, web.Reject(428, "precondition_required", "请先读取知识库并提供 expected_revision")
 	}
 	metadata := resource.Object{}
 	if input.Name != nil {
@@ -74,7 +75,7 @@ func (s *Service) updateMCPKnowledgeBase(ctx context.Context, actor string, argu
 	if input.FusionConfig != nil {
 		var config map[string]any
 		if err := json.Unmarshal(input.FusionConfig, &config); err != nil || config == nil {
-			return nil, resource.Invalid("fusion_config 必须为对象")
+			return nil, resource.Invalid("fusion_config 必须为对象").WithCause(err)
 		}
 		metadata["fusion_config"] = config
 	}
@@ -85,7 +86,7 @@ func (s *Service) updateMCPKnowledgeBase(ctx context.Context, actor string, argu
 		}
 		data, err := base64.StdEncoding.Strict().DecodeString(*input.AvatarBase64)
 		if err != nil {
-			return nil, resource.Invalid("图标必须为标准 Base64 编码，不包含 data URL 前缀")
+			return nil, resource.Invalid("图标必须为标准 Base64 编码，不包含 data URL 前缀").WithCause(err)
 		}
 		avatar, err = readAvatar(data)
 		if err != nil {

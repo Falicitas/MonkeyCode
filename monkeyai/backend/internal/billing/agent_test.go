@@ -114,7 +114,7 @@ func TestAgentBilling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rollback(ctx, tx, "test_agent_entries", "")
+	defer rollback(ctx, tx, "")
 	for _, entry := range []struct{ account, kind, category, item, delta, mode string }{
 		{a.String("id"), "refund", "model", "模型退款", "0.48", "local"},
 		{a.String("id"), "charge", "tool", "工具调用", "-2.5", "remote"},

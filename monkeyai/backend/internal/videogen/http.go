@@ -8,11 +8,14 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"mime"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 )
 
 const (
@@ -52,14 +55,14 @@ func providerURL(base, endpoint string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "videogen", "operation", "providerURL", "error", err)
+			slog.With("module", "videogen", slog.GroupAttrs("", upstream.TransportAttrs(err, base)...)).Warn("解析视频服务地址失败")
 		}
 		return "", errUpstreamURL
 	}
 	suffix, err := url.Parse(endpoint)
 	if err != nil || suffix.IsAbs() || suffix.Host != "" || suffix.User != nil || suffix.Fragment != "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "videogen", "operation", "providerURL", "error", err)
+			slog.With("module", "videogen", slog.GroupAttrs("", upstream.TransportAttrs(err, endpoint)...)).Warn("解析视频服务地址失败")
 		}
 		return "", errUpstreamEndpoint
 	}
@@ -78,7 +81,7 @@ func providerJSON(ctx context.Context, client *http.Client, method, base, endpoi
 		encoded, err := json.Marshal(payload)
 		if err != nil || len(encoded) > 40<<20 {
 			if err != nil {
-				slog.WarnContext(ctx, "操作失败", "module", "videogen", "operation", "providerJSON", "error", err)
+				slog.With("error", err, "module", "videogen").WarnContext(ctx, "处理视频服务响应失败")
 			}
 			return nil, 0, errors.New("视频上游请求超过大小限制")
 		}
@@ -98,13 +101,20 @@ func providerJSON(ctx context.Context, client *http.Client, method, base, endpoi
 	}
 	defer func() {
 		if err := response.Body.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "videogen", "operation", "providerJSON", "error", err)
+			slog.With("error", err, "module", "videogen").ErrorContext(ctx, "关闭资源失败")
 		}
 	}()
 	content, err := io.ReadAll(io.LimitReader(response.Body, maxProviderResponse+1))
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		attrs := upstream.BodyAttrs(content, apiKey)
+		if id := response.Header.Get("X-Request-ID"); id != "" {
+			attrs = append(attrs, slog.String("upstream_request_id", id))
+		}
+		slog.With("event", "upstream.failed", "module", "videogen", "upstream_status", response.StatusCode, slog.GroupAttrs("", attrs...)).WarnContext(ctx, "视频上游请求失败")
+	}
 	if err != nil || len(content) > maxProviderResponse {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "videogen", "operation", "providerJSON", "error", err)
+			slog.With("error", err, "module", "videogen").WarnContext(ctx, "处理视频服务响应失败")
 		}
 		return nil, 0, errors.New("视频上游响应过大或读取失败")
 	}
@@ -136,7 +146,7 @@ func providerMedia(ctx context.Context, client *http.Client, address string) (io
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "videogen", "operation", "providerMedia", "error", err)
+			slog.With("module", "videogen", slog.GroupAttrs("", upstream.TransportAttrs(err, address)...)).WarnContext(ctx, "获取视频媒体失败")
 		}
 		return nil, 0, errOutputURL
 	}
@@ -152,6 +162,14 @@ func providerMedia(ctx context.Context, client *http.Client, address string) (io
 	var invalid diagnosticError
 	switch {
 	case response.StatusCode != http.StatusOK:
+		mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+		if response.StatusCode >= 400 && (strings.HasPrefix(mediaType, "text/") || mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")) {
+			if slog.Default().Enabled(ctx, slog.LevelWarn) {
+				slog.With("event", "upstream.failed", "module", "videogen", upstream.Response(ctx, response, upstream.BodyAttrs, address)).WarnContext(ctx, "视频输出下载失败")
+			}
+		} else {
+			slog.With("event", "upstream.failed", "module", "videogen", "upstream_status", response.StatusCode, slog.String("upstream_content_type", mediaType), slog.Int64("expected_bytes", response.ContentLength), slog.String("upstream_request_id", response.Header.Get("X-Request-ID"))).WarnContext(ctx, "视频输出下载失败")
+		}
 		invalid = diagnosticError{code: "video_output_http_error", message: "生成视频响应状态异常"}
 	case response.ContentLength > maxOutputBytes:
 		invalid = errOutputTooLarge
@@ -160,7 +178,7 @@ func providerMedia(ctx context.Context, client *http.Client, address string) (io
 	}
 	if invalid.code != "" {
 		if err := response.Body.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "videogen", "operation", "providerMedia", "error", err)
+			slog.With("error", err, "module", "videogen").ErrorContext(ctx, "关闭资源失败")
 		}
 		return nil, 0, &mediaResponseError{diagnosticError: invalid, status: response.StatusCode, expected: response.ContentLength}
 	}

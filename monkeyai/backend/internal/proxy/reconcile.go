@@ -1,9 +1,8 @@
 package proxy
 
 import (
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
-
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
 )
 
 type ResponseReconciliationState string
@@ -86,12 +87,15 @@ func (r *ResponseReconciler) Reconcile(ctx context.Context, target Target, respo
 	}
 	defer func() {
 		if closeErr := response.Body.Close(); closeErr != nil && ctx.Err() == nil && !errors.Is(closeErr, context.Canceled) && !errors.Is(closeErr, io.ErrClosedPipe) {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "proxy.operation.warn", "关闭上游对账响应失败", "module", "proxy", "operation", "Reconcile", "model_id", target.ModelID, "operation", "close_reconciliation_response", "error_type", fmt.Sprintf("%T", closeErr), "error", closeErr)
+			slog.With("error", closeErr, "module", "proxy", "model_id", target.ModelID).WarnContext(ctx, "关闭上游对账响应失败")
 		}
 	}()
 
 	defer func() { result.UpstreamStatus = response.StatusCode }()
 	if response.StatusCode != http.StatusOK {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "proxy", upstream.Response(ctx, response, upstream.BodyAttrs, target.APIKey)).WarnContext(ctx, "模型对账请求失败")
+		}
 		switch response.StatusCode {
 		case http.StatusNotFound, http.StatusConflict, http.StatusTooEarly, http.StatusTooManyRequests:
 			return ResponseReconciliation{State: ResponseReconciliationPending, Reason: "upstream_http_error"}, nil
@@ -120,6 +124,21 @@ func (r *ResponseReconciler) Reconcile(ctx context.Context, target Target, respo
 	}
 	if stored.Status == "queued" || stored.Status == "in_progress" {
 		return ResponseReconciliation{State: ResponseReconciliationPending, Reason: "response_pending"}, nil
+	}
+	if stored.Status == "failed" || stored.ID == "" {
+		// 无 id 时用量解析按事件信封处理；仅为诊断识别顶层失败，不改变对账判定。
+		var failure struct {
+			Status   string
+			Response json.RawMessage
+		}
+		if err := json.Unmarshal(body, &failure); err != nil {
+			slog.With("event", "upstream.failed", "module", "proxy", "upstream_status", response.StatusCode, slog.Any("error", err)).WarnContext(ctx, "模型对账请求失败")
+		} else if stored.Status == "failed" || failure.Status == "failed" {
+			if len(failure.Response) > 0 && failure.Status != "failed" {
+				body = failure.Response
+			}
+			slog.With("event", "upstream.failed", "module", "proxy", "upstream_status", response.StatusCode, slog.GroupAttrs("", upstream.BusinessAttrs(body, target.APIKey)...)).WarnContext(ctx, "模型对账请求失败")
+		}
 	}
 	if stored.Usage == nil || !stored.Usage.inputKnown || !stored.Usage.outputKnown {
 		return ResponseReconciliation{State: ResponseReconciliationUnsupported, Reason: "usage_missing"}, nil

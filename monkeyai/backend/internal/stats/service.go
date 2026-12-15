@@ -3,11 +3,11 @@ package stats
 import (
 	"context"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/go-chi/chi/v5"
@@ -71,9 +71,9 @@ func (s *Service) RegisterAdmin(r chi.Router, get memberscope.Get) {
 	r.Get("/statistics/session-reporting/clients/overview", s.reportingClientsOverview)
 }
 
-func rollbackStats(ctx context.Context, tx pgx.Tx, operation string) {
+func rollbackStats(ctx context.Context, tx pgx.Tx) {
 	if err := tx.Rollback(context.WithoutCancel(ctx)); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "stats.operation.error", "回滚统计查询事务失败", "module", "stats", "operation", "rollbackStats", "operation", operation, "error", err)
+		slog.With("error", err, "module", "stats").ErrorContext(ctx, "回滚统计查询事务失败")
 	}
 }
 
@@ -91,7 +91,7 @@ func (s *Service) read(query func(context.Context, pgx.Tx, window) (resource.Obj
 			resource.Fail(r.Context(), w, err)
 			return
 		}
-		defer func() { rollbackStats(ctx, tx, "read") }()
+		defer func() { rollbackStats(ctx, tx) }()
 		out, err := query(ctx, tx, period)
 		if err != nil {
 			resource.Fail(r.Context(), w, err)

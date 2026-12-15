@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"net/http"
 
@@ -24,13 +23,13 @@ func (s *Service) CreateUser(ctx context.Context, userID string, input UserInput
 	}
 	item.OwnershipType = "user"
 	if err := s.applyEmbeddingDimension(ctx, &item); err != nil {
-		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error())
+		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error()).WithCause(err)
 	}
 	if err := s.validateImageCapability(item); err != nil {
-		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error())
+		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error()).WithCause(err)
 	}
 	if err := s.validateVideoCapability(item); err != nil {
-		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error())
+		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error()).WithCause(err)
 	}
 	item.OwnerUserID = userID
 	item.Enabled = true
@@ -59,10 +58,10 @@ func (s *Service) UpdateUser(ctx context.Context, id, userID string, input UserI
 		return Model{}, err
 	}
 	if err := s.validateImageCapability(item); err != nil {
-		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error())
+		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error()).WithCause(err)
 	}
 	if err := s.validateVideoCapability(item); err != nil {
-		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error())
+		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error()).WithCause(err)
 	}
 	item.ID = id
 	item.OwnershipType = "user"
@@ -77,7 +76,7 @@ func (s *Service) UpdateUser(ctx context.Context, id, userID string, input UserI
 		item.APIKey = existing.APIKey
 	}
 	if err := s.prepareEmbeddingUpdate(existing, &item); err != nil {
-		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error())
+		return Model{}, resource.InvalidCode("model_capability_invalid", err.Error()).WithCause(err)
 	}
 	return s.repository.UpdateUser(ctx, item)
 }
@@ -93,7 +92,7 @@ func userModelFromInput(input UserInput) (Model, error) {
 		CreditMultiplier: 1, TagIDs: input.TagIDs,
 	})
 	if err != nil {
-		return Model{}, resource.InvalidCode("model_config_invalid", err.Error())
+		return Model{}, resource.InvalidCode("model_config_invalid", err.Error()).WithCause(err)
 	}
 	return item, nil
 }
@@ -121,7 +120,7 @@ func (s *Service) RegisterAgent(router chi.Router) {
 			"total_count": len(items), "page": page, "page_size": size,
 			"model_gateway": map[string]string{"base_url": s.gatewayURL, "authentication": "api_key"},
 		}); err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "model.operation.error", "写入模型目录缓存响应失败", "module", "model", "operation", "RegisterAgent", "user_id", user.ID, "error", err)
+			slog.With("error", err, "module", "model", "user_id", user.ID).ErrorContext(r.Context(), "写入模型目录缓存响应失败")
 		}
 	})
 	router.Get("/models/tags", func(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +135,7 @@ func (s *Service) RegisterAgent(router chi.Router) {
 			rows = append(rows, resource.Object{"tags": item.Tags})
 		}
 		if err := httpapi.CachedJSON(w, r, map[string]any{"tags": resource.CollectTags(rows)}); err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "model.operation.error", "写入模型标签缓存响应失败", "module", "model", "operation", "RegisterAgent", "user_id", user.ID, "error", err)
+			slog.With("error", err, "module", "model", "user_id", user.ID).ErrorContext(r.Context(), "写入模型标签缓存响应失败")
 		}
 	})
 	router.Get("/models/{modelID}", func(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +146,7 @@ func (s *Service) RegisterAgent(router chi.Router) {
 			return
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
-		modelJSON(w, http.StatusOK, item)
+		modelJSON(r.Context(), w, http.StatusOK, item)
 	})
 	save := func(w http.ResponseWriter, r *http.Request) {
 		var body json.RawMessage
@@ -172,7 +171,7 @@ func (s *Service) RegisterAgent(router chi.Router) {
 		} else {
 			var input UserInput
 			if err = json.Unmarshal(body, &input); err != nil {
-				userModelError(r.Context(), w, resource.Invalid("模型参数格式无效"))
+				userModelError(r.Context(), w, resource.Invalid("模型参数格式无效").WithCause(err))
 				return
 			}
 			if r.Method == http.MethodPost {
@@ -186,7 +185,7 @@ func (s *Service) RegisterAgent(router chi.Router) {
 			userModelError(r.Context(), w, err)
 			return
 		}
-		modelJSON(w, status, presentModel(item))
+		modelJSON(r.Context(), w, status, presentModel(item))
 	}
 	router.Post("/models", save)
 	router.Put("/models/{modelID}", save)

@@ -31,7 +31,7 @@ func (s *Service) runActivityPartitions(ctx context.Context) {
 				cancel()
 				if err != nil {
 					if ctx.Err() == nil {
-						slog.ErrorContext(ctx, "预建交易/调用周分区失败，将重试", "table", name, "error", err)
+						slog.With("error", err, "table", name).ErrorContext(ctx, "预建交易/调用周分区失败，将重试")
 					}
 				} else if ready {
 					checks[name] = s.now().Add(24 * time.Hour)
@@ -42,7 +42,7 @@ func (s *Service) runActivityPartitions(ctx context.Context) {
 			cancel()
 			if err != nil {
 				if ctx.Err() == nil {
-					slog.ErrorContext(ctx, "回填交易/调用周分区失败，保留原表并重试", "table", name, "error", err)
+					slog.With("error", err, "table", name).ErrorContext(ctx, "回填交易/调用周分区失败，保留原表并重试")
 				}
 				continue
 			}
@@ -53,9 +53,9 @@ func (s *Service) runActivityPartitions(ctx context.Context) {
 				ready, err := query.CutoverActivity(c, name)
 				cancel()
 				if err != nil && ctx.Err() == nil {
-					slog.ErrorContext(ctx, "切换交易/调用周分区失败，保留原表并重试", "table", name, "error", err)
+					slog.With("error", err, "table", name).ErrorContext(ctx, "切换交易/调用周分区失败，保留原表并重试")
 				} else if ready {
-					slog.InfoContext(ctx, "交易/调用周分区回填校验及切换完成，保留旧表镜像", "table", name)
+					slog.With("table", name).InfoContext(ctx, "交易/调用周分区回填校验及切换完成，保留旧表镜像")
 					delay = 10 * time.Millisecond
 				}
 			}
@@ -70,10 +70,10 @@ func (s *Service) runActivityPartitions(ctx context.Context) {
 				var pgErr *pgconn.PgError
 				if errors.As(err, &pgErr) && pgErr.Code == "54000" {
 					nextStatsCheck = s.now().Add(24 * time.Hour)
-					slog.WarnContext(ctx, "模型统计默认分区超限，暂停自动搬迁，请安排维护窗口", "error", err)
+					slog.With("error", err).WarnContext(ctx, "模型统计默认分区超限，暂停自动搬迁，请安排维护窗口")
 				} else {
 					nextStatsCheck = s.now().Add(time.Minute)
-					slog.ErrorContext(ctx, "预建模型统计月分区失败，将重试", "error", err)
+					slog.With("error", err).ErrorContext(ctx, "预建模型统计月分区失败，将重试")
 				}
 			}
 		}

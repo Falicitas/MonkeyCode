@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/imagegen"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 )
@@ -33,7 +35,7 @@ func (p *Provider) Generate(ctx context.Context, target proxy.Target, req imageg
 	cap, err := p.Capabilities(target.UpstreamModel)
 	if err != nil || !slices.Contains(cap.Qualities, req.Quality) || !slices.Contains(cap.AspectRatios, req.AspectRatio) || len(req.Images) != 0 {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "xai", "operation", "Generate", "error", err)
+			slog.With("error", err, "module", "xai").WarnContext(ctx, "生成图片失败")
 		}
 		return imagegen.ProviderResult{Status: "failed", ErrorCode: "unsupported_image_parameter"}, nil
 	}
@@ -49,7 +51,7 @@ func (p *Provider) Edit(ctx context.Context, target proxy.Target, req imagegen.P
 	if err != nil || !slices.Contains(cap.Qualities, req.Quality) || !slices.Contains(cap.AspectRatios, req.AspectRatio) ||
 		len(req.Images) == 0 || len(req.Images) > cap.MaxReferences || req.Mask != nil {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "xai", "operation", "Edit", "error", err)
+			slog.With("error", err, "module", "xai").WarnContext(ctx, "编辑图片失败")
 		}
 		return imagegen.ProviderResult{Status: "failed", ErrorCode: "invalid_reference_image"}, nil
 	}
@@ -96,6 +98,7 @@ func (p *Provider) call(ctx context.Context, target proxy.Target, endpoint strin
 		return imagegen.ProviderResult{}, err
 	}
 	if len(response.Data) == 0 {
+		slog.With("event", "upstream.failed", "module", "imagegen", "model_id", target.ModelID, "upstream_status", status, slog.GroupAttrs("", upstream.BusinessAttrs(content, target.APIKey)...)).WarnContext(ctx, "上游未生成图片")
 		return imagegen.ProviderResult{Status: "failed", ErrorCode: "content_rejected"}, nil
 	}
 	images := make([]imagegen.Image, 0, len(response.Data))

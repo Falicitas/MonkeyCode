@@ -134,6 +134,23 @@ migrations/<唯一版本>_<feature>_*.sql
 - 短函数如果封装了明确业务规则仍应保留；判断标准是有没有独立业务语义，而不是代码行数。
 - 手写 Go 文件使用简短的连续小写名称，优先通过包边界消除冗长命名；下划线保留给 `_test.go`、GOOS/GOARCH 构建后缀及生成工具要求的文件名。
 
+## 错误处理与排障
+
+**对外可以返回稳定的业务码和通用提示，对内必须保留原始错误。** 例如，生图任务的 `upstream_rejected` 只说明上游返回了 4xx。用 `image.job.completed` 中的 `job_id` 查找同一任务的 `upstream.failed`，再看 `upstream_status` 和 `error`，才能区分参数错误、鉴权失败和限流。
+
+```go
+slog.With("error", err).WarnContext(ctx, "业务错误消息")
+```
+
+- 在业务调用点直接使用标准库或注入的 logger。`msg` 写业务消息，`error` 直接保留底层原文。已有上下文时使用对应级别的 `XxxContext`，`request_id` 和 `trace_id` 由日志处理器自动注入，不手填。
+- Go 错误直接返回或用 `%w` 包装。转换为 `web.Error` 或其别名 `resource.Error` 必须用 `WithCause(err)`，例如 `web.Internal("internal_error").WithCause(err)`。纯业务拒绝没有下层异常时，用 `web.Reject` 保留具体判定条件。重试、降级或异步收尾后上层无法取得原始错误时，在该处记录原因。
+- 运行日志默认使用 `key=value` 文本格式。设置 `MONKEYAI_LOG_FORMAT=json` 或传入 `--log-format=json` 可改用 JSON。命令行优先，修改格式需重启。
+- 运行时调级使用共享的 `slog.LevelVar`。私有版宿主支持 `monkeyai-server log-level get`、`monkeyai-server log-level set debug` 和 `monkeyai-server log-level reset`；既有派生 logger 立即生效，无需重新初始化服务。
+- HTTP 非 2xx、HTTP 200 中的业务失败、SSE、JSON-RPC 和异步任务失败都要记录可用的上游状态、错误码、原始描述和上游请求 ID。用 `request_id`、`job_id` 或 `transaction_id` 关联同一次调用。
+- Logger 不解析内容、不脱敏，也不提供备用输出。调用方在记录前排除凭证，不要打印请求正文、认证头、令牌响应或成功生成的内容。限量采集上游错误正文，超限标记 `upstream_body_truncated`；读取或解析失败时保留对应错误。
+
+修改错误处理路径时，用生产日志处理器验证默认 WARN 级别下的最终 JSON。字段和配置见[后端运行日志](docs/logging.md)，提交前检查项见 [AGENTS.md](AGENTS.md#错误处理与日志)。
+
 ## 本地启动
 
 启动前提供 PostgreSQL 连接地址，以及 `MONKEYAI_S3_ENDPOINT`、`MONKEYAI_S3_ACCESS_KEY` 和 `MONKEYAI_S3_SECRET_KEY`。服务在启动流程中检查并按需创建资源 Bucket，初始化限时 1 分钟，失败则退出；凭据需具备 Bucket 访问权限及首次建桶所需的 `s3:CreateBucket` 权限（详见上层 README）：
@@ -143,7 +160,7 @@ export MONKEYAI_DATABASE_URL='postgres://monkeyai:password@127.0.0.1:5432/monkey
 go run ./cmd/server
 ```
 
-可选环境变量为 `MONKEYAI_HTTP_ADDR`、`MONKEYAI_PPROF_ADDR`、`MONKEYAI_SHUTDOWN_TIMEOUT`、`MONKEYAI_LOG_LEVEL` 和 `MONKEYAI_PUBLIC_URL`，对应命令行参数可通过 `go run ./cmd/server -h` 查看。安全日志、请求关联、去重参数、计数及容器日志轮转见[运行日志说明](docs/logging.md)，验证范围和性能数据见[验收记录](docs/logging-validation.md)。`MONKEYAI_PUBLIC_URL` 是管理页面和 API 共用的对外访问地址，统一用于 OAuth 回调、元数据和登录后的页面跳转，默认 `http://localhost:8080`，支持公网和内网 HTTP(S) 根地址。
+可选环境变量为 `MONKEYAI_HTTP_ADDR`、`MONKEYAI_PPROF_ADDR`、`MONKEYAI_SHUTDOWN_TIMEOUT`、`MONKEYAI_LOG_LEVEL`、`MONKEYAI_LOG_FORMAT` 和 `MONKEYAI_PUBLIC_URL`，对应命令行参数可通过 `go run ./cmd/server -h` 查看。日志级别、请求关联、上游诊断及容器日志轮转见[运行日志说明](docs/logging.md)，验证范围和性能数据见[验收记录](docs/logging-validation.md)。`MONKEYAI_PUBLIC_URL` 是管理页面和 API 共用的对外访问地址，统一用于 OAuth 回调、元数据和登录后的页面跳转，默认 `http://localhost:8080`，支持公网和内网 HTTP(S) 根地址。
 
 前后端分别启动时，将后端的 `MONKEYAI_PUBLIC_URL` 设置为浏览器访问的 Vite 地址，例如 `http://localhost:5173`。Vite 将 `/api`、`/oauth`、`/mcp`、`/v1` 和 OAuth 元数据请求代理到后端；后端实际监听地址仍由 `MONKEYAI_HTTP_ADDR` 配置，开发代理目标由 `MONKEYAI_DEV_BACKEND_URL` 配置，默认 `http://localhost:8080`。
 
@@ -215,7 +232,7 @@ MONKEYAI_RUNTIME_SIGNING_KEY_FILE=/run/secrets/runtime-access.pem
 
 本人会话目录位于 GET `/api/v1/sessions` 和 `/api/v1/sessions/{id}`，要求 session:read 并遵循会话上报策略；stats 级不返回标题。仅认证宿主摘要进入目录，离线、旧 boot/epoch 或实时报告超时标记 stale。`session_index` 能力随策略动态发布。
 
-[Nginx 配置](../web/nginx/app.conf) 已增加所需 Upgrade 和流式转发，文件及目标代理入口关闭 access/error 原始路径日志，业务诊断使用后端脱敏路由模板。共享文件 origin 强制下载；HTTP 执行预览需额外配置独立泛域名与证书：
+[Nginx 配置](../web/nginx/app.conf) 已增加所需 Upgrade 和流式转发，文件及目标代理入口关闭 access/error 原始路径日志。后端运行日志用 `path` 记录实际请求路径，不含查询参数，并遮盖中转路径里的授权凭证。共享文件 origin 强制下载；HTTP 执行预览需额外配置独立泛域名与证书：
 
 ```text
 MONKEYAI_RUNTIME_PREVIEW_ORIGIN_TEMPLATE=https://{artifact}.preview.example.net

@@ -44,9 +44,9 @@ func (s *Service) Upload(ctx context.Context, userID string, data []byte) (Input
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > maxInputPixels {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "videogen", "operation", "Upload", "error", err)
+			slog.With("error", err, "module", "videogen").WarnContext(ctx, "上传视频素材失败")
 		}
-		return InputFile{}, resource.Invalid("视频参考图像素无效")
+		return InputFile{}, resource.Invalid("视频参考图像素无效").WithCause(err)
 	}
 	mime := ""
 	switch format {
@@ -73,7 +73,7 @@ func (s *Service) Upload(ctx context.Context, userID string, data []byte) (Input
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := s.storage.Delete(cleanup, key); err != nil {
-			slog.Error("清理存储对象失败", "module", "videogen", "operation", "Upload", "error", err)
+			slog.With("error", err, "module", "videogen").ErrorContext(ctx, "清理存储对象失败")
 		}
 		return InputFile{}, err
 	}
@@ -107,13 +107,13 @@ func (s *Service) loadInput(ctx context.Context, userID string, ref Reference, s
 	}
 	defer func() {
 		if err := body.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "videogen", "operation", "loadInput", "error", err)
+			slog.With("error", err, "module", "videogen").ErrorContext(ctx, "关闭资源失败")
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(body, maxInputBytes+1))
 	if err != nil || len(data) != int(row.ByteSize) {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "videogen", "operation", "loadInput", "error", err)
+			slog.With("error", err, "module", "videogen").WarnContext(ctx, "加载视频输入失败")
 		}
 		return Reference{}, errors.New("参考图读取或大小校验失败")
 	}

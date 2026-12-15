@@ -1,27 +1,44 @@
 package model
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 type auditRepo struct {
 	Repository
 	item Model
+	err  error
 }
 
 func (r *auditRepo) Get(_ context.Context, id string) (Model, error) {
 	if id != r.item.ID {
 		return Model{}, ErrNotFound
 	}
-	return r.item, nil
+	return r.item, r.err
 }
+
+func TestAuditModelLookupPreservesCause(t *testing.T) {
+	cause := errors.New("database unavailable")
+	s := NewService(&auditRepo{item: Model{ID: "selected"}, err: cause})
+	_, err := s.AuditText(t.Context(), "selected", "policy", "正文")
+	var failure *web.Error
+	if !errors.As(err, &failure) || failure.Status != 500 || failure.Code != "internal_error" || !errors.Is(err, cause) || strings.Contains(err.Error(), cause.Error()) {
+		t.Fatalf("读取审核模型失败时应保留内部原因且不改变对外错误：%v", err)
+	}
+}
+
 func TestAuditTextProtocols(t *testing.T) {
 	for _, tc := range []struct {
 		proto       Protocol
@@ -91,6 +108,51 @@ func TestAuditTextProtocols(t *testing.T) {
 		})
 	}
 }
+func TestAuditFailureLogIncludesTerminationCause(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	for _, tc := range []struct{ body, reason string }{
+		{`{"choices":[{"finish_reason":"length","message":{"content":"private-result"}}]}`, `"finish_reason":"length"`},
+		{`{"choices":[{"finish_reason":"stop","message":{"refusal":"拒绝执行 provider-secret","content":"private-result"}}]}`, "拒绝执行"},
+		{`{"message":"模型忙碌","code":"overloaded"}`, "模型忙碌"},
+		{`{"choices":[{"finish_reason":"stop","message":{}}]}`, "模型响应缺少合法文本内容"},
+	} {
+		logs.Reset()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) }))
+		s := NewService(&auditRepo{item: Model{ID: "audit", ModelID: "upstream", Kind: KindText, Enabled: true, OwnershipType: "system", Protocol: ProtocolOpenAIChat, BaseURL: server.URL, APIKey: "provider-secret"}})
+		_, err := s.AuditText(t.Context(), "audit", "policy", "正文")
+		server.Close()
+		var e *web.Error
+		if !errors.As(err, &e) || e.Code != "audit_invalid_result" || e.Message != "" || !strings.Contains(logs.String(), tc.reason) || strings.Contains(logs.String(), "private-result") || strings.Contains(logs.String(), "provider-secret") {
+			t.Fatalf("审核错误=%v 日志=%s", err, logs.String())
+		}
+	}
+}
+
+func TestAuditUnexpectedSuccessOmitsResult(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-ID", "audit-201")
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"private-result"}}]}`)
+	}))
+	defer server.Close()
+	s := NewService(&auditRepo{item: Model{ID: "audit", ModelID: "upstream", Kind: KindText, Enabled: true, OwnershipType: "system", Protocol: ProtocolOpenAIChat, BaseURL: server.URL, APIKey: "provider-secret"}})
+	_, err := s.AuditText(t.Context(), "audit", "policy", "正文")
+	var e *web.Error
+	if !errors.As(err, &e) || e.Code != "audit_upstream_failed" || e.Status != http.StatusBadGateway {
+		t.Fatalf("非预期状态改变了审核结果：%v", err)
+	}
+	if !strings.Contains(logs.String(), `"upstream_status":201`) || !strings.Contains(logs.String(), "audit-201") || strings.Contains(logs.String(), "private-result") || strings.Contains(logs.String(), "upstream_body") {
+		t.Fatalf("不应采集成功生成的审核结果：%s", logs.String())
+	}
+}
+
 func TestAuditRejectsRefusedAndPartial(t *testing.T) {
 	for _, tc := range []struct {
 		p Protocol

@@ -109,7 +109,7 @@ func (s *Service) Put(ctx context.Context, key string, value json.RawMessage, sc
 	}
 	if err := json.Unmarshal(value, &object); err != nil || object == nil {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "setting", "operation", "Put", "error", err)
+			slog.With("error", err, "module", "setting").WarnContext(ctx, "更新系统设置失败")
 		}
 		return Record{}, errors.New("value 必须是 JSON 对象")
 	}
@@ -159,7 +159,7 @@ func (s *Service) Put(ctx context.Context, key string, value json.RawMessage, sc
 		var proxies []map[string]json.RawMessage
 		if err := json.Unmarshal(object["proxies"], &proxies); err != nil || proxies == nil {
 			if err != nil {
-				slog.WarnContext(ctx, "操作失败", "module", "setting", "operation", "Put", "error", err)
+				slog.With("error", err, "module", "setting").WarnContext(ctx, "更新系统设置失败")
 			}
 			return Record{}, errors.New("proxies 必须是数组")
 		}
@@ -191,7 +191,7 @@ func (s *Service) Put(ctx context.Context, key string, value json.RawMessage, sc
 		return Record{}, err
 	}
 	if err := json.Unmarshal(value, &object); err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "setting", "operation", "Put", "error", err)
+		slog.With("error", err, "module", "setting").WarnContext(ctx, "更新系统设置失败")
 		return Record{}, errors.New("value 必须是 JSON 对象")
 	}
 	if err := validate(key, object); err != nil {
@@ -348,7 +348,7 @@ func (s *Service) mergeSecrets(ctx context.Context, key string, value json.RawMe
 	}
 	var next, previous map[string]any
 	if err := json.Unmarshal(value, &next); err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "setting", "operation", "mergeSecrets", "error", err)
+		slog.With("error", err, "module", "setting").WarnContext(ctx, "合并凭证配置失败")
 		return nil, errors.New("value 必须是 JSON 对象")
 	}
 	if err := json.Unmarshal(existing.Value, &previous); err != nil {
@@ -445,7 +445,7 @@ func validate(key string, value map[string]json.RawMessage) error {
 	case "email":
 		data, err := json.Marshal(value)
 		if err != nil {
-			slog.Warn("操作失败", "module", "setting", "operation", "validate", "error", err)
+			slog.With("error", err, "module", "setting").Warn("校验系统设置失败")
 			return errors.New("邮件配置格式无效")
 		}
 		var config emailConfig
@@ -469,7 +469,7 @@ func validate(key string, value map[string]json.RawMessage) error {
 func rawString(value json.RawMessage) string {
 	var result string
 	if err := json.Unmarshal(value, &result); err != nil {
-		slog.Warn("操作失败", "module", "setting", "operation", "rawString", "error", err)
+		slog.With("error", err, "module", "setting").Warn("解析设置值失败")
 		return ""
 	}
 	return result

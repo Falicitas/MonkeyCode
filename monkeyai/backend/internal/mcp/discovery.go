@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 )
 
 var metadataUnavailable = errors.New("OAuth 元数据端点不存在")
@@ -40,7 +40,7 @@ func discoveryURL(value, source string) bool {
 	}
 	u, err := url.Parse(value)
 	if err != nil {
-		slog.Warn("操作失败", "module", "mcp", "operation", "discoveryURL", "error", err)
+		slog.With("error", err, "module", "mcp").Warn("解析服务发现地址失败")
 		return false
 	}
 	origin, err := url.Parse(source)
@@ -59,13 +59,16 @@ func readOAuthMetadata(ctx context.Context, h *http.Client, target string, out a
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "关闭 OAuth 元数据响应失败", "module", "mcp", "operation", "readOAuthMetadata", "operation", "read_metadata", "failure", err)
+			slog.With("error", err, "module", "mcp").WarnContext(ctx, "关闭 OAuth 元数据响应失败")
 		}
 	}()
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 		return metadataUnavailable
 	}
 	if resp.StatusCode != http.StatusOK {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "mcp", upstream.Response(ctx, resp, upstream.BodyAttrs)).WarnContext(ctx, "读取 MCP 授权元数据失败")
+		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			return upstreamFailure(remoteStatus(resp.StatusCode), "oauth_metadata_rejected")
 		}
@@ -84,7 +87,7 @@ func readOAuthMetadata(ctx context.Context, h *http.Client, target string, out a
 func metadataURLs(issuer, kind string) []string {
 	u, err := url.Parse(issuer)
 	if err != nil {
-		slog.Warn("操作失败", "module", "mcp", "operation", "metadataURLs", "error", err)
+		slog.With("error", err, "module", "mcp").Warn("解析元数据地址失败")
 		return nil
 	}
 	origin := u.Scheme + "://" + u.Host
@@ -122,7 +125,7 @@ func discoverOAuthWithClient(ctx context.Context, target string, h *http.Client)
 	// 不附带现有凭证；所有发现请求复用 MCP 的地址限制及禁止重定向策略。
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "discoverOAuthWithClient", "error", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "发现授权服务失败")
 		return fail()
 	}
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -131,7 +134,7 @@ func discoverOAuthWithClient(ctx context.Context, target string, h *http.Client)
 		return oauthConfig{}, upstreamFailure(err, "oauth_discovery_failed")
 	}
 	if err := resp.Body.Close(); err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "discoverOAuthWithClient", "error", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "发现授权服务失败")
 		return fail()
 	}
 	var metadataURL string
@@ -171,7 +174,7 @@ func discoverOAuthWithClient(ctx context.Context, target string, h *http.Client)
 
 	u, err := url.Parse(target)
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "discoverOAuthWithClient", "error", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "发现授权服务失败")
 		return fail()
 	}
 	issuer := u.Scheme + "://" + u.Host
@@ -183,7 +186,7 @@ func discoverOAuthWithClient(ctx context.Context, target string, h *http.Client)
 		resourceURL, err := url.Parse(prm.Resource)
 		if err != nil || !discoveryURL(prm.Resource, target) || resourceURL.Scheme != u.Scheme || resourceURL.Host != u.Host || resourceURL.EscapedPath() != u.EscapedPath() || resourceURL.RawQuery != "" || len(prm.AuthorizationServers) == 0 {
 			if err != nil {
-				slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "discoverOAuthWithClient", "error", err)
+				slog.With("error", err, "module", "mcp").WarnContext(ctx, "发现授权服务失败")
 			}
 			return fail()
 		}
@@ -196,7 +199,7 @@ func discoverOAuthWithClient(ctx context.Context, target string, h *http.Client)
 	}
 	issuerURL, err := url.Parse(issuer)
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "discoverOAuthWithClient", "error", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "发现授权服务失败")
 		return fail()
 	}
 	if issuerURL.RawQuery != "" {

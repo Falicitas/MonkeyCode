@@ -2,6 +2,7 @@ package videogen
 
 import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"context"
 	"crypto/sha256"
@@ -20,6 +21,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/videogen/sqlc"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -99,15 +101,16 @@ func (s *Service) Submit(ctx context.Context, target proxy.Target, input Generat
 		return Task{}, resource.Invalid("视频模型配置无效")
 	}
 	cap, err := model.VideoCapabilitiesFor(item.Provider, item.ModelID)
-	if err != nil || model.ValidateVideoCapabilities(item, cap) != nil {
-		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "videogen", "operation", "Submit", "error", err)
-		}
-		return Task{}, resource.Invalid("视频模型能力不可用")
+	if err == nil {
+		err = model.ValidateVideoCapabilities(item, cap)
+	}
+	if err != nil {
+		slog.With("error", err, "module", "videogen").WarnContext(ctx, "提交视频任务失败")
+		return Task{}, resource.Invalid("视频模型能力不可用").WithCause(err)
 	}
 	values, err := model.NormalizeVideoParams(item.VideoConfig, cap, input.Mode, input.Params)
 	if err != nil {
-		return Task{}, resource.Invalid(err.Error())
+		return Task{}, resource.Invalid(err.Error()).WithCause(err)
 	}
 	input.Params = values
 	input.Prompt = strings.TrimSpace(input.Prompt)
@@ -115,7 +118,7 @@ func (s *Service) Submit(ctx context.Context, target proxy.Target, input Generat
 		return Task{}, resource.Invalid("视频提示词无效")
 	}
 	if _, err := model.VideoDuration(values); err != nil {
-		return Task{}, resource.Invalid(err.Error())
+		return Task{}, resource.Invalid(err.Error()).WithCause(err)
 	}
 	if err := validateReferences(input.Mode, input.References, cap); err != nil {
 		return Task{}, err
@@ -141,16 +144,16 @@ func (s *Service) Submit(ctx context.Context, target proxy.Target, input Generat
 	resolution := model.VideoResolution(values)
 	rate, err := model.VideoRateFor(item.VideoPricing, resolution)
 	if err != nil {
-		return Task{}, resource.Invalid(err.Error())
+		return Task{}, resource.Invalid(err.Error()).WithCause(err)
 	}
 	maxSeconds, err := model.VideoMaxDuration(cap)
 	if err != nil {
-		return Task{}, resource.Invalid(err.Error())
+		return Task{}, resource.Invalid(err.Error()).WithCause(err)
 	}
 	maxMs := maxSeconds * 1000
 	reserve, err := billing.QuoteVideo(rate, maxMs)
 	if err != nil {
-		return Task{}, resource.Invalid(err.Error())
+		return Task{}, resource.Invalid(err.Error()).WithCause(err)
 	}
 	if item.OwnershipType == "user" {
 		reserve = 0
@@ -205,7 +208,7 @@ func (s *Service) Submit(ctx context.Context, target proxy.Target, input Generat
 	})
 	if err != nil {
 		if err := s.billing.Release(context.WithoutCancel(ctx), reservation.ID, "task_create_failed"); err != nil {
-			slog.Error("释放计费预留失败", "module", "videogen", "operation", "Submit", "error", err)
+			slog.With("error", err, "module", "videogen").ErrorContext(ctx, "释放计费预留失败")
 		}
 		return Task{}, err
 	}
@@ -218,7 +221,7 @@ func (s *Service) Submit(ctx context.Context, target proxy.Target, input Generat
 		}
 	}
 	logging.Bind(ctx, slog.String("job_id", jobID), slog.String("transaction_id", reservation.ID), slog.String("model_id", item.ID))
-	logging.Event(ctx, slog.Default(), slog.LevelInfo, "video.job.accepted", "视频任务已受理", "job_id", jobID, "transaction_id", reservation.ID)
+	slog.With("event", "video.job.accepted", "job_id", jobID, "transaction_id", reservation.ID).InfoContext(ctx, "视频任务已受理")
 	s.jobs.Add(1)
 	go func() {
 		defer s.jobs.Done()
@@ -272,7 +275,7 @@ func (s *Service) idempotent(ctx context.Context, userID, key, hash string) (str
 		return "", err
 	}
 	if hash != row.RequestHash {
-		return "", &resource.Error{Status: 409, Code: "idempotency_conflict", Message: "幂等键对应不同的视频请求"}
+		return "", web.Reject(409, "idempotency_conflict", "幂等键对应不同的视频请求")
 	}
 	return row.ID, nil
 }
@@ -336,15 +339,15 @@ func (s *Service) fail(ctx context.Context, id, transactionID, reason string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := s.billing.Release(ctx, transactionID, reason); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "videogen.operation.error", "释放视频计费预留失败", "module", "videogen", "operation", "fail", "job_id", id, "error", err)
+		slog.With("error", err, "module", "videogen", "job_id", id).ErrorContext(ctx, "释放视频计费预留失败")
 		code := "billing_unknown"
 		if err := sqlc.New(s.pool).MarkVideoJobUnknown(ctx, sqlc.MarkVideoJobUnknownParams{ID: id, ErrorCode: &code}); err != nil {
-			slog.Error("更新视频任务状态失败", "module", "videogen", "operation", "fail", "error", err)
+			slog.With("error", err, "module", "videogen", "job_id", id, "transaction_id", transactionID).ErrorContext(ctx, "更新视频任务状态失败")
 		}
 		return
 	}
 	if err := sqlc.New(s.pool).MarkVideoJobFailed(ctx, sqlc.MarkVideoJobFailedParams{ID: id, ErrorCode: &reason}); err != nil {
-		slog.Error("更新视频任务状态失败", "module", "videogen", "operation", "fail", "error", err)
+		slog.With("error", err, "module", "videogen", "job_id", id, "transaction_id", transactionID).ErrorContext(ctx, "更新视频任务状态失败")
 	}
 }
 
@@ -352,26 +355,28 @@ func (s *Service) dispatch(ctx context.Context, target proxy.Target, jobID, rese
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	if err := s.billing.Start(ctx, reservationID); err != nil {
-		logging.Diagnostic(ctx, slog.Default(), slog.LevelError, "billing.start.failed", err, slog.String("job_id", jobID), slog.String("transaction_id", reservationID))
+		slog.With("error", err, "event", "billing.start.failed", slog.String("job_id", jobID), slog.String("transaction_id", reservationID)).ErrorContext(ctx, "启动计费失败")
 		s.fail(ctx, jobID, reservationID, "billing_start_failed")
 		return
 	}
 	providerID, err := submitProvider(ctx, s.modelClient(target), target, input)
 	if err != nil {
+		failure := slog.With("job_id", jobID, slog.GroupAttrs("", upstream.TransportAttrs(err, target.APIKey)...))
 		if code := netpolicy.ModelErrorCode(err); code != "" {
+			failure.With("event", "video.provider.denied", "code", code).WarnContext(ctx, "视频上游请求被拒绝")
 			s.fail(ctx, jobID, reservationID, code)
 			return
 		}
 		var rejected providerRejected
 		if errors.As(err, &rejected) {
-			logging.Diagnostic(ctx, slog.Default(), slog.LevelWarn, "video.provider.rejected", err, slog.String("job_id", jobID))
+			failure.With("event", "video.provider.rejected").WarnContext(ctx, "视频供应商拒绝请求")
 			s.fail(ctx, jobID, reservationID, "provider_rejected")
 			return
 		}
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "videogen.operation.warn", "视频上游受理结果未知", "module", "videogen", "operation", "dispatch", "job_id", jobID, "error", err)
+		failure.With("module", "videogen").WarnContext(ctx, "视频上游受理结果未知")
 		code := "provider_submit_unknown"
 		if err := sqlc.New(s.pool).MarkVideoJobUnknown(ctx, sqlc.MarkVideoJobUnknownParams{ID: jobID, ErrorCode: &code}); err != nil {
-			slog.Error("更新视频任务状态失败", "module", "videogen", "operation", "dispatch", "error", err)
+			slog.With("error", err, "module", "videogen", "job_id", jobID, "transaction_id", reservationID).ErrorContext(ctx, "更新视频任务状态失败")
 		}
 		return
 	}
@@ -380,10 +385,10 @@ func (s *Service) dispatch(ctx context.Context, target proxy.Target, jobID, rese
 		if err == nil {
 			err = errors.New("视频任务状态已变化，未登记上游任务")
 		}
-		logging.Event(ctx, slog.Default(), slog.LevelError, "videogen.operation.error", "登记视频上游任务失败", "module", "videogen", "operation", "dispatch", "job_id", jobID, "error", err)
+		slog.With("error", err, "module", "videogen", "job_id", jobID).ErrorContext(ctx, "登记视频上游任务失败")
 		code := "provider_job_unknown"
 		if err := sqlc.New(s.pool).MarkVideoJobUnknown(ctx, sqlc.MarkVideoJobUnknownParams{ID: jobID, ErrorCode: &code}); err != nil {
-			slog.Error("更新视频任务状态失败", "module", "videogen", "operation", "dispatch", "error", err)
+			slog.With("error", err, "module", "videogen", "job_id", jobID, "transaction_id", reservationID).ErrorContext(ctx, "更新视频任务状态失败")
 		}
 	}
 }
@@ -403,14 +408,22 @@ func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	lastCleanup := time.Time{}
-	cleanup := logging.NewWorker(slog.Default(), "videogen", "cleanup_files", "object_storage")
-	polling := logging.NewWorker(slog.Default(), "videogen", "poll_jobs", "database")
+	cleanup := logging.NewWorker("videogen", "object_storage")
+	polling := logging.NewWorker("videogen", "database")
 	for {
 		if time.Since(lastCleanup) > time.Hour {
-			cleanup.Report(ctx, s.Cleanup(ctx))
+			if failure, recovery := cleanup.Check(ctx, s.Cleanup(ctx)); failure != nil {
+				slog.With(slog.GroupAttrs("", failure...)).WarnContext(ctx, "清理视频文件失败")
+			} else if recovery != nil {
+				slog.With(slog.GroupAttrs("", recovery...)).InfoContext(ctx, "清理视频文件已恢复")
+			}
 			lastCleanup = time.Now()
 		}
-		polling.Report(ctx, s.poll(ctx))
+		if failure, recovery := polling.Check(ctx, s.poll(ctx)); failure != nil {
+			slog.With(slog.GroupAttrs("", failure...)).WarnContext(ctx, "轮询视频任务失败")
+		} else if recovery != nil {
+			slog.With(slog.GroupAttrs("", recovery...)).InfoContext(ctx, "轮询视频任务已恢复")
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -461,8 +474,10 @@ func (s *Service) poll(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		failure := slog.Group("", "module", "videogen", "job_id", id, "model_id", claim.ModelID,
+			"transaction_id", *claim.BillingTransactionID, pollFailureAttrs(err))
 		if charge, ok := errors.AsType[*billing.VideoChargeError](err); ok && charge.Status == "unknown" {
-			logPollFailure(ctx, "video.job.stopped", "视频计费需要核查，停止自动轮询", id, claim.PollFailures, err)
+			slog.With("event", "video.job.stopped", "failures", claim.PollFailures, failure).WarnContext(ctx, "视频计费需要核查，停止自动轮询")
 			code := charge.DiagnosticCode()
 			if err := queries.MarkVideoJobUnknown(ctx, sqlc.MarkVideoJobUnknownParams{ID: id, ErrorCode: &code}); err != nil {
 				return err
@@ -487,13 +502,13 @@ func (s *Service) poll(ctx context.Context) error {
 			reason = "provider_poll_exhausted"
 		}
 		if reason != "" {
-			logPollFailure(ctx, "video.job.stopped", "视频任务轮询达到限制", id, failures, err)
+			slog.With("event", "video.job.stopped", "failures", failures, failure).WarnContext(ctx, "视频任务轮询达到限制")
 			if err := s.stopPoll(ctx, id, *claim.BillingTransactionID, reason); err != nil {
 				return err
 			}
 			continue
 		}
-		logPollFailure(ctx, "video.job.retry", "处理视频任务失败，等待重试", id, failures, err, "max_failures", maxPollFailures, "retry_at", retryAt)
+		slog.With("event", "video.job.retry", "failures", failures, "max_failures", maxPollFailures, "retry_at", retryAt, failure).WarnContext(ctx, "处理视频任务失败，等待重试")
 	}
 	return nil
 }
@@ -507,7 +522,7 @@ func (s *Service) stopPoll(ctx context.Context, id, transactionID, reason string
 	if err := sqlc.New(s.pool).MarkVideoJobUnknown(ctx, sqlc.MarkVideoJobUnknownParams{ID: id, ErrorCode: &reason}); err != nil {
 		return err
 	}
-	logging.Event(ctx, slog.Default(), slog.LevelWarn, "video.job.stopped", "停止视频任务自动轮询，等待核查", "module", "videogen", "operation", "stopPoll", "job_id", id, "reason", reason)
+	slog.With("event", "video.job.stopped", "module", "videogen", "job_id", id, "reason", reason).WarnContext(ctx, "停止视频任务自动轮询，等待核查")
 	return nil
 }
 
@@ -523,33 +538,25 @@ func (e *processFailure) Error() string { return e.err.Error() }
 func (e *processFailure) Unwrap() error { return e.err }
 
 // 解开阶段包装，保留原始错误分类和安全的诊断字段。
-func pollFailureArgs(err error) (error, []any) {
-	var args []any
+func pollFailureAttrs(err error) slog.Attr {
+	var attrs []slog.Attr
 	if failure, ok := errors.AsType[*processFailure](err); ok {
-		args = append(args, "phase", failure.phase, "proxy_used", failure.proxy)
+		attrs = append(attrs, slog.String("phase", failure.phase), slog.Bool("proxy_used", failure.proxy))
 		err = failure.err
 	}
 	if failure, ok := errors.AsType[*outputFailure](err); ok {
-		args = append(args, slog.Group("output", "phase", failure.phase,
+		attrs = append(attrs, slog.Group("output", "phase", failure.phase,
 			"expected_bytes", failure.expected, "received_bytes", failure.received))
 		err = failure.err
 	}
 	if response, ok := errors.AsType[*mediaResponseError](err); ok {
-		args = append(args, "upstream_status", response.status, "expected_bytes", response.expected)
+		attrs = append(attrs, slog.Int("upstream_status", response.status), slog.Int64("expected_bytes", response.expected))
 	}
-	return err, args
-}
-
-func logPollFailure(ctx context.Context, event, message, id string, failures int32, err error, extra ...any) {
-	err, diagnostics := pollFailureArgs(err)
-	args := []any{"module", "videogen", "operation", "poll", "job_id", id, "failures", failures}
-	args = append(args, diagnostics...)
-	args = append(args, extra...)
-	args = append(args, "error", err)
-	logging.Event(ctx, slog.Default(), slog.LevelWarn, event, message, args...)
+	return slog.GroupAttrs("", append(attrs, upstream.TransportAttrs(web.Cause(err))...)...)
 }
 
 func (s *Service) process(ctx context.Context, id, modelID, providerID, transactionID, userID string) (err error) {
+	ctx = logging.JobContext(ctx, id, modelID, transactionID)
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
 	phase, proxyUsed := "get_model", false

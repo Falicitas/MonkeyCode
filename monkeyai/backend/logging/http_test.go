@@ -15,17 +15,17 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func TestHTTPRequestIdentityAndDiagnosticOwnership(t *testing.T) {
+func TestHTTPFailureAndBusinessErrorShareRequestID(t *testing.T) {
 	var out bytes.Buffer
-	logger := New(&out, slog.LevelDebug)
+	logger := New(&out, slog.LevelWarn)
 	router := chi.NewRouter()
 	router.Use(HTTP(logger))
 	router.Get("/items/{id}", func(w http.ResponseWriter, r *http.Request) {
-		Diagnostic(r.Context(), logger, slog.LevelError, "resource.operation.failed", errors.New("数据库连接失败"))
+		logger.ErrorContext(r.Context(), "资源操作失败", "module", "resource", "error", errors.New("数据库连接失败"))
 		w.Header().Set("X-Request-ID", "upstream-forgery")
 		w.WriteHeader(503)
 	})
-	request := httptest.NewRequest("GET", "/items/private?token=secret", nil)
+	request := httptest.NewRequest("GET", "/items/42?token=secret", nil)
 	request.Header.Set("X-Request-ID", "client-forgery")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -34,18 +34,75 @@ func TestHTTPRequestIdentityAndDiagnosticOwnership(t *testing.T) {
 		t.Fatalf("无本地 ID: %q", id)
 	}
 	rows := records(t, &out)
-	if len(rows) != 2 || rows[0]["request_id"] != id || rows[1]["route"] != "/items/{id}" || rows[1]["level"] != "DEBUG" {
-		t.Fatalf("关联或诊断归属错误: %v", rows)
+	if len(rows) != 2 || rows[0]["module"] != "resource" || rows[1]["event"] != "http.request.failed" || rows[1]["status"] != float64(503) {
+		t.Fatalf("业务错误和 HTTP 失败结果应分别记录: %v", rows)
 	}
-	for _, secret := range []string{"private", "secret", "forgery"} {
+	for _, row := range rows {
+		if row["request_id"] != id || row["level"] != "ERROR" {
+			t.Fatalf("请求关联或级别错误: %v", row)
+		}
+		if row["path"] != "/items/42" || row["route"] != nil {
+			t.Fatalf("请求路径不正确: %v", row)
+		}
+	}
+	for _, secret := range []string{"token=", "secret", "forgery"} {
 		if strings.Contains(out.String(), secret) {
 			t.Fatal("日志泄漏", secret)
 		}
 	}
-	if rows[0]["error_message"] != "数据库连接失败" {
+	if rows[0]["error"] != "数据库连接失败" {
 		t.Fatalf("原始错误丢失: %v", rows)
 	}
 }
+func TestOriginalPathSurvivesRewriteAndAsyncWork(t *testing.T) {
+	var out bytes.Buffer
+	logger := New(&out, slog.LevelDebug)
+	var job context.Context
+	handler := HTTP(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		job = context.WithoutCancel(r.Context())
+		r.URL.Path = "/changed"
+		r.URL.RawPath = ""
+		Bind(job, slog.String("route", "/{id}"), slog.String("path", "/wrong"))
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	path := "/unknown/a%2Fb/" + strings.Repeat("x", 300)
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", path+"?token=secret", nil))
+	logger.ErrorContext(job, "生图任务已结束", "event", "image.job.completed", "path", "/local/file", "job_id", "job-1")
+	rows := records(t, &out)
+	if len(rows) != 2 || rows[0]["request_id"] != rows[1]["request_id"] {
+		t.Fatal(out.String())
+	}
+	for _, row := range rows {
+		if row["path"] != path || row["route"] != nil || row["method"] != "POST" {
+			t.Fatal(row)
+		}
+	}
+	if strings.Contains(out.String(), "secret") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestRequestPathSkipsHealthChecks(t *testing.T) {
+	for input, want := range map[string]string{
+		"/items/42": "/items/42",
+		"/healthz":  "", "/readyz": "",
+	} {
+		var out bytes.Buffer
+		logger := New(&out, slog.LevelDebug)
+		handler := HTTP(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", input+"?key=secret", nil))
+		if want == "" {
+			if out.Len() != 0 {
+				t.Fatal(out.String())
+			}
+			continue
+		}
+		if strings.Contains(out.String(), "secret") || records(t, &out)[0]["path"] != want {
+			t.Fatal(out.String())
+		}
+	}
+}
+
 func TestHTTPPanicAndAbort(t *testing.T) {
 	for _, test := range []struct {
 		name               string
@@ -90,7 +147,7 @@ func TestHTTPPanicAndAbort(t *testing.T) {
 			if strings.Contains(response.Body.String(), "secret-panic-value") {
 				t.Fatal("panic 泄漏到响应")
 			}
-			if !test.control && records(t, &out)[0]["error_message"] != "secret-panic-value" {
+			if !test.control && records(t, &out)[0]["error"] != "secret-panic-value" {
 				t.Fatal("panic 原因丢失")
 			}
 		})

@@ -19,7 +19,7 @@ type meteredConn struct {
 func (c *meteredConn) Close() error {
 	// yamux.Close 是半关闭；先中断读写，确保代理两侧都能退出。
 	if err := c.Conn.SetDeadline(time.Now()); err != nil {
-		slog.Error("设置连接截止时间失败", "module", "relay", "operation", "Close", "error", err)
+		slog.With("error", err, "module", "relay").Error("设置连接截止时间失败")
 	}
 	return c.Conn.Close()
 }
@@ -82,13 +82,13 @@ func (s *Service) openStream(ctx context.Context, mux *yamux.Session, opens chan
 			if a.closed || ctx.Err() != nil {
 				a.mu.Unlock()
 				if err := conn.Close(); err != nil {
-					slog.Error("关闭资源失败", "module", "relay", "operation", "openStream", "error", err)
+					slog.With("error", err, "module", "relay").ErrorContext(ctx, "关闭资源失败")
 				}
 				return
 			}
 			a.stream = conn
 			if err := conn.SetDeadline(minTime(a.expiresAt, a.verifiedAt.Add(180*time.Second))); err != nil {
-				slog.Error("设置连接截止时间失败", "module", "relay", "operation", "openStream", "error", err)
+				slog.With("error", err, "module", "relay").ErrorContext(ctx, "设置连接截止时间失败")
 			}
 			a.mu.Unlock()
 		}
@@ -97,7 +97,7 @@ func (s *Service) openStream(ctx context.Context, mux *yamux.Session, opens chan
 		case <-ctx.Done():
 			if conn != nil {
 				if err := conn.Close(); err != nil {
-					slog.Error("关闭资源失败", "module", "relay", "operation", "openStream", "error", err)
+					slog.With("error", err, "module", "relay").ErrorContext(ctx, "关闭资源失败")
 				}
 			}
 		}

@@ -92,7 +92,7 @@ func (s *Service) proxy(w http.ResponseWriter, r *http.Request) {
 	w = wrapped
 	defer func() {
 		if wrapped.Status() >= 400 {
-			logging.Event(r.Context(), s.logger, slog.LevelDebug, "relay.request.rejected", "远程代理请求拒绝", "request_id", logging.RequestID(r.Context()), "route", "/proxy/*", "method", r.Method, "status", wrapped.Status(), "duration_ms", time.Since(started).Milliseconds())
+			s.logger.With("event", "relay.request.rejected", "method", r.Method, "status", wrapped.Status(), "duration_ms", time.Since(started).Milliseconds()).DebugContext(r.Context(), "远程代理请求拒绝")
 		}
 	}()
 	if s.draining.Load() {
@@ -103,7 +103,7 @@ func (s *Service) proxy(w http.ResponseWriter, r *http.Request) {
 	p, pathErr := requestPath(r, "/"+chi.URLParam(r, "*"))
 	if pathErr != nil || !validUUID(machine) || !safePath(p) {
 		if pathErr != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "proxy", "error", pathErr)
+			slog.With("error", pathErr, "module", "relay").WarnContext(r.Context(), "处理中转代理请求失败")
 		}
 		failure(r.Context(), w, 400, "invalid_request")
 		return
@@ -256,7 +256,7 @@ func (s *Service) proxy(w http.ResponseWriter, r *http.Request) {
 		"authorization": map[string]any{"server_id": s.config.ServerID, "owner_user_id": row.UserID, "machine_id": machine, "connection_id": row.ID, "client_grant_id": row.ClientGrantID,
 			"grant_version": row.GrantVersion, "access_version": row.AccessVersion, "lease_epoch": current.state.LeaseEpoch, "scopes": row.Scopes}, "expires_at": row.ExpiresAt.UTC().Format(time.RFC3339Nano)})
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "proxy", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "处理中转代理请求失败")
 		failure(r.Context(), w, 503, "authorization_state_unavailable")
 		return
 	}
@@ -280,20 +280,10 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request, route *route, 
 		return
 	}
 	started := time.Now()
-	label := p
 	terminal := p == "/terminal"
-	if terminal {
-		label = "/api/v1/endpoints/{machine}/proxy/terminal"
-	}
 	candidate := terminal && r.URL.RawQuery != ""
 	reason := "closed"
 	var permit *dataPermit
-	for _, prefix := range []string{"/files/", "/uploads/", "/cap/"} {
-		if strings.HasPrefix(p, prefix) {
-			label = prefix + "*"
-			break
-		}
-	}
 	operation := "acp"
 	if terminal {
 		operation = "terminal"
@@ -306,7 +296,7 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request, route *route, 
 	}
 	logging.Bind(r.Context(), slog.String("server_id", s.config.ServerID), slog.String("user_id", route.target.user),
 		slog.String("machine_id", route.target.machine), slog.String("boot_id", route.hello.BootID), slog.String("connection_id", a.id),
-		slog.String("operation", operation), slog.String("phase", "proxy_response"))
+		slog.String("phase", "proxy_response"))
 	defer func() {
 		fault := recover()
 		result := "completed"
@@ -328,7 +318,7 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request, route *route, 
 			budgetState = slog.GroupValue(slog.Int("regular", b.regularCount), slog.Int("terminal", b.terminalCount), slog.Bool("candidate_active", b.candidate != nil), slog.Bool("candidate_category", permit.candidate))
 			b.mu.Unlock()
 		}
-		logging.Event(r.Context(), s.logger, slog.LevelDebug, "relay.stream.completed", "远程代理流结束", "module", "relay", "operation", operation, "server_id", s.config.ServerID, "user_id", route.target.user, "machine_id", route.target.machine, "boot_id", route.hello.BootID, "lease_epoch", route.state.LeaseEpoch, "connection_id", a.id, "access_version", a.accessVersion, "grant_version", a.grantVersion, "channel_data", data, "candidate_requested", candidate, "method", r.Method, "route", label, "reason", reason, "remaining_budget", budgetState, "duration_ms", time.Since(started).Milliseconds(), "metrics", s.metricValues(), "transport_result", result, "result", "unknown")
+		s.logger.With("event", "relay.stream.completed", "module", "relay", "server_id", s.config.ServerID, "user_id", route.target.user, "machine_id", route.target.machine, "boot_id", route.hello.BootID, "lease_epoch", route.state.LeaseEpoch, "connection_id", a.id, "access_version", a.accessVersion, "grant_version", a.grantVersion, "channel_data", data, "candidate_requested", candidate, "method", r.Method, "reason", reason, "remaining_budget", budgetState, "duration_ms", time.Since(started).Milliseconds(), "metrics", s.metricValues(), "transport_result", result, "result", "unknown").DebugContext(r.Context(), "远程代理流结束")
 		if fault != nil {
 			panic(fault)
 		}
@@ -398,7 +388,7 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request, route *route, 
 		DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
 			stream, err := s.openStream(ctx, mux, opens, a, permit)
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "forward", "error", err)
+				slog.With("error", err, "module", "relay").WarnContext(r.Context(), "转发中转请求失败")
 				s.metrics.openFailed.Add(1)
 			}
 			return stream, err
@@ -437,12 +427,12 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request, route *route, 
 			if terminal {
 				if response.StatusCode == http.StatusSwitchingProtocols && !validTerminalUpgrade(response, r.Header.Get("Sec-WebSocket-Key")) {
 					if err := response.Body.Close(); err != nil {
-						slog.Error("关闭资源失败", "module", "relay", "operation", "forward", "error", err)
+						slog.With("error", err, "module", "relay").ErrorContext(r.Context(), "关闭资源失败")
 					}
 					return errors.New("执行端终端 Upgrade 无效")
 				}
 				handshakeTimer.Stop()
-				logging.Event(r.Context(), s.logger, slog.LevelInfo, "relay.terminal.handshake", "远程终端握手完成", "request_id", logging.RequestID(r.Context()), "machine_id", route.target.machine, "connection_id", a.id, "lease_epoch", route.state.LeaseEpoch, "status", response.StatusCode, "candidate_requested", candidate, "duration_ms", time.Since(a.started).Milliseconds(), "metrics", s.metricValues())
+				s.logger.With("event", "relay.terminal.handshake", "machine_id", route.target.machine, "connection_id", a.id, "lease_epoch", route.state.LeaseEpoch, "status", response.StatusCode, "candidate_requested", candidate, "duration_ms", time.Since(a.started).Milliseconds(), "metrics", s.metricValues()).InfoContext(r.Context(), "远程终端握手完成")
 			}
 			if response.StatusCode == http.StatusSwitchingProtocols {
 				body, ok := response.Body.(io.ReadWriteCloser)
@@ -451,7 +441,7 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request, route *route, 
 				}
 				response.Body = upgradeBody{body}
 			}
-			logging.Event(r.Context(), s.logger, slog.LevelDebug, "relay.operation.debug", "远程代理响应", "module", "relay", "operation", operation, "machine_id", route.target.machine, "connection_id", a.id, "route", label, "status", response.StatusCode, "content_length", response.ContentLength)
+			s.logger.With("module", "relay", "machine_id", route.target.machine, "connection_id", a.id, "status", response.StatusCode, "content_length", response.ContentLength).DebugContext(r.Context(), "远程代理响应")
 			if response.StatusCode >= 300 && response.StatusCode < 400 && (download || strings.HasPrefix(r.URL.Path, "/preview/")) {
 				return errors.New("文件或预览禁止重定向")
 			}
@@ -477,8 +467,7 @@ func (s *Service) forward(w http.ResponseWriter, r *http.Request, route *route, 
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			reason = "upstream_failed_or_canceled"
 			if r.Context().Err() == nil && !errors.Is(err, context.Canceled) {
-				logging.Diagnostic(r.Context(), s.logger, slog.LevelError, "relay.stream.failed", err,
-					slog.String("operation", operation), slog.String("phase", "proxy_response"))
+				s.logger.With("error", err, "event", "relay.stream.failed", slog.String("phase", "proxy_response")).ErrorContext(r.Context(), "中转流处理失败")
 			} else {
 				logging.Expected(r.Context())
 			}

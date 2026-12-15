@@ -11,7 +11,7 @@ import (
 func TablePageParams(r *http.Request) (int, int, error) {
 	page, size, err := web.TablePageParams(r)
 	if err != nil {
-		return 0, 0, Invalid(err.Error())
+		return 0, 0, Invalid(err.Error()).WithCause(err)
 	}
 	return page, size, nil
 }
@@ -31,9 +31,9 @@ func PageParamsWithLimit(r *http.Request, maxSize int) (page, size int, err erro
 			n, parseErr := strconv.Atoi(raw)
 			if parseErr != nil || n < 1 || n > field.max {
 				if parseErr != nil {
-					slog.WarnContext(r.Context(), "操作失败", "module", "resource", "operation", "PageParamsWithLimit", "error", parseErr)
+					slog.With("error", parseErr, "module", "resource").WarnContext(r.Context(), "解析资源分页参数失败")
 				}
-				return 0, 0, Invalid(field.name + " 无效")
+				return 0, 0, Invalid(field.name + " 无效").WithCause(parseErr)
 			}
 			*field.value = n
 		}

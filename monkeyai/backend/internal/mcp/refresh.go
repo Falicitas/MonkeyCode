@@ -14,7 +14,6 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -30,7 +29,7 @@ func toolsRefreshConfig() refreshConfig {
 			if d, err := time.ParseDuration(raw); err == nil && d >= time.Millisecond {
 				return d
 			}
-			slog.Warn("MCP 工具刷新配置无效，使用默认值", "setting", key, "default", fallback)
+			slog.With("setting", key, "default", fallback).Warn("MCP 工具刷新配置无效，使用默认值")
 		}
 		return fallback
 	}
@@ -39,7 +38,7 @@ func toolsRefreshConfig() refreshConfig {
 			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
 				return n
 			}
-			slog.Warn("MCP 工具刷新配置无效，使用默认值", "setting", key, "default", fallback)
+			slog.With("setting", key, "default", fallback).Warn("MCP 工具刷新配置无效，使用默认值")
 		}
 		return fallback
 	}
@@ -106,7 +105,7 @@ func (s *Service) RunToolRefresh(ctx context.Context) {
 	cfg := toolsRefreshConfig()
 	for ctx.Err() == nil {
 		if err := s.leadToolRefresh(ctx, cfg); err != nil && ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.tools.refresh.worker_failed", "MCP 工具刷新调度失败", "error", err)
+			slog.With("error", err, "event", "mcp.tools.refresh.worker_failed").WarnContext(ctx, "MCP 工具刷新调度失败")
 		}
 		timer := time.NewTimer(cfg.scan)
 		select {
@@ -190,7 +189,7 @@ func (s *Service) refreshToolLoop(parent context.Context, lease *pgxpool.Conn, c
 				}
 				target.due = nextToolRefresh(key, after, cfg.interval)
 				if now.Sub(target.due) > cfg.interval && now.Sub(lastBacklogLog) >= cfg.interval {
-					slog.WarnContext(ctx, "MCP 工具刷新出现积压", "wait", now.Sub(target.due), "connector_id", target.connector)
+					slog.With("wait", now.Sub(target.due), "connector_id", target.connector).WarnContext(ctx, "MCP 工具刷新出现积压")
 					lastBacklogLog = now
 				}
 			}
@@ -247,8 +246,7 @@ func (s *Service) refreshToolLoop(parent context.Context, lease *pgxpool.Conn, c
 				attempt, stop := context.WithTimeout(ctx, cfg.timeout)
 				defer stop()
 				if err := s.refreshToolTarget(attempt, job); err != nil && ctx.Err() == nil && !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, authorizationRequired) {
-					logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.tools.refresh.failed", "后台刷新 MCP 工具失败",
-						"connector_id", target.connector, "credential_id", target.credential, "error", err)
+					slog.With("error", err, "event", "mcp.tools.refresh.failed", "connector_id", target.connector, "credential_id", target.credential).WarnContext(ctx, "后台刷新 MCP 工具失败")
 				}
 			}()
 		}

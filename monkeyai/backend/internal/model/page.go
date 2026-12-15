@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/database"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model/sqlc"
 )
@@ -80,7 +78,7 @@ func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 			limit, err = strconv.Atoi(raw)
 			if err != nil || limit < 1 || limit > 500 {
 				if err != nil {
-					slog.WarnContext(r.Context(), "操作失败", "module", "model", "operation", "listModels", "error", err)
+					slog.With("error", err, "module", "model").WarnContext(r.Context(), "查询模型列表失败")
 				}
 				modelError(r.Context(), w, http.StatusBadRequest, "limit 必须在 1—500 之间")
 				return
@@ -91,12 +89,12 @@ func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 		items, err = s.List(r.Context(), ownership)
 	}
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "model.operation.error", "读取模型列表失败", "module", "model", "operation", "listModels", "error", err)
+		slog.With("error", err, "module", "model").ErrorContext(r.Context(), "读取模型列表失败")
 		modelError(r.Context(), w, http.StatusInternalServerError, "读取模型列表失败")
 		return
 	}
 	for i := range items {
 		items[i] = presentModel(items[i])
 	}
-	modelJSON(w, http.StatusOK, map[string]any{"models": items, "next_cursor": next})
+	modelJSON(r.Context(), w, http.StatusOK, map[string]any{"models": items, "next_cursor": next})
 }

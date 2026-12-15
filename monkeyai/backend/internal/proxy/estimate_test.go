@@ -187,7 +187,7 @@ func TestEstimateCountsRequestContext(t *testing.T) {
 }
 
 func TestEstimateUsesUpstreamModelAndPreservesNumber(t *testing.T) {
-	e := newTokenEstimate(&proxyContext{
+	e := newTokenEstimate(t.Context(), &proxyContext{
 		target:      Target{UpstreamModel: "gpt-5"},
 		requestBody: []byte(`{"model":"resource-uuid","input":[{"type":"function_call_output","output":"hello"}],"tools":[{"input_schema":{"maximum":9007199254740993}}]}`),
 	})

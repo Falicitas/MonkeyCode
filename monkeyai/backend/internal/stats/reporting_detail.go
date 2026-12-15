@@ -17,10 +17,10 @@ func (s *Service) reportingDetail(w http.ResponseWriter, r *http.Request) {
 	var uuid pgtype.UUID
 	if err := uuid.Scan(id); err != nil || !uuid.Valid {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "reportingDetail", "error", err)
+			slog.With("error", err, "module", "stats").WarnContext(r.Context(), "读取报表详情失败")
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
-		resource.Fail(r.Context(), w, resource.Invalid("会话 ID 无效"))
+		resource.Fail(r.Context(), w, resource.Invalid("会话 ID 无效").WithCause(err))
 		return
 	}
 	s.reportingRead(true, 100, func(ctx context.Context, tx pgx.Tx, f reportingFilter) (resource.Object, error) {

@@ -2,11 +2,12 @@ package stats
 
 import (
 	"context"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/stats/sqlc"
@@ -24,7 +25,7 @@ func (s *Service) history(w http.ResponseWriter, r *http.Request, scope membersc
 	if value := strings.TrimSpace(q.Get("user_id")); value != "" {
 		var parsed pgtype.UUID
 		if err := parsed.Scan(value); err != nil || !parsed.Valid {
-			resource.Fail(r.Context(), w, resource.Invalid("用户 ID 无效"))
+			resource.Fail(r.Context(), w, resource.Invalid("用户 ID 无效").WithCause(err))
 			return
 		}
 		userID = &value
@@ -34,8 +35,8 @@ func (s *Service) history(w http.ResponseWriter, r *http.Request, scope membersc
 		if value := q.Get(key); value != "" {
 			at, err := time.Parse(time.RFC3339, value)
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "stats", "operation", "history", "error", err)
-				resource.Fail(r.Context(), w, resource.Invalid("筛选时间需使用带时区的 ISO 格式"))
+				slog.With("error", err, "module", "stats").WarnContext(r.Context(), "读取统计历史失败")
+				resource.Fail(r.Context(), w, resource.Invalid("筛选时间需使用带时区的 ISO 格式").WithCause(err))
 				return
 			}
 			*target = &at

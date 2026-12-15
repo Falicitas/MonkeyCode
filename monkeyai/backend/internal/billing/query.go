@@ -3,11 +3,12 @@ package billing
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
@@ -23,7 +24,7 @@ func entryUserID(raw string) (string, error) {
 	}
 	var value pgtype.UUID
 	if err := value.Scan(id); err != nil || !value.Valid {
-		return "", resource.Invalid("用户 ID 无效")
+		return "", resource.Invalid("用户 ID 无效").WithCause(err)
 	}
 	return id, nil
 }
@@ -35,8 +36,8 @@ func filters(r *http.Request) (sqlc.CountEntriesParams, error) {
 		if v := q.Get(key); v != "" {
 			t, err := time.Parse(time.RFC3339, v)
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "billing", "operation", "filters", "error", err)
-				return sqlc.CountEntriesParams{}, resource.Invalid("筛选时间需使用带时区的 ISO 格式")
+				slog.With("error", err, "module", "billing").WarnContext(r.Context(), "解析计费筛选条件失败")
+				return sqlc.CountEntriesParams{}, resource.Invalid("筛选时间需使用带时区的 ISO 格式").WithCause(err)
 			}
 			*target = &t
 		}
@@ -140,7 +141,7 @@ func (s *Service) entries(w http.ResponseWriter, r *http.Request, scope membersc
 func defaultEntryRange(now time.Time) (time.Time, time.Time) {
 	zone, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
-		slog.Warn("操作失败", "module", "billing", "operation", "defaultEntryRange", "error", err)
+		slog.With("error", err, "module", "billing").Warn("解析账单默认时间范围失败")
 		zone = time.FixedZone("Asia/Shanghai", 8*60*60)
 	}
 	local := now.In(zone)
@@ -289,7 +290,7 @@ func (s *Service) resolve(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollback(r.Context(), tx, "resolve_transaction", id)
+	defer rollback(r.Context(), tx, id)
 	var state, mode string
 	var record sqlc.LockTransactionStatusRow
 	record, err = sqlc.New(tx).LockTransactionStatus(r.Context(), id)

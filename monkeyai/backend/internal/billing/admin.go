@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
@@ -110,8 +112,8 @@ func (s *Service) saveSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var revision int64
-	if json.Unmarshal(in["revision"], &revision) != nil {
-		resource.Fail(r.Context(), w, resource.Invalid("缺少配置修订号"))
+	if err := json.Unmarshal(in["revision"], &revision); err != nil {
+		resource.Fail(r.Context(), w, resource.Invalid("缺少配置修订号").WithCause(err))
 		return
 	}
 	tx, err := s.pool.Begin(r.Context())
@@ -119,7 +121,7 @@ func (s *Service) saveSettings(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollback(r.Context(), tx, "save_settings", "")
+	defer rollback(r.Context(), tx, "")
 	p, err := s.policy(r.Context(), tx, true)
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
@@ -142,16 +144,16 @@ func (s *Service) saveSettings(w http.ResponseWriter, r *http.Request) {
 		for key, target := range map[string]*Amount{"input_credits_per_million_tokens": &p.Input, "cached_input_credits_per_million_tokens": &p.Cached, "output_credits_per_million_tokens": &p.Output} {
 			if err = json.Unmarshal(in[key], target); err != nil || *target < 0 || *target > Amount(1_000_000*scale) {
 				if err != nil {
-					slog.WarnContext(r.Context(), "操作失败", "module", "billing", "operation", "saveSettings", "error", err)
+					slog.With("error", err, "module", "billing").WarnContext(r.Context(), "保存计费设置失败")
 				}
-				resource.Fail(r.Context(), w, resource.Invalid("单价须为 0 到 1000000 的积分值，最多六位小数"))
+				resource.Fail(r.Context(), w, resource.Invalid("单价须为 0 到 1000000 的积分值，最多六位小数").WithCause(err))
 				return
 			}
 		}
 	case "cycle":
 		var cycle string
-		if json.Unmarshal(in["quota_refresh_cycle"], &cycle) != nil || !slices.Contains([]string{"daily", "weekly", "monthly"}, cycle) {
-			resource.Fail(r.Context(), w, resource.Invalid("刷新周期无效"))
+		if err := json.Unmarshal(in["quota_refresh_cycle"], &cycle); err != nil || !slices.Contains([]string{"daily", "weekly", "monthly"}, cycle) {
+			resource.Fail(r.Context(), w, resource.Invalid("刷新周期无效").WithCause(err))
 			return
 		}
 		now := s.now()
@@ -162,8 +164,12 @@ func (s *Service) saveSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "mode":
-		if json.Unmarshal(in["charging_mode"], &p.Mode) != nil || !slices.Contains([]string{"local", "remote"}, p.Mode) || json.Unmarshal(in["enabled"], &p.Enabled) != nil {
-			resource.Fail(r.Context(), w, resource.Invalid("计费方式或启用状态无效"))
+		if err := json.Unmarshal(in["charging_mode"], &p.Mode); err != nil || !slices.Contains([]string{"local", "remote"}, p.Mode) {
+			resource.Fail(r.Context(), w, resource.Invalid("计费方式或启用状态无效").WithCause(err))
+			return
+		}
+		if err := json.Unmarshal(in["enabled"], &p.Enabled); err != nil {
+			resource.Fail(r.Context(), w, resource.Invalid("计费方式或启用状态无效").WithCause(err))
 			return
 		}
 		if p.Mode == "remote" {
@@ -268,7 +274,7 @@ func (s *Service) saveQuotas(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollback(r.Context(), tx, "save_quotas", "")
+	defer rollback(r.Context(), tx, "")
 	p, err := s.policy(r.Context(), tx, true)
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
@@ -293,9 +299,9 @@ func (s *Service) saveQuotas(w http.ResponseWriter, r *http.Request) {
 		var amount *Amount
 		if err = json.Unmarshal(v.Credits, &amount); err != nil || amount != nil && (*amount < 0 || int64(*amount)%scale != 0) {
 			if err != nil {
-				slog.WarnContext(r.Context(), "操作失败", "module", "billing", "operation", "saveQuotas", "error", err)
+				slog.With("error", err, "module", "billing").WarnContext(r.Context(), "保存额度失败")
 			}
-			resource.Fail(r.Context(), w, resource.Invalid("额度需为非负整数积分或 null"))
+			resource.Fail(r.Context(), w, resource.Invalid("额度需为非负整数积分或 null").WithCause(err))
 			return
 		}
 		if v.Type == "group" && v.ID == rootGroup {
@@ -367,9 +373,9 @@ func normalizeResetIDs(ids []string, field string) ([]string, error) {
 		var value pgtype.UUID
 		if err := value.Scan(id); err != nil || !value.Valid {
 			if err != nil {
-				slog.Warn("操作失败", "module", "billing", "operation", "normalizeResetIDs", "error", err)
+				slog.With("error", err, "module", "billing").Warn("校验重置账户列表失败")
 			}
-			return nil, resource.Invalid(field + " 必须包含有效的 UUID")
+			return nil, resource.Invalid(field + " 必须包含有效的 UUID").WithCause(err)
 		}
 		normalized = append(normalized, value.String())
 	}
@@ -410,7 +416,7 @@ func (s *Service) resetQuotas(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollback(ctx, tx, "reset_credits", "")
+	defer rollback(ctx, tx, "")
 	queries := sqlc.New(tx)
 	if err = queries.ShareGroupsForReset(ctx); err != nil {
 		resource.Fail(r.Context(), w, err)
@@ -542,7 +548,7 @@ func (s *Service) adjust(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollback(ctx, tx, "adjust_balance", "")
+	defer rollback(ctx, tx, "")
 	p, err := s.policy(ctx, tx, false)
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
@@ -617,7 +623,7 @@ func pageParams(r *http.Request, maxSize int) (int, int) {
 	size, sizeErr := strconv.Atoi(r.URL.Query().Get("page_size"))
 	if pageErr != nil || page < 1 {
 		if pageErr != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "billing", "operation", "pageParams", "error", pageErr)
+			slog.With("error", pageErr, "module", "billing").WarnContext(r.Context(), "解析账单分页参数失败")
 		}
 		page = 1
 	}
@@ -626,7 +632,7 @@ func pageParams(r *http.Request, maxSize int) (int, int) {
 	}
 	if sizeErr != nil || size < 1 || size > maxSize {
 		if sizeErr != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "billing", "operation", "pageParams", "error", sizeErr)
+			slog.With("error", sizeErr, "module", "billing").WarnContext(r.Context(), "解析账单分页参数失败")
 		}
 		size = 20
 	}
@@ -653,7 +659,7 @@ func (s *Service) refund(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollback(ctx, tx, "refund", id)
+	defer rollback(ctx, tx, id)
 	var account, mode, status, amountText, category, item string
 	var record sqlc.LockRefundRow
 	record, err = sqlc.New(tx).LockRefund(ctx, id)
@@ -671,9 +677,9 @@ func (s *Service) refund(w http.ResponseWriter, r *http.Request) {
 	amount, err := ParseAmount(amountText)
 	if err != nil || amount <= 0 || status != "settled" {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "billing", "operation", "refund", "error", err)
+			slog.With("error", err, "module", "billing").WarnContext(r.Context(), "处理退款失败")
 		}
-		resource.Fail(r.Context(), w, fail(409, "transaction_not_refundable", "仅已结算的非零本地扣款可退款"))
+		resource.Fail(r.Context(), w, web.Reject(409, "transaction_not_refundable", "仅已结算的非零本地扣款可退款").WithCause(err))
 		return
 	}
 	var existing bool
@@ -704,9 +710,9 @@ func (s *Service) refund(w http.ResponseWriter, r *http.Request) {
 	current, err := ParseAmount(balance)
 	if err != nil || current > maxAmount-amount {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "billing", "operation", "refund", "error", err)
+			slog.With("error", err, "module", "billing").WarnContext(r.Context(), "处理退款失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("退款后余额超出允许范围，请先处理账户额度"))
+		resource.Fail(r.Context(), w, resource.Invalid("退款后余额超出允许范围，请先处理账户额度").WithCause(err))
 		return
 	}
 	_, err = sqlc.New(tx).AdjustBalance(ctx, sqlc.AdjustBalanceParams{ID: account, Balance: amount.String()})

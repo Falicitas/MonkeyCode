@@ -2,10 +2,12 @@ package session
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -47,8 +49,10 @@ func (s *Service) authenticateHost(ctx context.Context, tx pgx.Tx, machine strin
 	return s.hosts.AuthenticateHost(ctx, tx, p, machine)
 }
 
-func checkHostVerification(row sessionRow, verified bool) error {
+func checkHostVerification(ctx context.Context, row sessionRow, verified bool) error {
 	if row.HostVerified && !verified {
+		logging.Bind(ctx, slog.String("phase", "session_host"))
+		logging.ResponseDetail(ctx, "会话已绑定认证宿主，当前上报未通过宿主认证", nil)
 		return sessionFailure(http.StatusForbidden, "device_identity_required", "此会话需要认证宿主上报")
 	}
 	return nil

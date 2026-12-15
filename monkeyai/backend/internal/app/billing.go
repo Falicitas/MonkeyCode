@@ -24,6 +24,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/session"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/setting"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/videogen"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 type applicationHandler struct {
@@ -88,6 +89,8 @@ func (r modelUsageReconciler) Reconcile(ctx context.Context, request billing.Rec
 			return billing.ReconciliationResult{}, err
 		}
 	}
+	ctx = logging.JobContext(ctx, "", request.ResourceID, request.TransactionID)
+	logging.Bind(ctx, slog.String("response_id", request.RequestID))
 	result, err := r.responses.Reconcile(ctx, proxy.Target{
 		OwnershipType: item.OwnershipType,
 		ProxyURL:      proxyURL,
@@ -124,21 +127,21 @@ func (r modelUsageReconciler) Reconcile(ctx context.Context, request billing.Rec
 func (b modelBilling) Begin(ctx context.Context, t proxy.Target, r proxy.BillingRequest) (proxy.Reservation, error) {
 	var data map[string]json.RawMessage
 	if err := json.Unmarshal(r.Body, &data); err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "app", "operation", "Begin", "error", err)
-		return proxy.Reservation{}, resource.Invalid("模型请求无效")
+		slog.With("error", err, "module", "app").WarnContext(ctx, "开启事务失败")
+		return proxy.Reservation{}, resource.Invalid("模型请求无效").WithCause(err)
 	}
 	for _, key := range []string{"n", "best_of"} {
 		if raw, ok := data[key]; ok {
 			var count int
-			if json.Unmarshal(raw, &count) != nil || count != 1 {
-				return proxy.Reservation{}, resource.Invalid("计费代理仅支持单结果模型调用")
+			if err := json.Unmarshal(raw, &count); err != nil || count != 1 {
+				return proxy.Reservation{}, resource.Invalid("计费代理仅支持单结果模型调用").WithCause(err)
 			}
 		}
 	}
 	if raw, ok := data["background"]; ok {
 		var background bool
-		if json.Unmarshal(raw, &background) != nil || background {
-			return proxy.Reservation{}, resource.Invalid("计费代理暂不支持后台异步生成")
+		if err := json.Unmarshal(raw, &background); err != nil || background {
+			return proxy.Reservation{}, resource.Invalid("计费代理暂不支持后台异步生成").WithCause(err)
 		}
 	}
 	var limit int64
@@ -147,9 +150,9 @@ func (b modelBilling) Begin(ctx context.Context, t proxy.Target, r proxy.Billing
 			var v int64
 			if err := json.Unmarshal(raw, &v); err != nil || v <= 0 {
 				if err != nil {
-					slog.WarnContext(ctx, "操作失败", "module", "app", "operation", "Begin", "error", err)
+					slog.With("error", err, "module", "app").WarnContext(ctx, "开启事务失败")
 				}
-				return proxy.Reservation{}, resource.Invalid("输出限制须为正整数")
+				return proxy.Reservation{}, resource.Invalid("输出限制须为正整数").WithCause(err)
 			}
 			if limit == 0 || v < limit {
 				limit = v

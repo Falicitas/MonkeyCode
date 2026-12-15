@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/emaildomain"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberpolicy"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"io"
 	"log/slog"
 	"net/http"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/emaildomain"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberpolicy"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/go-chi/chi/v5"
@@ -21,7 +20,7 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 	router.Get("/settings", func(w http.ResponseWriter, r *http.Request) {
 		records, err := s.AdminList(r.Context())
 		if err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "setting.operation.error", "读取设置列表失败", "module", "setting", "operation", "RegisterAdmin", "error", err)
+			slog.With("error", err, "module", "setting").ErrorContext(r.Context(), "读取设置列表失败")
 			settingError(r.Context(), w, http.StatusInternalServerError, "读取设置失败")
 			return
 		}
@@ -34,7 +33,7 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 			if errors.Is(err, ErrUnknownKey) || errors.Is(err, ErrNotFound) {
 				status = http.StatusNotFound
 			} else {
-				logging.Event(r.Context(), slog.Default(), slog.LevelError, "setting.operation.error", "读取设置失败", "module", "setting", "operation", "RegisterAdmin", "key", chi.URLParam(r, "key"), "error", err)
+				slog.With("error", err, "module", "setting", "key", chi.URLParam(r, "key")).ErrorContext(r.Context(), "读取设置失败")
 			}
 			settingError(r.Context(), w, status, "设置不存在")
 			return
@@ -83,7 +82,7 @@ func (s *Service) patchRegistrationDomains(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "setting.operation.error", "更新注册域名失败", "error", err)
+		slog.With("error", err).ErrorContext(r.Context(), "更新注册域名失败")
 		_ = web.InternalResponse(r.Context(), w)
 		return
 	}
@@ -131,7 +130,7 @@ func (s *Service) putSetting(w http.ResponseWriter, r *http.Request) {
 		SchemaVersion int             `json:"schema_version"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&input); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "setting", "operation", "putSetting", "error", err)
+		slog.With("error", err, "module", "setting").WarnContext(r.Context(), "写入系统设置失败")
 		settingError(r.Context(), w, http.StatusBadRequest, "请求格式无效")
 		return
 	}
@@ -143,7 +142,7 @@ func (s *Service) putSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	record, err = s.adminRecord(r.Context(), record)
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "setting.operation.error", "设置响应脱敏失败", "module", "setting", "operation", "putSetting", "key", record.Key, "error", err)
+		slog.With("error", err, "module", "setting", "key", record.Key).ErrorContext(r.Context(), "设置响应脱敏失败")
 		settingError(r.Context(), w, http.StatusInternalServerError, "设置已保存，但响应脱敏失败")
 		return
 	}
@@ -154,7 +153,7 @@ func settingJSON(ctx context.Context, w http.ResponseWriter, status int, value a
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(value); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "setting.operation.warn", "写入设置响应失败", "module", "setting", "operation", "settingJSON", "error", err)
+		slog.With("error", err, "module", "setting").WarnContext(ctx, "写入设置响应失败")
 	}
 }
 

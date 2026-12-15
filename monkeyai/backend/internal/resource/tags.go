@@ -81,12 +81,12 @@ func Tags(ctx context.Context, q Queryer, kind, id string) ([]Object, error) {
 func SaveTags(ctx context.Context, q Queryer, kind, id, actor string, raw any) error {
 	data, err := json.Marshal(raw)
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "resource", "operation", "SaveTags", "error", err)
-		return InvalidCode("tags_invalid", "标签格式无效")
+		slog.With("error", err, "module", "resource").WarnContext(ctx, "保存资源标签失败")
+		return InvalidCode("tags_invalid", "标签格式无效").WithCause(err)
 	}
 	var ids []string
-	if string(data) == "null" || json.Unmarshal(data, &ids) != nil {
-		return InvalidCode("tags_invalid", "tag_ids 必须是标签 ID 数组")
+	if err := json.Unmarshal(data, &ids); err != nil || string(data) == "null" {
+		return InvalidCode("tags_invalid", "tag_ids 必须是标签 ID 数组").WithCause(err)
 	}
 	queries := sqlc.New(q)
 	if err := queries.RemoveResourceTags(ctx, sqlc.RemoveResourceTagsParams{ResourceType: kind, ResourceID: id}); err != nil {

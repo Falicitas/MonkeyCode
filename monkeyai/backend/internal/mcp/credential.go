@@ -14,17 +14,16 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
 
-var authorizationRequired = &resource.Error{Status: 403, Code: "authorization_required", Message: "请先完成所选凭证的认证"}
-var selectionRequired = &resource.Error{Status: 400, Code: "credential_selection_required", Message: "请选择此连接使用的凭证"}
+var authorizationRequired = web.Reject(403, "authorization_required", "请先完成所选凭证的认证")
+var selectionRequired = web.Reject(400, "credential_selection_required", "请选择此连接使用的凭证")
 
 func staleCredential(c, cred resource.Object) bool {
 	return cred != nil && cred["revoked_at"] == nil && c.Int("config_revision") != cred.Int("config_revision")
@@ -47,7 +46,7 @@ func credentialStatus(c, cred resource.Object) string {
 	if c.String("authorization_method") == "http_header" {
 		b, err := json.Marshal(cred["http_headers"])
 		if err != nil {
-			logging.Event(context.Background(), slog.Default(), slog.LevelError, "mcp.operation.error", "编码认证 Header 失败", "module", "mcp", "operation", "credentialStatus", "connector_id", c.String("id"), "credential_id", cred.String("id"), "error", err)
+			slog.With("error", err, "module", "mcp", "connector_id", c.String("id"), "credential_id", cred.String("id")).Error("编码认证 Header 失败")
 			return "authorization_required"
 		}
 		if _, err := decodeHeaders(b); err == nil {
@@ -161,7 +160,7 @@ func manageCredential(c resource.Object, admin bool) error {
 }
 func matchCredential(r *http.Request, cred resource.Object) error {
 	if r.Header.Get("If-Match") == "" {
-		return &resource.Error{Status: 428, Code: "precondition_required", Message: "更新需要 If-Match"}
+		return web.Reject(428, "precondition_required", "更新需要 If-Match")
 	}
 	if r.Header.Get("If-Match") != fmt.Sprintf(`"%v"`, cred["revision"]) {
 		return resource.Conflict
@@ -184,7 +183,7 @@ func decodeHeaderFields(raw []byte, allowEmpty bool) (map[string]string, error) 
 	first, err := d.Token()
 	if err != nil || first != json.Delim('{') {
 		if err != nil {
-			slog.Warn("操作失败", "module", "mcp", "operation", "decodeHeaders", "error", err)
+			slog.With("error", err, "module", "mcp").Warn("解析认证请求头失败")
 		}
 		return nil, invalid
 	}
@@ -195,7 +194,7 @@ func decodeHeaderFields(raw []byte, allowEmpty bool) (map[string]string, error) 
 		key, ok := token.(string)
 		if err != nil || !ok || key == "" || len(key) > 256 {
 			if err != nil {
-				slog.Warn("操作失败", "module", "mcp", "operation", "decodeHeaders", "error", err)
+				slog.With("error", err, "module", "mcp").Warn("解析认证请求头失败")
 			}
 			return nil, invalid
 		}
@@ -228,7 +227,7 @@ func decodeHeaderFields(raw []byte, allowEmpty bool) (map[string]string, error) 
 	}
 	if _, err := d.Token(); err != nil || (!allowEmpty && len(out) == 0) {
 		if err != nil {
-			slog.Warn("操作失败", "module", "mcp", "operation", "decodeHeaders", "error", err)
+			slog.With("error", err, "module", "mcp").Warn("解析认证请求头失败")
 		}
 		return nil, invalid
 	}
@@ -289,7 +288,7 @@ func (s *Service) saveCredential(w http.ResponseWriter, r *http.Request, admin b
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollbackMCP(ctx, tx, chi.URLParam(r, "id"), chi.URLParam(r, "credentialID"), "save_credential")
+	defer rollbackMCP(ctx, tx, chi.URLParam(r, "id"), chi.URLParam(r, "credentialID"))
 	c, err := s.lockConnector(ctx, tx, chi.URLParam(r, "id"), u.ID, admin)
 	if err == nil {
 		err = manageCredential(c, admin)
@@ -399,7 +398,7 @@ func (s *Service) saveCredential(w http.ResponseWriter, r *http.Request, admin b
 		check, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		if _, testErr := s.testConnection(check, c, out, u.ID, admin); testErr != nil {
-			logging.Event(check, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "保存凭证后连接测试失败", "module", "mcp", "operation", "saveCredential", "connector_id", c.String("id"), "credential_id", id, "failure", testErr)
+			slog.With("error", testErr, "module", "mcp", "connector_id", c.String("id"), "credential_id", id).WarnContext(check, "保存凭证后连接测试失败")
 		}
 		out, err = s.Credential(check, s.Store.Pool, c, u.ID, id)
 	}

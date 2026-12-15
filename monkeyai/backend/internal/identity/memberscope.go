@@ -2,11 +2,12 @@ package identity
 
 import (
 	"context"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
 )
 
 // MemberReads must be attached after RequireAdminOrGroupSupervisor. Resolve once per request,
@@ -34,7 +35,7 @@ func (s *Service) employeeScope(w http.ResponseWriter, r *http.Request) (members
 	defer cancel()
 	ids, err := sqlc.New(s.db).ManagedMemberIDs(ctx, user.ID)
 	if err != nil {
-		slog.ErrorContext(ctx, "读取主管成员范围失败", "error", err)
+		slog.With("error", err).ErrorContext(ctx, "读取主管成员范围失败")
 		writeError(r.Context(), w, 503, "service_unavailable", "暂时无法读取管辖范围")
 		return memberscope.Scope{}, false
 	}

@@ -8,13 +8,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 )
@@ -52,7 +57,7 @@ type importContext struct {
 func (s *Service) WithAnyDoc(c AnyDocConfig) *Service { s.anydoc = c; return s }
 func (s *Service) signImport(c any) (string, error) {
 	if len(s.anydoc.SigningKey) < 32 {
-		return "", &resource.Error{Status: 503, Code: "import_unavailable", Message: "文件导入签名密钥未配置"}
+		return "", web.Reject(503, "import_unavailable", "文件导入签名密钥未配置")
 	}
 	b, e := json.Marshal(c)
 	if e != nil {
@@ -72,7 +77,7 @@ func (s *Service) verifyImport(token, purpose string) (importContext, error) {
 	}
 	sig, e := base64.RawURLEncoding.DecodeString(parts[1])
 	if e != nil {
-		return c, bad
+		return c, bad.WithCause(e)
 	}
 	h := hmac.New(sha256.New, []byte(s.anydoc.SigningKey))
 	h.Write([]byte(parts[0]))
@@ -81,10 +86,10 @@ func (s *Service) verifyImport(token, purpose string) (importContext, error) {
 	}
 	b, e := base64.RawURLEncoding.DecodeString(parts[0])
 	if e != nil {
-		return c, bad
+		return c, bad.WithCause(e)
 	}
-	if json.Unmarshal(b, &c) != nil || c.Purpose != purpose || c.Expires <= time.Now().Unix() || c.Actor == "" || c.KB == "" || c.ID == "" || c.DocumentID == "" {
-		return c, bad
+	if err := json.Unmarshal(b, &c); err != nil || c.Purpose != purpose || c.Expires <= time.Now().Unix() || c.Actor == "" || c.KB == "" || c.ID == "" || c.DocumentID == "" {
+		return c, bad.WithCause(err)
 	}
 	return c, nil
 }
@@ -111,7 +116,7 @@ type anydocTask struct {
 func (s *Service) anydocRequest(ctx context.Context, method, endpoint, contentType string, body io.Reader, output any) error {
 	u, e := url.Parse(s.anydoc.URL)
 	if e != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return &resource.Error{Status: 503, Code: "anydoc_unavailable", Message: "anydoc 未配置"}
+		return web.Reject(503, "anydoc_unavailable", "anydoc 未配置")
 	}
 	req, e := http.NewRequestWithContext(ctx, method, strings.TrimRight(s.anydoc.URL, "/")+endpoint, body)
 	if e != nil {
@@ -132,17 +137,22 @@ func (s *Service) anydocRequest(ctx context.Context, method, endpoint, contentTy
 	client := http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, e := client.Do(req)
 	if e != nil {
-		return &resource.Error{Status: 503, Code: "anydoc_request_uncertain", Message: "anydoc 请求结果不确定，请使用相同上下文重试"}
+		slog.With("error", e, "module", "kb").WarnContext(ctx, "AnyDoc 请求失败")
+		return resource.Error{Status: 503, Code: "anydoc_request_uncertain", Message: "anydoc 请求结果不确定，请使用相同上下文重试"}.WithCause(e)
 	}
 	defer resp.Body.Close()
 	// JSON escapes can expand every source byte to six bytes; validate decoded text separately.
 	const responseLimit = 6*importContentLimit + (64 << 10)
 	data, e := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 	if e != nil {
-		return &resource.Error{Status: 503, Code: "anydoc_request_uncertain", Message: "anydoc 响应读取失败，请使用相同上下文重试"}
+		slog.With("error", e, "upstream_status", resp.StatusCode).WarnContext(ctx, "读取 AnyDoc 响应失败")
+		return resource.Error{Status: 503, Code: "anydoc_request_uncertain", Message: "anydoc 响应读取失败，请使用相同上下文重试"}.WithCause(e)
 	}
 	if resp.StatusCode == 429 || resp.StatusCode >= 500 {
-		return &resource.Error{Status: 503, Code: "anydoc_unavailable", Message: "anydoc 繁忙，请稍后使用相同上下文重试"}
+		attrs := upstream.BodyAttrs(data)
+		slog.With("event", "upstream.failed", "module", "anydoc", "upstream_status", resp.StatusCode, slog.GroupAttrs("", attrs...)).WarnContext(ctx, "AnyDoc 转换请求失败")
+		cause := upstream.Cause(attrs, fmt.Errorf("AnyDoc 返回 HTTP %d", resp.StatusCode))
+		return resource.Error{Status: 503, Code: "anydoc_unavailable", Message: "anydoc 繁忙，请稍后使用相同上下文重试"}.WithCause(cause)
 	}
 	if len(data) > responseLimit {
 		return errors.New("anydoc 响应超限")
@@ -152,13 +162,19 @@ func (s *Service) anydocRequest(ctx context.Context, method, endpoint, contentTy
 		Data    json.RawMessage `json:"data"`
 		Err     string          `json:"err"`
 	}
-	if json.Unmarshal(data, &envelope) != nil {
-		return &resource.Error{Status: 503, Code: "anydoc_request_uncertain", Message: "anydoc 响应格式无效，请使用相同上下文重试"}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		attrs := []slog.Attr{slog.Any("error", err)}
+		if resp.StatusCode >= 300 {
+			attrs = append(attrs, upstream.BodyAttrs(data)...)
+		}
+		slog.With("event", "upstream.failed", "module", "anydoc", "upstream_status", resp.StatusCode, slog.GroupAttrs("", attrs...)).WarnContext(ctx, "AnyDoc 转换请求失败")
+		return resource.Error{Status: 503, Code: "anydoc_request_uncertain", Message: "anydoc 响应格式无效，请使用相同上下文重试"}.WithCause(err)
 	}
 	if resp.StatusCode == 404 && envelope.Err == "task_not_found" {
 		return errAnyDocTaskMissing
 	}
 	if (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted) || !envelope.Success {
+		slog.With("event", "upstream.failed", "module", "anydoc", "upstream_status", resp.StatusCode, slog.GroupAttrs("", upstream.BusinessAttrs(data)...)).WarnContext(ctx, "AnyDoc 转换请求失败")
 		return errors.New("anydoc 转换请求失败")
 	}
 	if output == nil {
@@ -253,5 +269,7 @@ func (s *Service) cleanupAnyDoc(ctx context.Context, task string) {
 	}
 	cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_ = s.anydocRequest(cleanupCtx, http.MethodDelete, "/api/slim/task/delete?task_id="+url.QueryEscape(task), "", nil, nil)
+	if err := s.anydocRequest(cleanupCtx, http.MethodDelete, "/api/slim/task/delete?task_id="+url.QueryEscape(task), "", nil, nil); err != nil && !errors.Is(err, errAnyDocTaskMissing) {
+		slog.With("error", err, "job_id", task).WarnContext(cleanupCtx, "清理 AnyDoc 任务失败")
+	}
 }

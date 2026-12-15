@@ -187,7 +187,7 @@ func debugHandler(runtime *relay.Service) http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			if err := json.NewEncoder(w).Encode(runtime.Metrics()); err != nil {
-				slog.Error("写入输出失败", "module", "app", "operation", "debugHandler", "error", err)
+				slog.With("error", err, "module", "app").ErrorContext(r.Context(), "写入输出失败")
 			}
 		})
 	}
@@ -220,7 +220,7 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 		user, ok := identity.UserFromContext(ctx)
 		return ok && user.Role == "admin"
 	})
-identities := identity.NewService(pool, settings, cfg.PublicURL).WithDirectory(cfg.RuntimeStateDir).WithEmailSender(settings).WithLicense(capabilities)
+	identities := identity.NewService(pool, settings, cfg.PublicURL).WithDirectory(cfg.RuntimeStateDir).WithEmailSender(settings).WithLicense(capabilities)
 	identities.WithRedirectOrigins(cfg.OAuthRedirectOrigins)
 	executions := endpoint.NewExecution(pool, identities)
 	sessions.WithHostAuthorizer(executions)
@@ -366,7 +366,7 @@ identities := identity.NewService(pool, settings, cfg.PublicURL).WithDirectory(c
 			lookupInstance = source.InstanceID
 			instanceID, err = source.InstanceID(ctx)
 			if err != nil {
-				logger.WarnContext(ctx, "读取部署实例身份失败，设计资源签发不可用", "error", err)
+				logger.With("error", err).WarnContext(ctx, "读取部署实例身份失败，设计资源签发不可用")
 				instanceID = ""
 			}
 			break
@@ -434,9 +434,9 @@ identities := identity.NewService(pool, settings, cfg.PublicURL).WithDirectory(c
 		if cfg.Role == config.RoleControl {
 			relayClient, runtimeServices = execution.remoteRuntime(cfg, logger)
 			endpoints.WithRuntimeDirectory(relayClient.Directory())
-			endpointStore.WithExecutionRevoker(func(user, machine string, version int64) {
+			endpointStore.WithExecutionRevoker(func(ctx context.Context, user, machine string, version int64) {
 				if err := relayClient.InvalidateDevice(context.Background(), user, machine, version); err != nil {
-					logger.Warn("通知中继关闭已撤销设备失败", "machine_id", machine, "error", err)
+					logger.With("error", err, "machine_id", machine).WarnContext(ctx, "通知中继关闭已撤销设备失败")
 				}
 			})
 			relay.RegisterRevocation(router, identities, executions, relayClient.InvalidateDevice)
@@ -554,7 +554,11 @@ func (r modelResolver) Resolve(ctx context.Context, credential, requestedModel s
 
 func (a *App) Run(ctx context.Context) error {
 	defer a.database.Close()
-	defer logModuleClose(a.modules)
+	defer func() {
+		if err := closeModules(a.modules); err != nil {
+			slog.With("error", err).ErrorContext(ctx, "关闭宿主扩展失败")
+		}
+	}()
 	if a.relayClient != nil {
 		defer a.relayClient.Close()
 	}
@@ -591,7 +595,7 @@ func (a *App) Run(ctx context.Context) error {
 		start(a.resourceImports.Run)
 		start(func(ctx context.Context) {
 			if err := a.feedback.Run(ctx, time.Hour); err != nil {
-				slog.Error("清理反馈失败", "error", err)
+				slog.With("error", err).ErrorContext(ctx, "清理反馈失败")
 			}
 		})
 	}
@@ -677,7 +681,7 @@ func (a *App) cleanupRuntimeKeys(ctx context.Context) {
 			err := a.runtimeKeys.CleanupRuntimeKeys(scan)
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				logging.Event(ctx, slog.Default(), slog.LevelWarn, "worker.scan.failed", "回收独立执行密钥标记失败", "module", "app", "error", err)
+				slog.With("error", err, "event", "worker.scan.failed", "module", "app").WarnContext(ctx, "回收独立执行密钥标记失败")
 			}
 		}
 	}
@@ -691,12 +695,12 @@ type readiness struct {
 
 func (r readiness) Ping(ctx context.Context) error {
 	if r.endpoints != nil && !r.endpoints.Ready() {
-		return logging.Dependency("endpoint", errors.New("端点桥接正在停止"))
+		return httpapi.Dependency("endpoint", errors.New("端点桥接正在停止"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := r.pool.Ping(ctx); err != nil {
-		return logging.Dependency("database", err)
+		return httpapi.Dependency("database", err)
 	}
-	return logging.Dependency("object_storage", r.storage.Ping(ctx))
+	return httpapi.Dependency("object_storage", r.storage.Ping(ctx))
 }

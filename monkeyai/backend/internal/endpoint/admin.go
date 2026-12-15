@@ -3,6 +3,7 @@ package endpoint
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -44,7 +45,7 @@ func deviceFilters(r *http.Request) ([]byte, error) {
 	if id := filters["user_id"]; id != "" {
 		var value pgtype.UUID
 		if err := value.Scan(id); err != nil || !value.Valid {
-			return nil, resource.Invalid("用户 ID 无效")
+			return nil, resource.Invalid("用户 ID 无效").WithCause(err)
 		}
 	}
 	if status := filters["status"]; status != "" && status != "active" && status != "revoked" {
@@ -58,7 +59,7 @@ func deviceFilters(r *http.Request) ([]byte, error) {
 		}
 		at, err := time.Parse(time.RFC3339Nano, value)
 		if err != nil {
-			return nil, resource.Invalid("时间需使用 RFC3339 格式")
+			return nil, resource.Invalid("时间需使用 RFC3339 格式").WithCause(err)
 		}
 		filters[key] = at.UTC().Format(time.RFC3339Nano)
 		if key == "from" {
@@ -83,7 +84,7 @@ func devicePage(r *http.Request) (int, int, error) {
 		if raw := r.URL.Query().Get(entry.key); raw != "" {
 			value, err := strconv.Atoi(raw)
 			if err != nil || value < 1 || value > entry.max {
-				return 0, 0, resource.Invalid("分页参数无效")
+				return 0, 0, resource.Invalid("分页参数无效").WithCause(err)
 			}
 			*entry.value = value
 		}
@@ -105,7 +106,7 @@ func (s *Service) adminDevices(w http.ResponseWriter, r *http.Request, scope mem
 	}
 	reader, ok := s.store.(AdminReader)
 	if !ok {
-		resource.Fail(r.Context(), w, &resource.Error{Status: 503, Code: "service_unavailable", Message: "设备清单暂不可用"})
+		resource.Fail(r.Context(), w, resource.Error{Status: 503, Code: "service_unavailable", Message: "设备清单暂不可用"}.WithCause(errors.New("设备存储未实现 AdminReader")))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -137,7 +138,7 @@ func (s *Service) adminOverview(w http.ResponseWriter, r *http.Request, scope me
 	}
 	reader, ok := s.store.(AdminReader)
 	if !ok {
-		resource.Fail(r.Context(), w, &resource.Error{Status: 503, Code: "service_unavailable", Message: "设备清单暂不可用"})
+		resource.Fail(r.Context(), w, resource.Error{Status: 503, Code: "service_unavailable", Message: "设备清单暂不可用"}.WithCause(errors.New("设备存储未实现 AdminReader")))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)

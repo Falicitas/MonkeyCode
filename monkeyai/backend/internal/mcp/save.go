@@ -14,6 +14,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/mcp/sqlc/connector"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -60,15 +61,15 @@ func parseConnectorSave(w http.ResponseWriter, r *http.Request) (resource.Object
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&change.input); err != nil {
-		return nil, nil, resource.InvalidCode("credential_input_required", "凭证配置无效")
+		return nil, nil, resource.InvalidCode("credential_input_required", "凭证配置无效").WithCause(err)
 	}
 	input := &change.input
 	if input.ID != "" {
 		if _, err := uuid.Parse(input.ID); err != nil {
-			return nil, nil, resource.InvalidCode("credential_input_required", "凭证 ID 无效")
+			return nil, nil, resource.InvalidCode("credential_input_required", "凭证 ID 无效").WithCause(err)
 		}
 		if input.Revision == nil {
-			return nil, nil, &resource.Error{Status: 428, Code: "precondition_required", Message: "更新凭证需要 revision"}
+			return nil, nil, web.Reject(428, "precondition_required", "更新凭证需要 revision")
 		}
 	}
 	if input.Revision != nil && (input.ID == "" || *input.Revision < 1) {
@@ -252,7 +253,7 @@ func (s *Service) saveConnector(w http.ResponseWriter, r *http.Request) {
 			cred, credErr := s.Credential(check, s.Store.Pool, c, actor.ID, change.testID)
 			if credErr == nil {
 				if _, testErr := s.testConnection(check, c, cred, actor.ID, true); testErr != nil {
-					slog.WarnContext(check, "保存连接器凭证后连接测试失败", "module", "mcp", "connector_id", out.String("id"), "credential_id", change.testID, "error", testErr)
+					slog.With("error", testErr, "module", "mcp", "connector_id", out.String("id"), "credential_id", change.testID).WarnContext(check, "保存连接器凭证后连接测试失败")
 				}
 			}
 		}

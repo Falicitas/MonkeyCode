@@ -13,8 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 )
 
 type remoteClient struct {
@@ -50,6 +51,17 @@ func (c *remoteClient) request(ctx context.Context, method string, body []byte) 
 	return c.http.Do(req)
 }
 
+func (c *remoteClient) secrets() []string {
+	values := []string{c.session}
+	for _, v := range c.headers {
+		values = append(values, v)
+		if _, token, ok := strings.Cut(v, " "); ok {
+			values = append(values, token)
+		}
+	}
+	return values
+}
+
 func (c *remoteClient) close() {
 	defer c.http.CloseIdleConnections()
 	if c.session == "" {
@@ -59,11 +71,16 @@ func (c *remoteClient) close() {
 	defer cancel()
 	response, err := c.request(ctx, http.MethodDelete, nil)
 	if err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "关闭 MCP 会话失败", "module", "mcp", "operation", "close", "operation", "delete_session", "failure", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "关闭 MCP 会话失败")
 		return
 	}
+	if response.StatusCode >= 400 {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "mcp", upstream.Response(ctx, response, upstream.BodyAttrs, c.secrets()...)).WarnContext(ctx, "关闭 MCP 会话失败")
+		}
+	}
 	if err := response.Body.Close(); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "关闭 MCP 会话响应失败", "module", "mcp", "operation", "close", "operation", "delete_session", "failure", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "关闭 MCP 会话响应失败")
 	}
 }
 
@@ -78,10 +95,13 @@ func (c *remoteClient) call(ctx context.Context, id int, method string, params a
 	}
 	defer func() {
 		if err := response.Body.Close(); err != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "关闭 MCP 调用响应失败", "module", "mcp", "operation", "call", "operation", "call", "failure", err)
+			slog.With("error", err, "module", "mcp").WarnContext(ctx, "关闭 MCP 调用响应失败")
 		}
 	}()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "mcp", upstream.Response(ctx, response, upstream.BodyAttrs, c.secrets()...)).WarnContext(ctx, "MCP 上游请求失败")
+		}
 		return nil, remoteStatus(response.StatusCode)
 	}
 	if method == "initialize" {
@@ -89,7 +109,7 @@ func (c *remoteClient) call(ctx context.Context, id int, method string, params a
 	}
 	media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "call", "error", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "调用远程服务失败")
 		return nil, failure("mcp_protocol_invalid", err)
 	}
 	var data []byte
@@ -142,7 +162,7 @@ func (c *remoteClient) call(ctx context.Context, id int, method string, params a
 	}
 	if err = json.Unmarshal(data, &reply); err != nil || reply.ID != id || reply.Version != "2.0" || (len(reply.Result) == 0) == (len(reply.Error) == 0) {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "call", "error", err)
+			slog.With("error", err, "module", "mcp").WarnContext(ctx, "调用远程服务失败")
 		}
 		return nil, failure("mcp_protocol_invalid", err)
 	}
@@ -152,8 +172,14 @@ func (c *remoteClient) call(ctx context.Context, id int, method string, params a
 			Message *string         `json:"message"`
 			Data    json.RawMessage `json:"data"`
 		}
-		if json.Unmarshal(reply.Error, &fault) != nil || fault.Code == nil || fault.Message == nil {
-			return nil, failure("mcp_protocol_invalid", nil)
+		attrs := upstream.BodyAttrs(reply.Error, c.secrets()...)
+		err := json.Unmarshal(reply.Error, &fault)
+		if err != nil {
+			attrs = append(attrs, slog.Any("error", err))
+		}
+		slog.With("event", "upstream.failed", "module", "mcp", "upstream_status", response.StatusCode, slog.GroupAttrs("", attrs...)).WarnContext(ctx, "MCP 上游请求失败")
+		if err != nil || fault.Code == nil || fault.Message == nil {
+			return nil, failure("mcp_protocol_invalid", err)
 		}
 		return nil, &rpcError{Code: *fault.Code, Message: *fault.Message, Data: fault.Data}
 	}
@@ -186,16 +212,21 @@ func openRemoteWithClient(ctx context.Context, target string, headers map[string
 	var h struct {
 		Version string `json:"protocolVersion"`
 	}
-	if json.Unmarshal(result, &h) != nil || !supportedVersion(h.Version) {
-		return nil, failure("mcp_protocol_unsupported", nil)
+	if err := json.Unmarshal(result, &h); err != nil || !supportedVersion(h.Version) {
+		return nil, failure("mcp_protocol_unsupported", err)
 	}
 	c.version = h.Version
 	response, err := c.request(ctx, http.MethodPost, []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
 	if err != nil {
 		return nil, err
 	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "mcp", upstream.Response(ctx, response, upstream.BodyAttrs, c.secrets()...)).WarnContext(ctx, "MCP 握手失败")
+		}
+	}
 	if err := response.Body.Close(); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "mcp.operation.warn", "关闭 MCP 握手响应失败", "module", "mcp", "operation", "openRemoteWithClient", "operation", "initialize", "failure", err)
+		slog.With("error", err, "module", "mcp").WarnContext(ctx, "关闭 MCP 握手响应失败")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, remoteStatus(response.StatusCode)

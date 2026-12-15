@@ -69,7 +69,7 @@ func validateMetadata(e Entry) error {
 	var meta map[string]json.RawMessage
 	if err := decode(e.Metadata, &meta); err != nil || meta == nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "designcatalog", "operation", "validateMetadata", "error", err)
+			slog.With("error", err, "module", "designcatalog").Warn("校验资源元数据失败")
 		}
 		return errors.New("metadata 必须是对象")
 	}
@@ -107,7 +107,7 @@ func validateMetadata(e Entry) error {
 			return fmt.Errorf("metadata.%s 不接受 null", key)
 		}
 		if err := json.Unmarshal(b, target); err != nil {
-			slog.Warn("操作失败", "module", "designcatalog", "operation", "validateMetadata", "error", err)
+			slog.With("error", err, "module", "designcatalog").Warn("校验资源元数据失败")
 			return fmt.Errorf("metadata.%s 类型错误", key)
 		}
 	}
@@ -170,7 +170,7 @@ func ContentDigest(e Entry) (string, error) {
 			return "", errors.New("files 引用无效或重复")
 		}
 		if _, _, err := mime.ParseMediaType(f.MIME); err != nil {
-			slog.Warn("操作失败", "module", "designcatalog", "operation", "ContentDigest", "error", err)
+			slog.With("error", err, "module", "designcatalog").Warn("计算内容摘要失败")
 			return "", errors.New("files MIME 无效")
 		}
 		names[f.Path] = true
@@ -251,7 +251,7 @@ func ManifestDigest(raw []byte) (string, error) {
 	token, err := dec.Token()
 	if err != nil || token != json.Delim('{') {
 		if err != nil {
-			slog.Warn("操作失败", "module", "designcatalog", "operation", "ManifestDigest", "error", err)
+			slog.With("error", err, "module", "designcatalog").Warn("计算清单摘要失败")
 		}
 		return "", errors.New("manifest 必须是对象")
 	}
@@ -298,7 +298,7 @@ func ManifestDigest(raw []byte) (string, error) {
 func stringValue(raw json.RawMessage) string {
 	var s string
 	if err := json.Unmarshal(raw, &s); err != nil {
-		slog.Error("解析数据失败", "module", "designcatalog", "operation", "stringValue", "error", err)
+		slog.With("error", err, "module", "designcatalog").Error("解析数据失败")
 	}
 	return s
 }

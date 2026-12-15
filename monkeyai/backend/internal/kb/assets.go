@@ -2,6 +2,7 @@ package kb
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"regexp"
@@ -88,7 +89,7 @@ func (s *Service) readAsset(ctx context.Context, id, name string) ([]byte, strin
 	}
 	mime := assetMIME(data)
 	if len(data) > imageUploadLimit || mime == "" || !strings.HasPrefix(name, strings.TrimPrefix(imageHash(data), "sha256:")+".") {
-		return nil, "", &resource.Error{Status: 502, Code: "storage_corrupted", Message: "知识库图片读取失败"}
+		return nil, "", resource.Error{Status: 502, Code: "storage_corrupted", Message: "知识库图片读取失败"}.WithCause(errors.New("知识库图片大小、媒体类型或内容摘要无效"))
 	}
 	return data, mime, nil
 }

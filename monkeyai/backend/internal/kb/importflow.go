@@ -187,7 +187,7 @@ type imageUploadContext struct {
 func (s *Service) submitFileConversion(ctx context.Context, c importContext) (string, error) {
 	callback, err := url.Parse(s.anydoc.CallbackBaseURL)
 	if err != nil || callback.Host == "" || (callback.Scheme != "http" && callback.Scheme != "https") {
-		return "", resource.Invalid("anydoc 回调地址未配置")
+		return "", resource.Invalid("anydoc 回调地址未配置").WithCause(err)
 	}
 	upload := imageUploadContext{
 		Purpose: "upload", ID: c.ID, DocumentID: c.DocumentID,

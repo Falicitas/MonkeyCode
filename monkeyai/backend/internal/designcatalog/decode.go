@@ -31,7 +31,7 @@ func validateProvenance(b json.RawMessage) error {
 	var fields map[string]json.RawMessage
 	if err := decode(b, &fields); err != nil || fields == nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "designcatalog", "operation", "validateProvenance", "error", err)
+			slog.With("error", err, "module", "designcatalog").Warn("校验资源来源失败")
 		}
 		return errors.New("provenance 必须是对象")
 	}

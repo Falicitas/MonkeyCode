@@ -140,7 +140,7 @@ func swapGUID(b []byte) {
 	b[6], b[7] = b[7], b[6]
 }
 func serviceBindError(ctx context.Context, err error, password string) error {
-	attrs := []slog.Attr{slog.String("dependency", "ldap"), slog.String("operation", "service_bind")}
+	attrs := []slog.Attr{slog.String("dependency", "ldap"), slog.String("event", "ldap.service_bind.failed")}
 	var result *ldap.Error
 	if errors.As(err, &result) {
 		attrs = append(attrs, slog.Int("ldap_result_code", int(result.ResultCode)))
@@ -149,7 +149,7 @@ func serviceBindError(ctx context.Context, err error, password string) error {
 	if msg := err.Error(); password != "" && strings.Contains(msg, password) {
 		err = errors.New(strings.ReplaceAll(msg, password, "[REDACTED]"))
 	}
-	logging.Diagnostic(ctx, slog.Default(), slog.LevelWarn, "ldap.service_bind.failed", err, attrs...)
+	logging.FromContext(ctx).With(slog.GroupAttrs("", append(attrs, slog.Any("error", err))...)).WarnContext(ctx, "目录服务账号绑定失败")
 	return errors.New("目录服务账号绑定失败")
 }
 

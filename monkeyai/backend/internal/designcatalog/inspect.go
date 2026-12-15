@@ -55,7 +55,7 @@ func Inspect(reader io.ReaderAt, size int64) (Inspection, error) {
 	}
 	defer func() {
 		if err := r.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "designcatalog", "operation", "Inspect", "error", err)
+			slog.With("error", err, "module", "designcatalog").Error("关闭资源失败")
 		}
 	}()
 	b, err := io.ReadAll(io.LimitReader(r, int64(f.UncompressedSize64)+1))
@@ -93,7 +93,7 @@ func Inspect(reader io.ReaderAt, size int64) (Inspection, error) {
 	}
 	_, out.NewDesign = design["schema_version"]
 	if err := json.Unmarshal(design["schema_version"], &out.Design.SchemaVersion); err != nil {
-		slog.Error("解析数据失败", "module", "designcatalog", "operation", "Inspect", "error", err)
+		slog.With("error", err, "module", "designcatalog").Error("解析数据失败")
 	}
 	out.Design.Supported = out.Design.SchemaVersion == SchemaVersion && stringValue(design["digest_schema"]) == DigestSchema
 	return out, nil

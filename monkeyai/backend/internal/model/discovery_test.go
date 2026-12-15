@@ -1,10 +1,12 @@
 package model
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -102,6 +105,10 @@ func TestDiscoveryRejectsInvalidConnection(t *testing.T) {
 }
 
 func TestDiscoveryDoesNotFollowRedirectsOrExposeUpstreamSecrets(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	var destinationCalls atomic.Int32
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { destinationCalls.Add(1) }))
 	defer destination.Close()
@@ -123,8 +130,31 @@ func TestDiscoveryDoesNotFollowRedirectsOrExposeUpstreamSecrets(t *testing.T) {
 			}
 		})
 	}
+	if strings.Count(logs.String(), "upstream echoed") != 3 || strings.Contains(logs.String(), "secret-key") {
+		t.Fatal(logs.String())
+	}
 	if destinationCalls.Load() != 0 {
 		t.Fatal("不能把密钥发送至重定向目标")
+	}
+}
+
+func TestDiscoveryRetainsDecodeCause(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	for _, tc := range []struct{ body, reason string }{
+		{`{"data":"not-an-array"}`, "cannot unmarshal string"},
+		{`{"data":[{"id":42}]}`, "cannot unmarshal number"},
+		{`{"error":{"message":"上游异常"}}`, "缺少 data"},
+	} {
+		logs.Reset()
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) }))
+		_, err := NewService(&repositoryStub{}).DiscoverModels(t.Context(), DiscoverInput{BaseURL: upstream.URL, Protocol: ProtocolOpenAIChat, APIKey: "example-key"})
+		upstream.Close()
+		if !errors.Is(err, errDiscoveryUpstream) || !strings.Contains(logs.String(), tc.reason) || (strings.Contains(tc.body, "上游异常") && !strings.Contains(logs.String(), "上游异常")) {
+			t.Fatalf("模型发现诊断缺失: %v %s", err, logs.String())
+		}
 	}
 }
 
@@ -161,12 +191,19 @@ func TestDiscoveryUsesProxy(t *testing.T) {
 }
 
 func TestDiscoveryCancellation(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer upstream.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
 	defer cancel()
-	_, err := NewService(&repositoryStub{}).DiscoverModels(ctx, DiscoverInput{BaseURL: upstream.URL, Protocol: ProtocolOpenAIChat, APIKey: "secret"})
+	_, err := NewService(&repositoryStub{}).DiscoverModels(ctx, DiscoverInput{BaseURL: upstream.URL + "?api_key=private-key&limit=5", Protocol: ProtocolOpenAIChat, APIKey: "secret"})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("请求应被取消: %v", err)
+	}
+	if strings.Contains(logs.String(), "private-key") || !strings.Contains(logs.String(), "limit=5") || !strings.Contains(logs.String(), "deadline exceeded") {
+		t.Fatalf("模型发现错误未保留安全的 URL 和超时原因：%s", logs.String())
 	}
 }

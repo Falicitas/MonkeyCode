@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"math"
 	"time"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -52,7 +54,7 @@ func (s *Service) Begin(ctx context.Context, r Request) (Reservation, error) {
 	if err != nil {
 		return Reservation{}, err
 	}
-	defer rollback(ctx, tx, "begin", "")
+	defer rollback(ctx, tx, "")
 	p, err := s.policy(ctx, tx, false)
 	if err != nil {
 		return Reservation{}, err
@@ -87,7 +89,7 @@ func (s *Service) Begin(ctx context.Context, r Request) (Reservation, error) {
 			if hash != r.RequestHash {
 				code = "idempotency_conflict"
 			}
-			return Reservation{}, &resource.Error{Status: 409, Code: code, Message: "该幂等键已受理，请查看原交易", References: map[string]string{"transaction_id": existing}}
+			return Reservation{}, web.Reject(409, code, "该幂等键已受理，请查看原交易").WithReferences(map[string]string{"transaction_id": existing})
 		}
 		if !errors.Is(e, pgx.ErrNoRows) {
 			return Reservation{}, e
@@ -334,7 +336,7 @@ func (s *Service) finish(ctx context.Context, id string, u Usage, reviewed bool)
 	if err != nil {
 		return err
 	}
-	defer rollback(ctx, tx, "finish", id)
+	defer rollback(ctx, tx, id)
 	var category, mode, status, reserveText string
 	var raw []byte
 	var record sqlc.LockUsageRow
@@ -452,9 +454,9 @@ func (s *Service) Settle(ctx context.Context, id string) error {
 		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if _, e := sqlc.New(conn).ReleaseSettlementLock(c, id); e != nil {
-			logging.Event(c, slog.Default(), slog.LevelError, "billing.operation.error", "释放结算锁失败", "module", "billing", "operation", "Settle", "transaction_id", id, "operation", "release_settlement_lock", "error", e)
+			slog.With("error", e, "module", "billing", "transaction_id", id).ErrorContext(c, "释放结算锁失败")
 			if closeErr := conn.Conn().Close(c); closeErr != nil {
-				logging.Event(c, slog.Default(), slog.LevelError, "billing.operation.error", "关闭结算连接失败", "module", "billing", "operation", "Settle", "transaction_id", id, "operation", "close_settlement_connection", "error", closeErr)
+				slog.With("error", closeErr, "module", "billing", "transaction_id", id).ErrorContext(c, "关闭结算连接失败")
 			}
 		}
 	}()
@@ -478,7 +480,7 @@ func (s *Service) Settle(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	defer rollback(ctx, tx, "settle", id)
+	defer rollback(ctx, tx, id)
 	var account, item, category, amountText string
 	var settlement sqlc.LockSettlementRow
 	settlement, err = sqlc.New(tx).LockSettlement(ctx, id)
@@ -528,7 +530,7 @@ func (s *Service) recover(ctx context.Context) error {
 		e := s.Settle(c, id)
 		cancel()
 		if e != nil {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "billing.retry.failed", "恢复交易结算失败", "module", "billing", "operation", "recover", "transaction_id", id, "operation", "settle", "error", e)
+			slog.With("error", e, "event", "billing.retry.failed", "module", "billing", "transaction_id", id).WarnContext(ctx, "恢复交易结算失败")
 			if _, retryErr := sqlc.New(s.pool).ScheduleRetry(ctx, id); retryErr != nil {
 				return fmt.Errorf("安排交易 %s 结算重试: %w", id, retryErr)
 			}
@@ -551,11 +553,19 @@ func (s *Service) Run(ctx context.Context) {
 	defer func() { cancelPartitions(); <-partitionDone; <-activityDone }()
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
-	recoveries := logging.NewWorker(slog.Default(), "billing", "recover_transactions", "database")
-	accounts := logging.NewWorker(slog.Default(), "billing", "refresh_accounts", "database")
+	recoveries := logging.NewWorker("billing", "database")
+	accounts := logging.NewWorker("billing", "database")
 	for {
-		recoveries.Report(ctx, s.recover(ctx))
-		accounts.Report(ctx, s.refresh(ctx))
+		if failure, recovery := recoveries.Check(ctx, s.recover(ctx)); failure != nil {
+			slog.With(slog.GroupAttrs("", failure...)).WarnContext(ctx, "恢复计费交易失败")
+		} else if recovery != nil {
+			slog.With(slog.GroupAttrs("", recovery...)).InfoContext(ctx, "恢复计费交易已恢复")
+		}
+		if failure, recovery := accounts.Check(ctx, s.refresh(ctx)); failure != nil {
+			slog.With(slog.GroupAttrs("", failure...)).WarnContext(ctx, "刷新计费账户失败")
+		} else if recovery != nil {
+			slog.With(slog.GroupAttrs("", recovery...)).InfoContext(ctx, "刷新计费账户已恢复")
+		}
 		select {
 		case <-ctx.Done():
 			return

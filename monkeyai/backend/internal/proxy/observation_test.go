@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,10 @@ func TestModelFailureObservedWithoutBillingOrRecorder(t *testing.T) {
 	}{
 		{"非成功状态", `{"error":"private-upstream-message"}`, 503, false, "upstream_http_error"},
 		{"SSE失败", "event: error\ndata: {\"error\":\"private-upstream-message\"}\n\n", 200, true, "upstream_error_event"},
+		{"JSON 字符串错误", "event: error\ndata: \"private-upstream-message\\u0020quota exceeded\"\n\n", 200, true, "upstream_error_event"},
+		{"文本错误", "event: error\ndata: private-upstream-message\n\n", 200, true, "upstream_error_event"},
+		{"流式业务错误", "event: response.failed\ndata: {\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"private-upstream-message\"}}}\n\n", 200, true, "upstream_failed"},
+		{"非流式业务错误", `{"error":{"message":"private-upstream-message"}}`, 200, false, "upstream_failed"},
 		{"缺少结束事件", "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n", 200, true, "stream_terminal_missing"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -60,15 +65,48 @@ func TestModelFailureObservedWithoutBillingOrRecorder(t *testing.T) {
 				}
 				if row["event"] == "model.call.completed" {
 					count++
-					if row["result"] != "failed" || row["error_code"] != test.code || row["upstream_status"] != float64(test.status) {
+					if id := response.Header().Get("X-Request-ID"); id == "" || row["request_id"] != id || row["path"] != "/v1/chat/completions" {
+						t.Fatalf("模型调用未保留请求关联: %v", row)
+					}
+					if _, ok := row[slog.SourceKey]; ok {
+						t.Fatalf("模型调用完成事件不应包含源码位置：%v", row)
+					}
+					if test.name == "JSON 字符串错误" && row["error"] != "private-upstream-message quota exceeded" {
+						t.Fatalf("错误字符串未解码: %v", row)
+					}
+					if row["result"] != "failed" || row["code"] != test.code || row["error_code"] != nil || row["upstream_status"] != float64(test.status) {
 						t.Fatalf("业务失败丢失: %v", row)
 					}
 				}
 			}
-			if count != 1 || strings.Contains(output.String(), "private-") {
+			if count != 1 || strings.Contains(output.String(), "private-key") || (strings.Contains(test.body, "private-upstream-message") && !strings.Contains(output.String(), "private-upstream-message")) {
 				t.Fatalf("完成事件重复、缺失或泄漏: %s", output.String())
 			}
 		})
+	}
+}
+
+func TestCompressedRejectionKeepsWireBytes(t *testing.T) {
+	var compressed, logs bytes.Buffer
+	w := gzip.NewWriter(&compressed)
+	if _, err := io.WriteString(w, `{"error":{"message":"模型暂不可用"}}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	logger := logging.New(&logs, slog.LevelWarn)
+	capture := &rejectionCapture{ReadCloser: io.NopCloser(bytes.NewReader(compressed.Bytes())), gzip: true,
+		ctx: t.Context(), logger: logger, pc: &proxyContext{upstreamStatus: 503}, call: Call{Result: "failed"}}
+	wire, err := io.ReadAll(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := capture.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(wire, compressed.Bytes()) || !strings.Contains(logs.String(), "模型暂不可用") {
+		t.Fatal(logs.String())
 	}
 }
 
@@ -143,7 +181,7 @@ func TestResponseOutputLimitDiagnostics(t *testing.T) {
 					}
 					if event["event"] == "model.call.completed" {
 						count++
-						if event["level"] != tc.level || event["error_code"] != tc.code || event["incomplete_reason"] != tc.reason || event["result"] != "failed" {
+						if event["level"] != tc.level || event["code"] != tc.code || event["incomplete_reason"] != tc.reason || event["result"] != "failed" {
 							t.Fatalf("终止原因分类错误: %v", event)
 						}
 					}

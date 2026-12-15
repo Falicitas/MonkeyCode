@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"time"
 
@@ -54,7 +53,7 @@ func (s *Service) storeAuthorizationCode(ctx context.Context, request Authorizat
 	}
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "回滚授权请求事务失败", "module", "identity", "operation", "storeAuthorizationCode", "request_id", request.ID, "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "oauth_request_id", request.ID).ErrorContext(ctx, "回滚授权请求事务失败")
 		}
 	}()
 
@@ -279,7 +278,7 @@ func (s *Service) updateUser(ctx context.Context, id, name, role, status, passwo
 	}
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && ctx.Err() == nil {
-			logging.Event(ctx, slog.Default(), slog.LevelError, "identity.request.failed", "回滚更新用户事务失败", "module", "identity", "operation", "updateUser", "user_id", id, "error", err)
+			slog.With("error", err, "event", "identity.request.failed", "module", "identity", "user_id", id).ErrorContext(ctx, "回滚更新用户事务失败")
 		}
 	}()
 	if s.accounts != nil {

@@ -220,7 +220,7 @@ func normalizeDescription(data []byte) ([]byte, string, bool) {
 	}
 	quoted, err := json.Marshal(value)
 	if err != nil {
-		slog.Error("编码资源属性失败", "error", err)
+		slog.With("error", err).Error("编码资源属性失败")
 		return nil, "", false
 	}
 	ending := "\n"

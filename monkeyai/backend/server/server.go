@@ -27,12 +27,17 @@ type AdminRegistrar interface {
 	RegisterAdmin(chi.Router)
 }
 
-// ParseLogLevel reads only shared startup flags, before business initialization.
-func ParseLogLevel(args []string) (slog.Level, error) {
+func ParseLogging(args []string) (slog.Level, string, error) {
 	if len(args) > 0 && args[0] == "reset" {
 		args = args[1:]
 	}
-	return config.ParseLogLevel(args)
+	return config.ParseLogging(args)
+}
+
+// ParseLogLevel reads only shared startup flags, before business initialization.
+func ParseLogLevel(args []string) (slog.Level, error) {
+	level, _, err := ParseLogging(args)
+	return level, err
 }
 
 // PrintUsage writes startup help without reading environment secrets.
@@ -61,10 +66,10 @@ func Run(ctx context.Context, args []string, logger *slog.Logger, factory Member
 	if err != nil {
 		return err
 	}
-	logger.Info("服务启动", "addr", cfg.Addr, "pprof_addr", cfg.PprofAddr)
+	logger.With("addr", cfg.Addr, "pprof_addr", cfg.PprofAddr).InfoContext(ctx, "服务启动")
 	if err := application.Run(ctx); err != nil {
 		return err
 	}
-	logger.Info("服务已停止")
+	logger.InfoContext(ctx, "服务已停止")
 	return nil
 }

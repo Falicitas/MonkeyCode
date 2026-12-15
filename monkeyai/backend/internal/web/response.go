@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -14,7 +15,7 @@ import (
 )
 
 func Message(ctx context.Context, code, source string) string {
-	logging.ResponseError(ctx, code)
+	logging.ResponseError(ctx, code, i18n.LogMessage(code, source))
 	return withTrace(ctx, i18n.Text(ctx, code, source))
 }
 func withTrace(ctx context.Context, message string) string {
@@ -36,7 +37,11 @@ func Locale(ctx context.Context) string              { return i18n.Locale(ctx) }
 
 // FrameMessage 按消息记录，不使用连接级去重。
 func FrameMessage(ctx context.Context, code, message, messageID string) string {
-	logging.MessageError(ctx, code, messageID)
+	logger := logging.FromContext(ctx).With("event", "protocol.response.error", "code", code)
+	if messageID != "" {
+		logger = logger.With("response_id", messageID)
+	}
+	logger.WarnContext(ctx, cmp.Or(i18n.LogMessage(code, message), code))
 	return withTrace(ctx, i18n.Text(ctx, code, message))
 }
 func HTTPError(w http.ResponseWriter, r *http.Request, status int) {
@@ -52,15 +57,15 @@ func InternalResponse(ctx context.Context, w http.ResponseWriter) error {
 func JSON(ctx context.Context, w http.ResponseWriter, status int, value any) {
 	data, err := json.Marshal(value)
 	if err != nil {
-		logging.Diagnostic(ctx, slog.Default(), slog.LevelError, "http.response.failed", err)
+		slog.With("error", err, "event", "http.response.failed").ErrorContext(ctx, "写入 HTTP 响应失败")
 		if err := InternalResponse(ctx, w); err != nil {
-			logging.Diagnostic(ctx, slog.Default(), slog.LevelWarn, "http.response.failed", err)
+			slog.With("error", err, "event", "http.response.failed").WarnContext(ctx, "写入 HTTP 响应失败")
 		}
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if _, err := w.Write(append(data, '\n')); err != nil && ctx.Err() == nil {
-		logging.Diagnostic(ctx, slog.Default(), slog.LevelWarn, "http.response.failed", err)
+		slog.With("error", err, "event", "http.response.failed").WarnContext(ctx, "写入 HTTP 响应失败")
 	}
 }

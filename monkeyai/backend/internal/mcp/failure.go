@@ -9,10 +9,14 @@ import (
 	"net/http"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 )
 
 func failure(code string, cause error) *resource.Error {
-	return &resource.Error{Status: http.StatusBadGateway, Code: code, Cause: cause}
+	if cause == nil {
+		return web.Reject(http.StatusBadGateway, code, "")
+	}
+	return resource.Error{Status: http.StatusBadGateway, Code: code}.WithCause(cause)
 }
 
 func upstreamFailure(err error, fallback string) *resource.Error {

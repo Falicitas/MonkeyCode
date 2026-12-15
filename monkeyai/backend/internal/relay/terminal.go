@@ -34,7 +34,7 @@ func terminalHandshake(r *http.Request) (string, bool, bool) {
 	key, err := base64.StdEncoding.Strict().DecodeString(keys[0])
 	if err != nil || len(key) != 16 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "terminalHandshake", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(r.Context(), "终端握手失败")
 		}
 		return "", false, false
 	}
@@ -45,7 +45,7 @@ func terminalHandshake(r *http.Request) (string, bool, bool) {
 	candidate := false
 	if err != nil || r.URL.ForceQuery {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "terminalHandshake", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(r.Context(), "终端握手失败")
 		}
 		return "", false, false
 	}

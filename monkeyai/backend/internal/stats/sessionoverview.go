@@ -25,7 +25,7 @@ func (s *Service) sessionOverview(w http.ResponseWriter, r *http.Request, scope 
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollbackStats(ctx, tx, "session_overview")
+	defer rollbackStats(ctx, tx)
 	out, err := resource.DecodeObject(sqlc.New(tx).ReportingSessionOverview(ctx, sqlc.ReportingSessionOverviewParams{At: s.now().UTC(), VisibleUsers: scope.IDs()}))
 	if err != nil {
 		resource.Fail(r.Context(), w, err)

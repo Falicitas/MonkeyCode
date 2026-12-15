@@ -41,7 +41,7 @@ func (s *Service) agentEntries(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	defer rollback(ctx, tx, "list_user_entries", "")
+	defer rollback(ctx, tx, "")
 	queries := sqlc.New(tx)
 	total, err := queries.CountUserEntries(ctx, sqlc.CountUserEntriesParams{
 		UserID:       user.ID,

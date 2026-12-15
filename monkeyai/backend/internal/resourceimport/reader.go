@@ -52,10 +52,10 @@ func (s *Service) openUpload(ctx context.Context, upload Upload) (*archiveReader
 	cleanup := func() {
 		for _, file := range reader.files {
 			if err := file.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "resourceimport", "operation", "openUpload", "error", err)
+				slog.With("error", err, "module", "resourceimport").ErrorContext(ctx, "关闭资源失败")
 			}
 			if err := os.Remove(file.Name()); err != nil && !os.IsNotExist(err) {
-				slog.Error("清理临时文件失败", "module", "resourceimport", "operation", "openUpload", "error", err)
+				slog.With("error", err, "module", "resourceimport").ErrorContext(ctx, "清理临时文件失败")
 			}
 		}
 	}
@@ -78,7 +78,7 @@ func (s *Service) openUpload(ctx context.Context, upload Upload) (*archiveReader
 		file, err := os.CreateTemp("", "resource-import-*")
 		if err != nil {
 			if err := stream.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "resourceimport", "operation", "openUpload", "error", err)
+				slog.With("error", err, "module", "resourceimport").ErrorContext(ctx, "关闭资源失败")
 			}
 			return fail(err)
 		}

@@ -103,12 +103,12 @@ func loadIdentity(dir string) (serverIdentity, error) {
 	}
 	defer func() {
 		if err := os.Remove(temp.Name()); err != nil && !os.IsNotExist(err) {
-			slog.Error("清理临时文件失败", "module", "relay", "operation", "loadIdentity", "error", err)
+			slog.With("error", err, "module", "relay").Error("清理临时文件失败")
 		}
 	}()
 	defer func() {
 		if err := temp.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "loadIdentity", "error", err)
+			slog.With("error", err, "module", "relay").Error("关闭资源失败")
 		}
 	}()
 	if _, err = temp.Write(data); err != nil {
@@ -131,7 +131,7 @@ func loadIdentity(dir string) (serverIdentity, error) {
 		}
 		err = directory.Sync()
 		if err := directory.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "loadIdentity", "error", err)
+			slog.With("error", err, "module", "relay").Error("关闭资源失败")
 		}
 		if err != nil {
 			return serverIdentity{}, err
@@ -147,7 +147,7 @@ func readIdentity(path string) (serverIdentity, error) {
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "readIdentity", "error", err)
+			slog.With("error", err, "module", "relay").Error("关闭资源失败")
 		}
 	}()
 	info, err := file.Stat()
@@ -162,7 +162,7 @@ func readIdentity(path string) (serverIdentity, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&state); err != nil || !validUUID(state.ServerID) {
 		if err != nil {
-			slog.Warn("操作失败", "module", "relay", "operation", "readIdentity", "error", err)
+			slog.With("error", err, "module", "relay").Warn("读取中转身份失败")
 		}
 		return serverIdentity{}, errors.New("远程执行身份文件无效，拒绝覆盖已有身份")
 	}
@@ -170,7 +170,7 @@ func readIdentity(path string) (serverIdentity, error) {
 		return serverIdentity{}, errors.New("远程执行身份文件含多余内容，拒绝覆盖已有身份")
 	}
 	if _, err := parseSigningKey([]byte(state.PrivateKey)); err != nil {
-		slog.Warn("操作失败", "module", "relay", "operation", "readIdentity", "error", err)
+		slog.With("error", err, "module", "relay").Warn("读取中转身份失败")
 		return serverIdentity{}, errors.New("远程执行身份私钥无效，拒绝覆盖已有身份")
 	}
 	return state, nil

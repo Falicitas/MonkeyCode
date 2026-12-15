@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -11,8 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
-
-	"github.com/go-chi/chi/v5"
 )
 
 // HTTP observes the whole application before preview and authentication guards.
@@ -22,21 +21,24 @@ func HTTP(logger *slog.Logger) func(http.Handler) http.Handler {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, err := io.WriteString(w, "{\"error\":{\"code\":\"internal_error\",\"message\":\"服务内部错误\"}}\n")
 		return err
-	}, false)
+	}, false, func(r *http.Request) string { return r.URL.EscapedPath() })
 }
 
-// HTTPWithErrorResponder lets the application localize its uncommitted panic response.
-func HTTPWithErrorResponder(logger *slog.Logger, respond func(context.Context, http.ResponseWriter) error) func(http.Handler) http.Handler {
-	return httpObserver(logger, respond, true)
+// HTTPWithErrorResponder 由应用提供请求路径和本地化的错误响应。
+func HTTPWithErrorResponder(logger *slog.Logger, respond func(context.Context, http.ResponseWriter) error, requestPath func(*http.Request) string) func(http.Handler) http.Handler {
+	return httpObserver(logger, respond, true, requestPath)
 }
 
-func httpObserver(logger *slog.Logger, respond func(context.Context, http.ResponseWriter) error, report bool) func(http.Handler) http.Handler {
+func httpObserver(logger *slog.Logger, respond func(context.Context, http.ResponseWriter) error, report bool, requestPath func(*http.Request) string) func(http.Handler) http.Handler {
+	logger = WithRequestFields(logger)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := newObservation()
 			state.logger = logger
+			path := requestPath(r)
+			// 只信任入口请求的路径，避免后续改写和业务日志中的本地文件路径覆盖它。
+			state.fields = []slog.Attr{slog.String("method", r.Method), slog.String("path", path)}
 			ctx := context.WithValue(r.Context(), contextKey{}, state)
-			Bind(ctx, slog.String("method", r.Method))
 			r = r.WithContext(ctx)
 			started := time.Now()
 			writer := &responseWriter{ResponseWriter: w, id: state.id}
@@ -58,30 +60,17 @@ func httpObserver(logger *slog.Logger, respond func(context.Context, http.Respon
 								break
 							}
 						}
-						Diagnostic(ctx, logger, slog.LevelError, "http.request.panicked", nil,
-							slog.String("error_type", fmt.Sprintf("%T", fault)), slog.String("error_message", fmt.Sprint(fault)), slog.Attr{Key: "stack", Value: slog.GroupValue(stack...)})
+						logger.With("error", fmt.Sprint(fault), "event", "http.request.panicked", slog.GroupAttrs("stack", stack...)).ErrorContext(ctx, "HTTP 请求发生 panic")
 						if writer.status == 0 && !writer.hijacked {
 							if err := respond(ctx, writer); err != nil {
-								Diagnostic(ctx, logger, slog.LevelError, "http.response.failed", err)
+								logger.With("error", err, "event", "http.response.failed").ErrorContext(ctx, "写入错误响应失败")
 							}
 						} else {
 							abort = true
 						}
 					}
 				}
-				route := "unmatched"
-				if bound, ok := ContextField(ctx, "route"); ok {
-					route = bound.Value.String()
-				}
-				if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePattern() != "" {
-					route = rc.RoutePattern()
-				}
-				Bind(ctx, slog.String("route", route), slog.String("method", r.Method))
-				state.mu.Lock()
-				state.finished = true
-				diagnosed, expected := state.diagnosed, state.expected
-				state.mu.Unlock()
-				failed := writer.status >= 500 || writer.aborted || r.Context().Err() != nil
+				failed := writer.status >= 500 || writer.aborted
 				result := "completed"
 				if writer.hijacked {
 					result = "upgraded"
@@ -96,13 +85,31 @@ func httpObserver(logger *slog.Logger, respond func(context.Context, http.Respon
 				if writer.status != 0 {
 					attrs = append(attrs, slog.Int("status", writer.status))
 				}
-				if failed && !diagnosed && !expected && r.Context().Err() == nil {
-					Diagnostic(ctx, logger, slog.LevelError, "http.request.failed", nil, attrs[1:]...)
-				} else if route != "/healthz" && route != "/readyz" {
-					logger.LogAttrs(ctx, slog.LevelDebug, "HTTP 请求完成", attrs...)
+				if failed && !IsExpected(ctx) && r.Context().Err() == nil {
+					attrs[0] = slog.String("event", "http.request.failed")
+					msg := "HTTP 响应中断"
+					if !writer.aborted {
+						msg = fmt.Sprintf("%s %s 返回 HTTP %d", r.Method, path, writer.status)
+					}
+					logger.With(slog.GroupAttrs("", attrs...)).ErrorContext(ctx, msg)
+				} else if path != "/healthz" && path != "/readyz" {
+					logger.With(slog.GroupAttrs("", attrs...)).DebugContext(ctx, "HTTP 请求完成")
 				}
 				if report {
-					responseSummary(ctx, logger, writer.status)
+					if info := state.responseInfo(); info.code != "" || writer.status >= 400 {
+						level := slog.LevelWarn
+						if writer.status >= 500 {
+							level = slog.LevelError
+						}
+						failure := logger.With("event", "http.response.error", "status", writer.status)
+						if info.code != "" {
+							failure = failure.With("code", info.code)
+						}
+						if info.cause != nil {
+							failure = failure.With("error", info.cause)
+						}
+						failure.Log(ctx, level, cmp.Or(info.detail, info.message, info.code, http.StatusText(writer.status)))
+					}
 				}
 				if abort {
 					panic(http.ErrAbortHandler)

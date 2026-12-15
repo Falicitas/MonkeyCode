@@ -210,7 +210,7 @@ func (s *Service) testConnection(ctx context.Context, c, cred resource.Object, u
 	if err != nil {
 		return nil, err
 	}
-	defer rollbackMCP(ctx, tx, c.String("id"), cred.String("id"), "test_connection")
+	defer rollbackMCP(ctx, tx, c.String("id"), cred.String("id"))
 	current, err := s.lockConnector(ctx, tx, c.String("id"), user, admin)
 	if err != nil {
 		return nil, err
@@ -252,7 +252,7 @@ func (s *Service) testConnection(ctx context.Context, c, cred resource.Object, u
 		return nil, err
 	}
 	if discoveryErr != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "mcp", "operation", "testConnection", "error", discoveryErr)
+		slog.With("error", discoveryErr, "module", "mcp").WarnContext(ctx, "测试连接器连接失败")
 		return nil, fault
 	}
 	return resource.Object{"credential_id": cred.String("id"), "connection_status": status, "tool_count": len(tools)}, nil

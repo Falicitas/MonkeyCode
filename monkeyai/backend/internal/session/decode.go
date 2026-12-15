@@ -223,11 +223,11 @@ func decodeBody(w http.ResponseWriter, r *http.Request, limit int, target any) e
 			if errors.As(err, &tooLarge) {
 				return sessionFailure(http.StatusRequestEntityTooLarge, "payload_too_large", "请求体超过大小限制")
 			}
-			return resource.Invalid("gzip 请求格式无效")
+			return resource.Invalid("gzip 请求格式无效").WithCause(err)
 		}
 		defer func() {
 			if err := unzipped.Close(); err != nil {
-				slog.Error("关闭资源失败", "module", "session", "operation", "decodeBody", "error", err)
+				slog.With("error", err, "module", "session").ErrorContext(r.Context(), "关闭资源失败")
 			}
 		}()
 		body = http.MaxBytesReader(w, unzipped, int64(decodedLimit))
@@ -239,14 +239,14 @@ func decodeBody(w http.ResponseWriter, r *http.Request, limit int, target any) e
 		if errors.As(err, &tooLarge) {
 			return sessionFailure(http.StatusRequestEntityTooLarge, "payload_too_large", "请求体超过大小限制")
 		}
-		return resource.Invalid("请求格式无效")
+		return resource.Invalid("请求格式无效").WithCause(err)
 	}
 	if data := bytes.TrimSpace(raw); len(data) == 0 || data[0] != '{' {
 		return resource.Invalid("请求必须为 JSON 对象")
 	}
 	if err := validateUniqueJSON(raw); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "session", "operation", "decodeBody", "error", err)
-		return resource.Invalid("请求 JSON 字段重复或格式无效")
+		slog.With("error", err, "module", "session").WarnContext(r.Context(), "解析会话请求失败")
+		return resource.Invalid("请求 JSON 字段重复或格式无效").WithCause(err)
 	}
 	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
@@ -258,8 +258,8 @@ func decodeBody(w http.ResponseWriter, r *http.Request, limit int, target any) e
 		return resource.Invalid("请求格式无效")
 	}
 	if err := json.Unmarshal(raw, target); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "session", "operation", "decodeBody", "error", err)
-		return resource.Invalid("请求字段或格式无效")
+		slog.With("error", err, "module", "session").WarnContext(r.Context(), "解析会话请求失败")
+		return resource.Invalid("请求字段或格式无效").WithCause(err)
 	}
 	return nil
 }

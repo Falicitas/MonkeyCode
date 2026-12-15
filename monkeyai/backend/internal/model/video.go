@@ -36,7 +36,7 @@ func videoValues(values ...any) []json.RawMessage {
 	for _, value := range values {
 		data, err := json.Marshal(value)
 		if err != nil {
-			slog.Error("编码视频能力失败", "error", err)
+			slog.With("error", err).Error("编码视频能力失败")
 			continue
 		}
 		result = append(result, data)
@@ -184,7 +184,7 @@ func userVideoPricing(kind Kind, provider Provider, modelID string, config *Vide
 	}
 	cap, err := VideoCapabilitiesFor(provider, modelID)
 	if err != nil {
-		slog.Warn("操作失败", "module", "model", "operation", "userVideoPricing", "error", err)
+		slog.With("error", err, "module", "model").Warn("读取视频计价配置失败")
 		return nil
 	}
 	pricing := &VideoPricing{Rates: []VideoResolutionRate{}}
@@ -297,7 +297,7 @@ func ValidateVideoCapabilities(item Model, cap VideoCapabilities) error {
 		amount, err := billing.ParseAmount(entry.CreditsPerSecond)
 		if !resolutions[entry.Resolution] || err != nil || amount < 0 {
 			if err != nil {
-				slog.Warn("操作失败", "module", "model", "operation", "ValidateVideoCapabilities", "error", err)
+				slog.With("error", err, "module", "model").Warn("校验视频能力失败")
 			}
 			return errors.New("视频清晰度或每秒积分无效")
 		}
@@ -438,7 +438,7 @@ func VideoDuration(values map[string]json.RawMessage) (int64, error) {
 	var seconds int64
 	if err := json.Unmarshal(values["duration_seconds"], &seconds); err != nil || seconds < 1 || seconds > billing.MaxVideoDurationMs/1000 {
 		if err != nil {
-			slog.Warn("操作失败", "module", "model", "operation", "VideoDuration", "error", err)
+			slog.With("error", err, "module", "model").Warn("解析视频时长失败")
 		}
 		return 0, errors.New("视频时长无效")
 	}
@@ -451,7 +451,7 @@ func VideoResolution(values map[string]json.RawMessage) string {
 	}
 	value, err := strconv.Unquote(strings.TrimSpace(string(values["resolution"])))
 	if err != nil {
-		slog.Error("解析视频分辨率失败", "error", err)
+		slog.With("error", err).Error("解析视频分辨率失败")
 		return ""
 	}
 	return value

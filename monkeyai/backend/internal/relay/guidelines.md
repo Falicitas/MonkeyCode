@@ -53,7 +53,7 @@ ready_ack 可分片发送，消息上限为 64 KiB。最终分片到达前连接
 - `budget_test.go` 验证数据流和终端名额在接管、超时和并发释放时的计数。
 - `directory_test.go` 验证分页设备快照的一致性。
 - `identity_test.go` 验证服务端身份跨进程持久化及密钥加载失败时的行为。
-- `logging_test.go` 验证日志过滤后仍包含代理预算与传输计数。
+- `logging_test.go` 验证请求日志包含实际路径、代理预算与传输计数。
 - `nginx_test.go` 验证 Nginx 转发设备与桌面连接。
 - `origin_test.go` 验证 HTTP 来源与公网、内网接入规则。
 - `preview_test.go` 验证产物预览绑定来源与授权，隔离浏览器环境。

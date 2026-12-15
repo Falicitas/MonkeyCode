@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/rootgroup"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
@@ -32,11 +30,11 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 	router.Get("/models/authorization-subjects", func(w http.ResponseWriter, r *http.Request) {
 		subjects, err := s.Subjects(r.Context())
 		if err != nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "model.operation.error", "读取模型授权对象失败", "module", "model", "operation", "RegisterAdmin", "error", err)
+			slog.With("error", err, "module", "model").ErrorContext(r.Context(), "读取模型授权对象失败")
 			modelError(r.Context(), w, http.StatusInternalServerError, "读取授权对象失败")
 			return
 		}
-		modelJSON(w, http.StatusOK, subjects)
+		modelJSON(r.Context(), w, http.StatusOK, subjects)
 	})
 	router.Get("/models/video-capabilities", func(w http.ResponseWriter, r *http.Request) {
 		cap, err := VideoCapabilitiesFor(Provider(r.URL.Query().Get("provider")), r.URL.Query().Get("model_id"))
@@ -44,7 +42,7 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 			modelError(r.Context(), w, http.StatusBadRequest, err.Error())
 			return
 		}
-		modelJSON(w, http.StatusOK, cap)
+		modelJSON(r.Context(), w, http.StatusOK, cap)
 	})
 	router.Get("/models/image-capabilities", func(w http.ResponseWriter, r *http.Request) {
 		cap, err := s.DescribeImage(Provider(r.URL.Query().Get("provider")), "")
@@ -52,7 +50,7 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 			modelError(r.Context(), w, http.StatusBadRequest, err.Error())
 			return
 		}
-		modelJSON(w, http.StatusOK, map[string]any{
+		modelJSON(r.Context(), w, http.StatusOK, map[string]any{
 			"operations": cap.Operations, "qualities": cap.Qualities,
 			"aspect_ratios": cap.AspectRatios, "allowed_aspect_ratios": cap.AllowedAspectRatios,
 			"max_images": cap.MaxImages, "max_reference_images": cap.MaxReferenceImages,
@@ -70,7 +68,7 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 func (s *Service) createModel(w http.ResponseWriter, r *http.Request) {
 	var input SaveInput
 	if err := decodeModelRequest(w, r, &input); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "model", "operation", "createModel", "error", err)
+		slog.With("error", err, "module", "model").WarnContext(r.Context(), "创建模型失败")
 		modelError(r.Context(), w, http.StatusBadRequest, "请求格式无效")
 		return
 	}
@@ -84,13 +82,13 @@ func (s *Service) createModel(w http.ResponseWriter, r *http.Request) {
 		modelError(r.Context(), w, http.StatusBadRequest, err.Error())
 		return
 	}
-	modelJSON(w, http.StatusCreated, presentModel(item))
+	modelJSON(r.Context(), w, http.StatusCreated, presentModel(item))
 }
 
 func (s *Service) updateModel(w http.ResponseWriter, r *http.Request) {
 	var input SaveInput
 	if err := decodeModelRequest(w, r, &input); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "model", "operation", "updateModel", "error", err)
+		slog.With("error", err, "module", "model").WarnContext(r.Context(), "更新模型失败")
 		modelError(r.Context(), w, http.StatusBadRequest, "请求格式无效")
 		return
 	}
@@ -105,12 +103,12 @@ func (s *Service) updateModel(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, ErrNotFound) {
 			status = http.StatusNotFound
 		} else {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "model.operation.error", "操作模型失败", "module", "model", "operation", "updateModel", "model_id", chi.URLParam(r, "modelID"), "error", err)
+			slog.With("error", err, "module", "model", "model_id", chi.URLParam(r, "modelID")).ErrorContext(r.Context(), "操作模型失败")
 		}
 		modelError(r.Context(), w, status, err.Error())
 		return
 	}
-	modelJSON(w, http.StatusOK, presentModel(item))
+	modelJSON(r.Context(), w, http.StatusOK, presentModel(item))
 }
 
 func (s *Service) setModelEnabled(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +117,7 @@ func (s *Service) setModelEnabled(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeModelRequest(w, r, &input); err != nil || input.Enabled == nil {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "model", "operation", "setModelEnabled", "error", err)
+			slog.With("error", err, "module", "model").WarnContext(r.Context(), "更新模型启用状态失败")
 		}
 		modelError(r.Context(), w, http.StatusBadRequest, "enabled 必须是布尔值")
 		return
@@ -130,12 +128,12 @@ func (s *Service) setModelEnabled(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, ErrNotFound) {
 			status = http.StatusNotFound
 		} else {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "model.operation.error", "操作模型失败", "module", "model", "operation", "setModelEnabled", "model_id", chi.URLParam(r, "modelID"), "error", err)
+			slog.With("error", err, "module", "model", "model_id", chi.URLParam(r, "modelID")).ErrorContext(r.Context(), "操作模型失败")
 		}
 		modelError(r.Context(), w, status, err.Error())
 		return
 	}
-	modelJSON(w, http.StatusOK, presentModel(item))
+	modelJSON(r.Context(), w, http.StatusOK, presentModel(item))
 }
 
 func (s *Service) deleteModel(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +142,7 @@ func (s *Service) deleteModel(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, ErrNotFound) {
 			status = http.StatusNotFound
 		} else {
-			logging.Event(r.Context(), slog.Default(), slog.LevelError, "model.operation.error", "操作模型失败", "module", "model", "operation", "deleteModel", "model_id", chi.URLParam(r, "modelID"), "error", err)
+			slog.With("error", err, "module", "model", "model_id", chi.URLParam(r, "modelID")).ErrorContext(r.Context(), "操作模型失败")
 		}
 		modelError(r.Context(), w, status, err.Error())
 		return
@@ -166,11 +164,11 @@ func decodeModelRequest(w http.ResponseWriter, r *http.Request, target any) erro
 	return json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(target)
 }
 
-func modelJSON(w http.ResponseWriter, status int, value any) {
+func modelJSON(ctx context.Context, w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(value); err != nil {
-		logging.Event(context.Background(), slog.Default(), slog.LevelError, "model.operation.error", "写入模型 HTTP 响应失败", "module", "model", "operation", "modelJSON", "status", status, "error", err)
+		slog.With("error", err, "module", "model", "status", status).ErrorContext(ctx, "写入模型 HTTP 响应失败")
 	}
 }
 
@@ -186,5 +184,5 @@ func modelErrorDetail(ctx context.Context, w http.ResponseWriter, status int, me
 			body[key] = value
 		}
 	}
-	modelJSON(w, status, map[string]any{"error": body})
+	modelJSON(ctx, w, status, map[string]any{"error": body})
 }

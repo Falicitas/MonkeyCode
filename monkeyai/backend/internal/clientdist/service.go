@@ -5,6 +5,14 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"time"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/clientdist/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/enginehost"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
@@ -14,13 +22,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/url"
-	"path/filepath"
-	"strings"
-	"time"
 )
 
 //go:embed official.json
@@ -95,7 +96,7 @@ type storageInput struct {
 
 func (s *Service) saveStorage(ctx context.Context, input storageInput, actor string) error {
 	if _, _, e := input.Destination.resolve(); e != nil {
-		return resource.Invalid(e.Error())
+		return resource.Invalid(e.Error()).WithCause(e)
 	}
 	var enc []byte
 	if input.Destination.Kind == "oss" {
@@ -161,7 +162,7 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 			v, e := s.state(r.Context())
 			if e != nil {
 				logging.Bind(r.Context(), slog.String("module", "clientdist"), slog.String("phase", "load_storage_config"))
-				respond(w, r, nil, &resource.Error{Status: http.StatusInternalServerError, Code: "client_storage_load"})
+				respond(w, r, nil, (&resource.Error{Status: http.StatusInternalServerError, Code: "client_storage_load"}).WithCause(e))
 				return
 			} else {
 				var dest *store
@@ -253,7 +254,7 @@ func (s *Service) importer(publish bool) http.HandlerFunc {
 			}
 			p, e := Parse(ctx, reader, size)
 			if e != nil {
-				return resource.Invalid(e.Error())
+				return resource.Invalid(e.Error()).WithCause(e)
 			}
 			m := p.Manifest
 			out = resource.Object{"publisher_id": m.Publisher, "release_id": m.Release, "version": m.Dist.Version, "targets": m.Dist.Targets, "oem_profile": m.Dist.OEM, "package_sha256": sha, "revision": st.Revision, "destination": st.Destination.Kind}
@@ -283,7 +284,7 @@ func (s *Service) importer(publish bool) http.HandlerFunc {
 				defer cancel()
 				for _, k := range written {
 					if err := dst.remove(c, k); err != nil {
-						slog.WarnContext(c, "回收未发布文件失败", "release", id)
+						slog.With("error", err, "release", id).WarnContext(c, "回收未发布文件失败")
 					}
 				}
 			}

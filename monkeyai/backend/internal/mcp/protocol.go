@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"io"
 	"log/slog"
 	"net/http"
 	"slices"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/jackc/pgx/v5"
@@ -104,14 +105,14 @@ func rpcFail(ctx context.Context, w http.ResponseWriter, id json.RawMessage, err
 		case errors.Is(err, pgx.ErrNoRows):
 			failure = resource.NotFound
 		case errors.As(err, &postgres) && postgres.Code == "22P02":
-			failure = &resource.Error{Status: 400, Code: "invalid_request", Message: "资源标识无效"}
+			failure = resource.Error{Status: 400, Code: "invalid_request", Message: "资源标识无效"}.WithCause(err)
 		default:
-			failure = &resource.Error{Status: 500, Code: "mcp_internal_error", Message: "MCP 请求处理失败"}
+			failure = resource.Error{Status: 500, Code: "mcp_internal_error", Message: "MCP 请求处理失败"}.WithCause(err)
 		}
 	}
-	if failure.Status >= 500 && !logging.Diagnosed(ctx) {
-		logging.Diagnostic(ctx, slog.Default(), slog.LevelError, "mcp.request.failed", err, slog.String("module", "mcp"), slog.String("operation", "rpc"))
-	} else if failure.Status < 500 {
+	if failure.Status >= 500 {
+		logging.FromContext(ctx).With("error", web.Cause(err), "event", "mcp.request.failed", "module", "mcp").ErrorContext(ctx, "MCP 请求失败")
+	} else {
 		logging.Expected(ctx)
 	}
 	if references, ok := failure.References.(map[string]string); ok && references["transaction_id"] != "" {
@@ -119,7 +120,7 @@ func rpcFail(ctx context.Context, w http.ResponseWriter, id json.RawMessage, err
 	}
 	data, marshalErr := json.Marshal(resource.Object{"code": failure.Code, "references": failure.References})
 	if marshalErr != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "mcp.operation.error", "编码 MCP 错误响应失败", "module", "mcp", "operation", "rpcFail", "code", failure.Code, "error", marshalErr)
+		slog.With("error", marshalErr, "module", "mcp", "code", failure.Code).ErrorContext(ctx, "编码 MCP 错误响应失败")
 		data = nil
 	}
 	rpcReply(ctx, w, failure.Status, id, nil, &rpcError{Code: -32000, Message: failure.Message, Data: data})

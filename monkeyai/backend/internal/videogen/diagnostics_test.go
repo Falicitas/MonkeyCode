@@ -42,11 +42,11 @@ func TestOutputFailureDiagnostics(t *testing.T) {
 		{name: "响应声明为空", status: 200, expected: 0, phase: "download_response", code: "video_output_empty"},
 		{name: "未知长度空响应", status: 200, expected: -1, phase: "download_body", code: "video_output_empty"},
 		{name: "下载长度不符", status: 200, expected: 100, body: "mp4", phase: "download_body", code: "video_output_incomplete"},
-		{name: "下载超时", status: 200, expected: 100, body: "mp4", readErr: context.DeadlineExceeded, phase: "download_body", code: "deadline_exceeded"},
-		{name: "连接中断", status: 200, expected: 100, body: "mp4", readErr: syscall.ECONNRESET, phase: "download_body", code: "connection_reset"},
-		{name: "下载流磁盘错误", status: 200, expected: 100, body: "mp4", readErr: syscall.ENOSPC, phase: "download_body", code: "disk_full"},
+		{name: "下载超时", status: 200, expected: 100, body: "mp4", readErr: context.DeadlineExceeded, phase: "download_body"},
+		{name: "连接中断", status: 200, expected: 100, body: "mp4", readErr: syscall.ECONNRESET, phase: "download_body"},
+		{name: "下载流磁盘错误", status: 200, expected: 100, body: "mp4", readErr: syscall.ENOSPC, phase: "download_body"},
 		{name: "流式存储未配置", status: 200, expected: 3, body: "mp4", phase: "store_object", code: "video_output_storage_unavailable"},
-		{name: "对象存储失败", status: 200, expected: -1, body: "mp4", storeErr: context.DeadlineExceeded, phase: "store_object", code: "deadline_exceeded"},
+		{name: "对象存储失败", status: 200, expected: -1, body: "mp4", storeErr: context.DeadlineExceeded, phase: "store_object"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -76,8 +76,7 @@ func TestOutputFailureDiagnostics(t *testing.T) {
 					t.Fatalf("原始错误丢失: %v", err)
 				}
 			}
-			logPollFailure(t.Context(), "video.job.retry", "处理视频任务失败，等待重试", "job-1", 1,
-				&processFailure{phase: "save_output", proxy: true, err: err})
+			slog.With(pollFailureAttrs(&processFailure{phase: "save_output", proxy: true, err: err})).WarnContext(t.Context(), "保存视频失败")
 			var row struct {
 				Phase    string `json:"phase"`
 				Proxy    bool   `json:"proxy_used"`
@@ -88,15 +87,14 @@ func TestOutputFailureDiagnostics(t *testing.T) {
 					Expected int64  `json:"expected_bytes"`
 					Received int64  `json:"received_bytes"`
 				} `json:"output"`
-				Error struct {
-					Code string `json:"error_code"`
-				} `json:"error"`
+				Error string `json:"error"`
+				Code  string `json:"code"`
 			}
 			lines := bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n"))
 			if err := json.Unmarshal(lines[len(lines)-1], &row); err != nil {
 				t.Fatal(err)
 			}
-			if row.Phase != "save_output" || !row.Proxy || row.Output.Phase != tc.phase || row.Error.Code != tc.code {
+			if row.Phase != "save_output" || !row.Proxy || row.Output.Phase != tc.phase || row.Code != tc.code || row.Error != err.Error() {
 				t.Fatalf("日志缺少故障阶段或分类: %s", logs.String())
 			}
 			if tc.phase == "download_response" {
@@ -126,6 +124,60 @@ type trackedVideoBody struct {
 }
 
 func (b *trackedVideoBody) Close() error { b.closed = true; return nil }
+
+func TestDownloadRejectionSkipsReadWhenWarnDisabled(t *testing.T) {
+	previous := slog.Default()
+	slog.SetDefault(logging.New(io.Discard, slog.LevelError))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	reader := strings.NewReader("upstream rejection")
+	body := &trackedVideoBody{Reader: reader}
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 403, Header: http.Header{"Content-Type": {"text/plain"}}, Body: body}, nil
+	})}
+	_, _, err := providerMedia(t.Context(), client, "https://cdn.example/video")
+	var failure *mediaResponseError
+	if !errors.As(err, &failure) || failure.status != 403 || !body.closed || int64(reader.Len()) != reader.Size() {
+		t.Fatalf("关闭 WARN 后应直接关闭响应并保留拒绝状态：%v", err)
+	}
+}
+
+func TestDownloadFailureLogsOnlyTextErrors(t *testing.T) {
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(logging.New(&logs, slog.LevelWarn))
+	t.Cleanup(func() { slog.SetDefault(original) })
+	for _, tc := range []struct {
+		status     int
+		mime, body string
+		wantText   bool
+	}{
+		{206, "video/mp4", "private-media", false},
+		{206, "text/plain", "private-media", false},
+		{502, "application/octet-stream", "private-media", false},
+		{502, "", "private-media", false},
+		{403, "application/problem+json; charset=utf-8", `{"message":"下载凭证过期"}`, true},
+		{503, "text/plain", "下载服务不可用", true},
+	} {
+		logs.Reset()
+		body := &trackedVideoBody{Reader: strings.NewReader(tc.body)}
+		client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": {tc.mime}, "X-Request-Id": {"req-download"}}, ContentLength: int64(len(tc.body)), Body: body}, nil
+		})}
+		_, _, err := providerMedia(t.Context(), client, "https://cdn.example/video")
+		var failure *mediaResponseError
+		if !errors.As(err, &failure) || failure.status != tc.status || !body.closed {
+			t.Fatalf("失败语义或清理错误: %v", err)
+		}
+		var record map[string]any
+		if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+			t.Fatal(err)
+		}
+		message, present := record["error"].(string)
+		if strings.Contains(logs.String(), "private-media") || record["upstream_request_id"] != "req-download" || present != tc.wantText || (present && message != tc.body && record["upstream_body"] != tc.body) {
+			t.Fatalf("%d %s: %s", tc.status, tc.mime, logs.String())
+		}
+	}
+}
 
 func TestInvalidOutputURLDiagnostics(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
@@ -52,22 +51,22 @@ func (a *Router) Bind[I, O any](method, path string, status int, handler func(co
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, a.bodyLimit))
 		var raw json.RawMessage
 		if err := decoder.Decode(&raw); err != nil {
-			a.fail(w, r, &Error{Status: 400, Code: a.decodeCode, Message: "请求格式无效", Cause: err})
+			a.fail(w, r, Error{Status: 400, Code: a.decodeCode, Message: "请求格式无效"}.WithCause(err))
 			return
 		}
 		raw = bytes.TrimSpace(raw)
 		if len(raw) == 0 || raw[0] != '{' {
-			a.fail(w, r, &Error{Status: 400, Code: a.decodeCode, Message: "请求必须为 JSON 对象"})
+			a.fail(w, r, Reject(400, a.decodeCode, "请求必须为 JSON 对象"))
 			return
 		}
 		strict := json.NewDecoder(bytes.NewReader(raw))
 		strict.DisallowUnknownFields()
 		if err := strict.Decode(&input); err != nil {
-			a.fail(w, r, &Error{Status: 400, Code: a.decodeCode, Message: "请求格式无效", Cause: err})
+			a.fail(w, r, Error{Status: 400, Code: a.decodeCode, Message: "请求格式无效"}.WithCause(err))
 			return
 		}
 		if err := decoder.Decode(new(any)); err != io.EOF {
-			a.fail(w, r, &Error{Status: 400, Code: a.decodeCode, Message: "请求只能包含一个 JSON 对象"})
+			a.fail(w, r, Reject(400, a.decodeCode, "请求只能包含一个 JSON 对象").WithCause(err))
 			return
 		}
 		value, err := handler(r.Context(), input)
@@ -86,18 +85,15 @@ func (a *Router) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var failure *Error
 	if !errors.As(err, &failure) && a.mapError != nil {
 		failure = a.mapError(err)
+		if failure != nil {
+			failure = failure.WithCause(err)
+		}
 	}
 	if failure == nil {
 		failure = Internal("resource_error").WithCause(err)
 	}
-	if failure.Status >= 500 && !logging.Diagnosed(r.Context()) {
-		var safe []slog.Attr
-		for _, attr := range logging.ErrorAttrs(err) {
-			if attr.Key != "error_message" {
-				safe = append(safe, attr)
-			}
-		}
-		logging.Diagnostic(r.Context(), slog.Default(), slog.LevelError, "web.handler.failed", nil, safe...)
+	if failure.Status >= 500 && failure.Cause != nil {
+		logging.FromContext(r.Context()).With("error", Cause(err), "event", "web.handler.failed").ErrorContext(r.Context(), "执行接口处理器失败")
 	}
 	body := Body(r.Context(), failure.Code, failure.Message)
 	if failure.References != nil {

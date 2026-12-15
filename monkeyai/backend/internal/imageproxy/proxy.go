@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/proxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
@@ -156,7 +155,7 @@ func (p *Proxy) upload(w http.ResponseWriter, r *http.Request) {
 	userID, err := p.keys.Authenticate(r.Context(), credential, "model:invoke")
 	if err != nil || userID == "" {
 		if err != nil && r.Context().Err() == nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "imageproxy.operation.warn", "生图鉴权失败", "module", "imageproxy", "operation", "upload", "operation", "authenticate_upload", "error", credentialError(err, credential))
+			slog.With("error", credentialError(err, credential), "module", "imageproxy").WarnContext(r.Context(), "生图鉴权失败")
 		}
 		unauthorized(w, r)
 		return
@@ -164,24 +163,24 @@ func (p *Proxy) upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 17<<20)
 	parts, err := r.MultipartReader()
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "imageproxy", "operation", "upload", "error", err)
-		resource.Fail(r.Context(), w, resource.Invalid("参考图上传格式无效"))
+		slog.With("error", err, "module", "imageproxy").WarnContext(r.Context(), "上传生图素材失败")
+		resource.Fail(r.Context(), w, resource.Invalid("参考图上传格式无效").WithCause(err))
 		return
 	}
 	part, err := parts.NextPart()
 	if err != nil || part.FormName() != "file" {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "imageproxy", "operation", "upload", "error", err)
+			slog.With("error", err, "module", "imageproxy").WarnContext(r.Context(), "上传生图素材失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("缺少参考图 file 字段"))
+		resource.Fail(r.Context(), w, resource.Invalid("缺少参考图 file 字段").WithCause(err))
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(part, (16<<20)+1))
 	if err != nil || len(data) == 0 || len(data) > 16<<20 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "imageproxy", "operation", "upload", "error", err)
+			slog.With("error", err, "module", "imageproxy").WarnContext(r.Context(), "上传生图素材失败")
 		}
-		resource.Fail(r.Context(), w, resource.Invalid("参考图超过大小限制"))
+		resource.Fail(r.Context(), w, resource.Invalid("参考图超过大小限制").WithCause(err))
 		return
 	}
 	if _, err := parts.NextPart(); !errors.Is(err, io.EOF) {
@@ -209,7 +208,7 @@ func (p *Proxy) output(w http.ResponseWriter, r *http.Request) {
 	userID, err := p.keys.Authenticate(r.Context(), credential, "model:invoke")
 	if err != nil || userID == "" {
 		if err != nil && r.Context().Err() == nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "imageproxy.operation.warn", "生图鉴权失败", "module", "imageproxy", "operation", "output", "operation", "authenticate_output", "error", credentialError(err, credential))
+			slog.With("error", credentialError(err, credential), "module", "imageproxy").WarnContext(r.Context(), "生图鉴权失败")
 		}
 		unauthorized(w, r)
 		return
@@ -227,7 +226,7 @@ func (p *Proxy) output(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if _, err := w.Write(data); err != nil && r.Context().Err() == nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "imageproxy.operation.warn", "生图结果响应写入失败", "module", "imageproxy", "operation", "output", "operation", "write_output", "user_id", userID, "error", err)
+		slog.With("error", err, "module", "imageproxy", "user_id", userID).WarnContext(r.Context(), "生图结果响应写入失败")
 	}
 }
 
@@ -320,7 +319,7 @@ func (p *Proxy) task(w http.ResponseWriter, r *http.Request) {
 	userID, err := p.keys.Authenticate(r.Context(), credential, "model:invoke")
 	if err != nil || userID == "" {
 		if err != nil && r.Context().Err() == nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "imageproxy.operation.warn", "生图鉴权失败", "module", "imageproxy", "operation", "task", "operation", "authenticate_task", "error", credentialError(err, credential))
+			slog.With("error", credentialError(err, credential), "module", "imageproxy").WarnContext(r.Context(), "生图鉴权失败")
 		}
 		unauthorized(w, r)
 		return
@@ -346,7 +345,7 @@ func (p *Proxy) resolve(w http.ResponseWriter, r *http.Request, credential, mode
 	target, err := p.resolver.Resolve(r.Context(), credential, model)
 	if err != nil || target.UserID == "" {
 		if err != nil && r.Context().Err() == nil {
-			logging.Event(r.Context(), slog.Default(), slog.LevelWarn, "imageproxy.operation.warn", "生图模型解析失败", "module", "imageproxy", "operation", "resolve", "operation", "resolve", "error", credentialError(err, credential))
+			slog.With("error", credentialError(err, credential), "module", "imageproxy").WarnContext(r.Context(), "生图模型解析失败")
 		}
 		unauthorized(w, r)
 		return proxy.Target{}, false
@@ -394,8 +393,8 @@ func decode(w http.ResponseWriter, r *http.Request, value any) error {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "imageproxy", "operation", "decode", "error", err)
-		return resource.Invalid("生图请求格式无效")
+		slog.With("error", err, "module", "imageproxy").WarnContext(r.Context(), "解析生图请求失败")
+		return resource.Invalid("生图请求格式无效").WithCause(err)
 	}
 	var extra json.RawMessage
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {

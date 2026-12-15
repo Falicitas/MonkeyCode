@@ -79,7 +79,7 @@ func boundPreview(value any, base string) bool {
 func (s *Service) present(snap *Snapshot, e Entry, detail bool) map[string]any {
 	var metadata map[string]any
 	if err := json.Unmarshal(e.Metadata, &metadata); err != nil {
-		slog.Error("解析数据失败", "module", "designcatalog", "operation", "present", "error", err)
+		slog.With("error", err, "module", "designcatalog").Error("解析数据失败")
 	}
 	out := map[string]any{"id": e.ID, "content_digest": e.ContentDigest, "asset_snapshot_id": "release:" + snap.ReleaseID}
 	fields := map[string][]string{
@@ -186,7 +186,7 @@ func (s *Service) detailAPI(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, r, err)
 		return
 	}
-	apiJSON(w, s.present(snap, e, true))
+	apiJSON(r.Context(), w, s.present(snap, e, true))
 }
 func pageValue(q url.Values, key string, defaultValue int) (int, error) {
 	raw, ok := q[key]
@@ -196,7 +196,7 @@ func pageValue(q url.Values, key string, defaultValue int) (int, error) {
 	n, err := strconv.ParseInt(raw[0], 10, 64)
 	if err != nil || n < 1 {
 		if err != nil {
-			slog.Warn("操作失败", "module", "designcatalog", "operation", "pageValue", "error", err)
+			slog.With("error", err, "module", "designcatalog").Warn("解析分页参数失败")
 		}
 		return 0, fault(400, "invalid_argument", "分页参数无效")
 	}
@@ -208,7 +208,7 @@ func termMatches(actual, requested string) bool {
 func matches(e Entry, q url.Values, t Taxonomy) bool {
 	var meta map[string]json.RawMessage
 	if err := json.Unmarshal(e.Metadata, &meta); err != nil {
-		slog.Error("解析数据失败", "module", "designcatalog", "operation", "matches", "error", err)
+		slog.With("error", err, "module", "designcatalog").Error("解析数据失败")
 	}
 	if text := strings.ToLower(q.Get("q")); text != "" && !strings.Contains(strings.ToLower(e.ID+" "+string(e.Metadata)), text) {
 		return false
@@ -324,5 +324,5 @@ func (s *Service) listAPI(w http.ResponseWriter, r *http.Request) {
 	for _, e := range entries[start:end] {
 		items = append(items, s.present(snap, e, false))
 	}
-	apiJSON(w, map[string]any{"items": items, "total": total, "page": page, "page_size": size, "total_pages": (total + size - 1) / size, "asset_snapshot_id": "release:" + snap.ReleaseID})
+	apiJSON(r.Context(), w, map[string]any{"items": items, "total": total, "page": page, "page_size": size, "total_pages": (total + size - 1) / size, "asset_snapshot_id": "release:" + snap.ReleaseID})
 }

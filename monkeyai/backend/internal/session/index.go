@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/session/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -52,7 +54,20 @@ func (s *Service) liveSummary(ctx context.Context, user, machine string, live *l
 	if live == nil {
 		return nil
 	}
-	if !verified || s.runtime == nil || !validUUID(live.BootID) || live.LeaseEpoch <= 0 {
+	var reason string
+	switch {
+	case !verified:
+		reason = "在线摘要要求已认证的宿主"
+	case s.runtime == nil:
+		reason = "未配置运行状态服务"
+	case !validUUID(live.BootID):
+		reason = "在线摘要的 boot_id 不是有效 UUID"
+	case live.LeaseEpoch <= 0:
+		reason = fmt.Sprintf("在线摘要的 lease_epoch 必须为正数，实际为 %d", live.LeaseEpoch)
+	}
+	if reason != "" {
+		logging.Bind(ctx, slog.String("phase", "live_summary"))
+		logging.ResponseDetail(ctx, reason, nil)
 		return sessionFailure(403, "device_identity_required", "在线摘要需要当前执行身份")
 	}
 	status, boot, epoch, err := s.runtime.RuntimeStatus(ctx, user, machine)
@@ -71,8 +86,8 @@ func (s *Service) sessionIndex(w http.ResponseWriter, r *http.Request) {
 	p, _ := identity.PrincipalFromContext(ctx)
 	enabled, full, err := s.indexPolicy(ctx)
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "session", "operation", "sessionIndex", "error", err)
-		resource.Fail(r.Context(), w, sessionFailure(503, "authorization_state_unavailable", "摘要策略暂不可用"))
+		slog.With("error", err, "module", "session").WarnContext(r.Context(), "读取会话索引失败")
+		resource.Fail(r.Context(), w, sessionFailure(503, "authorization_state_unavailable", "摘要策略暂不可用").WithCause(err))
 		return
 	}
 	if !enabled {
@@ -137,8 +152,8 @@ func (s *Service) sessionIndex(w http.ResponseWriter, r *http.Request) {
 			if s.runtime != nil {
 				current.status, current.boot, current.epoch, err = s.runtime.RuntimeStatus(ctx, p.UserID, machine)
 				if err != nil {
-					slog.WarnContext(r.Context(), "操作失败", "module", "session", "operation", "sessionIndex", "error", err)
-					resource.Fail(r.Context(), w, sessionFailure(503, "authorization_state_unavailable", "设备状态暂不可用"))
+					slog.With("error", err, "module", "session").WarnContext(r.Context(), "读取会话索引失败")
+					resource.Fail(r.Context(), w, sessionFailure(503, "authorization_state_unavailable", "设备状态暂不可用").WithCause(err))
 					return
 				}
 			}

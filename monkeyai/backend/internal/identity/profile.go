@@ -13,7 +13,6 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -56,7 +55,7 @@ func rollbackProfile(ctx context.Context, tx pgx.Tx) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := tx.Rollback(cleanup); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-		logging.Event(cleanup, slog.Default(), slog.LevelError, "identity.profile.failed", "回滚个人设置失败", "error", err)
+		slog.With("error", err, "event", "identity.profile.failed").ErrorContext(cleanup, "回滚个人设置失败")
 	}
 }
 
@@ -65,7 +64,7 @@ func profileFailure(ctx context.Context, w http.ResponseWriter, err error) {
 		writeError(ctx, w, http.StatusUnauthorized, "unauthorized", "登录已失效，请重新登录")
 		return
 	}
-	logging.Event(ctx, slog.Default(), slog.LevelError, "identity.profile.failed", "更新或读取个人设置失败", "error", err)
+	slog.With("error", err, "event", "identity.profile.failed").ErrorContext(ctx, "更新或读取个人设置失败")
 	writeError(ctx, w, http.StatusInternalServerError, "server_error", "个人设置操作失败，请重试")
 }
 

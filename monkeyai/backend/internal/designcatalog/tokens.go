@@ -45,7 +45,7 @@ func (s *Service) mediaClaims(ctx context.Context, token string, now time.Time) 
 	}
 	header, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		slog.Warn("操作失败", "module", "designcatalog", "operation", "mediaClaims", "error", err)
+		slog.With("error", err, "module", "designcatalog").WarnContext(ctx, "校验媒体凭证失败")
 		return c, unauthorized
 	}
 	var h struct {
@@ -58,7 +58,7 @@ func (s *Service) mediaClaims(ctx context.Context, token string, now time.Time) 
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		slog.Warn("操作失败", "module", "designcatalog", "operation", "mediaClaims", "error", err)
+		slog.With("error", err, "module", "designcatalog").WarnContext(ctx, "校验媒体凭证失败")
 		return c, unauthorized
 	}
 	mac := hmac.New(sha256.New, []byte(s.access.MediaSecret))
@@ -69,7 +69,7 @@ func (s *Service) mediaClaims(ctx context.Context, token string, now time.Time) 
 	body, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil || decode(body, &c) != nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "designcatalog", "operation", "mediaClaims", "error", err)
+			slog.With("error", err, "module", "designcatalog").WarnContext(ctx, "校验媒体凭证失败")
 		}
 		return c, unauthorized
 	}

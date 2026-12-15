@@ -8,10 +8,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/imagegen/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -84,7 +83,7 @@ func (p *Postgres) Create(ctx context.Context, job Job) (Job, bool, error) {
 		return Job{}, false, err
 	}
 	if existing.RequestHash != job.RequestHash {
-		return Job{}, false, &resource.Error{Status: 409, Code: "idempotency_conflict", Message: "幂等键已用于其他生图请求"}
+		return Job{}, false, web.Reject(409, "idempotency_conflict", "幂等键已用于其他生图请求")
 	}
 	stored, err := p.Get(ctx, job.UserID, existing.ID)
 	return stored, false, err
@@ -99,7 +98,7 @@ func (p *Postgres) LinkInputs(ctx context.Context, jobID string, fileIDs []strin
 		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && ctx.Err() == nil &&
 			!errors.Is(rollbackErr, pgx.ErrTxClosed) && !errors.Is(rollbackErr, context.Canceled) &&
 			!errors.Is(rollbackErr, context.DeadlineExceeded) {
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "imagegen.operation.warn", "生图参考图关联回滚失败", "module", "imagegen", "operation", "LinkInputs", "job_id", jobID, "operation", "rollback_link_inputs", "error_type", fmt.Sprintf("%T", rollbackErr), "error", rollbackErr)
+			slog.With("error", rollbackErr, "module", "imagegen", "job_id", jobID).WarnContext(ctx, "生图参考图关联回滚失败")
 		}
 	}()
 	for _, fileID := range fileIDs {

@@ -21,7 +21,7 @@ func (s *Service) RegisterAgent(router chi.Router) {
 		user, _ := identity.UserFromContext(ctx)
 		keys, err := s.ListByUser(ctx, user.ID)
 		if err != nil {
-			return nil, &web.Error{Status: 500, Code: "api_key_error", Message: "读取调用密钥失败", Cause: err}
+			return nil, web.Error{Status: 500, Code: "api_key_error", Message: "读取调用密钥失败"}.WithCause(err)
 		}
 		return map[string]any{"api_keys": keys}, nil
 	})

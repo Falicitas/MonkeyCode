@@ -58,7 +58,7 @@ func validateImageModel(item *Model) error {
 		var options map[string]json.RawMessage
 		if err := json.Unmarshal(item.ProviderOptions, &options); err != nil || options == nil {
 			if err != nil {
-				slog.Warn("操作失败", "module", "model", "operation", "validateImageModel", "error", err)
+				slog.With("error", err, "module", "model").Warn("校验生图模型失败")
 			}
 			return errors.New("provider_options 必须是 JSON 对象")
 		}
@@ -137,7 +137,7 @@ func validateImagePricing(config *ImageConfig, pricing *ImagePricing) error {
 	base, err := billing.ParseAmount(pricing.BaseCreditsPerImage)
 	if err != nil || base < 0 {
 		if err != nil {
-			slog.Warn("操作失败", "module", "model", "operation", "validateImagePricing", "error", err)
+			slog.With("error", err, "module", "model").Warn("校验生图计价配置失败")
 		}
 		return errors.New("base_credits_per_image 必须是非负积分")
 	}
@@ -150,7 +150,7 @@ func validateImagePricing(config *ImageConfig, pricing *ImagePricing) error {
 		value, err := billing.ParseAmount(entry.Multiplier)
 		if err != nil || value <= 0 {
 			if err != nil {
-				slog.Warn("操作失败", "module", "model", "operation", "validateImagePricing", "error", err)
+				slog.With("error", err, "module", "model").Warn("校验生图计价配置失败")
 			}
 			return errors.New("quality 倍率必须大于 0")
 		}

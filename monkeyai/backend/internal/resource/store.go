@@ -43,7 +43,7 @@ func Hash(v any) string {
 	if err := jsonv2.MarshalWrite(h, v, json.DefaultOptionsV1()); err != nil {
 		// Marshal 失败时原实现对空字节切片取哈希，不能使用已经写入的前缀。
 		h.Reset()
-		logging.Event(context.Background(), slog.Default(), slog.LevelError, "resource.operation.error", "资源内容哈希编码失败", "module", "resource", "operation", "Hash", "type", fmt.Sprintf("%T", v), "error", err)
+		slog.With("error", err, "module", "resource", "type", fmt.Sprintf("%T", v)).Error("资源内容哈希编码失败")
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
@@ -51,11 +51,11 @@ func Strings(v any) []string {
 	result := []string{}
 	b, err := json.Marshal(v)
 	if err != nil {
-		logging.Event(context.Background(), slog.Default(), slog.LevelError, "resource.operation.error", "资源字符串列表编码失败", "module", "resource", "operation", "Strings", "type", fmt.Sprintf("%T", v), "error", err)
+		slog.With("error", err, "module", "resource", "type", fmt.Sprintf("%T", v)).Error("资源字符串列表编码失败")
 		return result
 	}
 	if err := json.Unmarshal(b, &result); err != nil {
-		logging.Event(context.Background(), slog.Default(), slog.LevelError, "resource.operation.error", "资源字符串列表解码失败", "module", "resource", "operation", "Strings", "error", err)
+		slog.With("error", err, "module", "resource").Error("资源字符串列表解码失败")
 		return []string{}
 	}
 	if result == nil {
@@ -66,15 +66,15 @@ func Strings(v any) []string {
 
 type Error = web.Error
 
-func Invalid(message string) error {
+func Invalid(message string) *Error {
 	return InvalidCode("invalid_request", message)
 }
-func InvalidCode(code, message string) error {
-	return &Error{Status: 400, Code: code, Message: message}
+func InvalidCode(code, message string) *Error {
+	return web.Reject(http.StatusBadRequest, code, message)
 }
 
-var NotFound = &Error{Status: 404, Code: "not_found", Message: "资源不存在或无权访问"}
-var Conflict = &Error{Status: 412, Code: "revision_conflict", Message: "资源已更新，请刷新后重试"}
+var NotFound = web.Reject(404, "not_found", "资源不存在或无权访问")
+var Conflict = web.Reject(412, "revision_conflict", "资源已更新，请刷新后重试")
 
 func JSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	if obj, ok := v.(Object); ok && Pending(obj) && (status == 200 || status == 201) {
@@ -84,7 +84,7 @@ func JSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		if ctx.Err() == nil {
-			logging.Diagnostic(ctx, slog.Default(), slog.LevelWarn, "http.response.failed", err, slog.Int("status", status))
+			slog.With("error", err, "event", "http.response.failed", slog.Int("status", status)).WarnContext(ctx, "写入 HTTP 响应失败")
 		}
 	}
 }
@@ -94,15 +94,17 @@ func Fail(ctx context.Context, w http.ResponseWriter, err error) {
 		return
 	}
 	e := AsError(err)
-	if e.Status >= 500 && !logging.Diagnosed(ctx) && !logging.IsExpected(ctx) {
-		event := "resource.operation.failed"
-		if _, ok := logging.ContextField(ctx, "upload_id"); ok {
-			event = "resource.upload.operation.failed"
-			if _, ok := logging.ContextField(ctx, "chunk_index"); ok {
-				event = "resource.upload.failed"
-			}
+	if e.Status >= 500 && e.Cause != nil && !logging.IsExpected(ctx) {
+		err = web.Cause(err)
+		logger := logging.FromContext(ctx)
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+			logger = logger.With("sqlstate", pgErr.Code)
 		}
-		logging.Diagnostic(ctx, slog.Default(), slog.LevelError, event, err)
+		if _, ok := logging.ContextField(ctx, "upload_id"); ok {
+			logger.With("error", err, "event", "resource.upload.failed").ErrorContext(ctx, "资源上传失败")
+		} else {
+			logger.With("error", err, "module", "resource").ErrorContext(ctx, "处理资源请求失败")
+		}
 	} else if e.Status < 500 {
 		logging.Expected(ctx)
 	}
@@ -118,13 +120,13 @@ func AsError(err error) *Error {
 	if !errors.As(err, &e) {
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			e = NotFound
+			e = NotFound.WithCause(err)
 		case errors.As(err, &pe) && pe.Code == "23505":
-			e = &Error{Status: 409, Code: "name_conflict", Message: "名称或关联已存在"}
+			e = Error{Status: 409, Code: "name_conflict", Message: "名称或关联已存在"}.WithCause(err)
 		case errors.As(err, &pe) && (pe.Code == "23503" || pe.Code == "22P02" || pe.Code == "23514"):
-			e = &Error{Status: 400, Code: "invalid_reference", Message: "字段或关联对象无效"}
+			e = Error{Status: 400, Code: "invalid_reference", Message: "字段或关联对象无效"}.WithCause(err)
 		default:
-			e = &Error{Status: 500, Code: "resource_error", Message: "资源操作失败"}
+			e = Error{Status: 500, Code: "resource_error", Message: "资源操作失败"}.WithCause(err)
 		}
 	}
 	return e
@@ -133,18 +135,18 @@ func Decode(w http.ResponseWriter, r *http.Request, v any) error {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	var body json.RawMessage
 	if err := d.Decode(&body); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "resource", "operation", "Decode", "error", err)
-		return InvalidCode("invalid_json", "请求格式无效")
+		slog.With("error", err, "module", "resource").WarnContext(r.Context(), "解码资源请求失败")
+		return InvalidCode("invalid_json", "请求格式无效").WithCause(err)
 	}
 	if data := bytes.TrimSpace(body); len(data) == 0 || data[0] != '{' {
 		return InvalidCode("invalid_json", "请求必须为 JSON 对象")
 	}
 	if err := d.Decode(new(json.RawMessage)); err != io.EOF {
-		return InvalidCode("invalid_json", "请求只能包含一个 JSON 对象")
+		return InvalidCode("invalid_json", "请求只能包含一个 JSON 对象").WithCause(err)
 	}
 	if err := json.Unmarshal(body, v); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "resource", "operation", "Decode", "error", err)
-		return InvalidCode("invalid_json", "请求格式无效")
+		slog.With("error", err, "module", "resource").WarnContext(r.Context(), "解码资源请求失败")
+		return InvalidCode("invalid_json", "请求格式无效").WithCause(err)
 	}
 	return nil
 }
@@ -214,8 +216,8 @@ func SaveGrants(ctx context.Context, tx pgx.Tx, kind, id, actor string, raw any,
 		Usage    string `json:"usage_requirement"`
 	}
 	if err := json.Unmarshal(b, &grants); err != nil {
-		slog.WarnContext(ctx, "操作失败", "module", "resource", "operation", "SaveGrants", "error", err)
-		return Invalid("授权格式无效")
+		slog.With("error", err, "module", "resource").WarnContext(ctx, "保存资源授权失败")
+		return Invalid("授权格式无效").WithCause(err)
 	}
 	if _, err := sqlc.New(tx).DeleteGrants(ctx, sqlc.DeleteGrantsParams{ResourceType: kind, ResourceID: id}); err != nil {
 		return err
@@ -383,9 +385,9 @@ func (c *CRUD) List(ctx context.Context, q Queryer) ([]Object, error) {
 	}
 	return out, nil
 }
-func rollback(ctx context.Context, tx pgx.Tx, operation, id string) {
+func rollback(ctx context.Context, tx pgx.Tx, id string) {
 	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "resource.operation.error", "回滚资源事务失败", "module", "resource", "operation", "rollback", "operation", operation, "resource_id", id, "error", err)
+		slog.With("error", err, "module", "resource", "resource_id", id).ErrorContext(ctx, "回滚资源事务失败")
 	}
 }
 
@@ -406,7 +408,7 @@ func (c *CRUD) saveChange(ctx context.Context, actor, id, match string, in Objec
 	if err != nil {
 		return nil, err
 	}
-	defer func() { rollback(ctx, tx, "save", id) }()
+	defer func() { rollback(ctx, tx, id) }()
 	create, review := id == "", false
 	if personal {
 		s, e := BeginContentSave(ctx, tx, actor, c.Def.Kind, id)
@@ -498,7 +500,7 @@ func (c *CRUD) saveTx(ctx context.Context, tx pgx.Tx, actor, id, match string, i
 					return nil, Invalid("个人资源仅允许治理删除")
 				}
 				if match == "" {
-					return nil, &Error{Status: 428, Code: "precondition_required", Message: "更新需要 If-Match"}
+					return nil, web.Reject(428, "precondition_required", "更新需要 If-Match")
 				}
 				if match != fmt.Sprintf(`"%v"`, old["revision"]) {
 					return nil, Conflict
@@ -512,7 +514,7 @@ func (c *CRUD) saveTx(ctx context.Context, tx pgx.Tx, actor, id, match string, i
 				return nil, Invalid("个人资源仅允许治理删除")
 			}
 			if match == "" {
-				return nil, &Error{Status: 428, Code: "precondition_required", Message: "更新需要 If-Match"}
+				return nil, web.Reject(428, "precondition_required", "更新需要 If-Match")
 			}
 			if match != fmt.Sprintf(`"%v"`, old["revision"]) {
 				return nil, Conflict
@@ -769,7 +771,7 @@ func (c *CRUD) delete(ctx context.Context, actor, id, match string, personal boo
 	if err != nil {
 		return err
 	}
-	defer func() { rollback(ctx, tx, "delete", id) }()
+	defer func() { rollback(ctx, tx, id) }()
 	if personal {
 		if err = LockReviewOwner(ctx, tx, actor); err != nil {
 			return err
@@ -796,7 +798,7 @@ func (c *CRUD) delete(ctx context.Context, actor, id, match string, personal boo
 		return err
 	}
 	if personal && match == "" {
-		return &Error{Status: 428, Code: "precondition_required", Message: "删除需要 If-Match"}
+		return web.Reject(428, "precondition_required", "删除需要 If-Match")
 	}
 	if match != fmt.Sprintf(`"%v"`, o["revision"]) {
 		return Conflict
@@ -807,7 +809,7 @@ func (c *CRUD) delete(ctx context.Context, actor, id, match string, personal boo
 			return err
 		}
 		if len(refs) > 0 {
-			return &Error{Status: 409, Code: "reference_conflict", Message: "资源仍被引用", References: refs}
+			return web.Reject(409, "reference_conflict", "资源仍被引用").WithReferences(refs)
 		}
 	}
 	if err = c.Def.Repository(tx).DeleteResource(ctx, id); err != nil {
@@ -834,9 +836,9 @@ func (c *CRUD) Register(r chi.Router) {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 1 || n > 500 {
 				if err != nil {
-					slog.Warn("操作失败", "module", "resource", "operation", "Register", "error", err)
+					slog.With("error", err, "module", "resource").WarnContext(r.Context(), "处理资源请求失败")
 				}
-				Fail(r.Context(), w, Invalid("limit 必须在 1—500 之间"))
+				Fail(r.Context(), w, Invalid("limit 必须在 1—500 之间").WithCause(err))
 				return
 			}
 			limit = n
@@ -972,7 +974,7 @@ func (c *CRUD) SetEnabled(ctx context.Context, actor, id, match string, enabled 
 	if err != nil {
 		return nil, err
 	}
-	defer func() { rollback(ctx, tx, "set_enabled", id) }()
+	defer func() { rollback(ctx, tx, id) }()
 	o, err := DecodeObject(c.Def.Repository(tx).LockResource(ctx, id))
 	if err != nil {
 		return nil, err

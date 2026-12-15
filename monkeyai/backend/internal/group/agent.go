@@ -29,9 +29,9 @@ func (s *Service) RegisterAgent(router chi.Router) {
 		}
 		if err != nil || limit < 1 || limit > 100 {
 			if err != nil {
-				slog.Warn("操作失败", "module", "group", "operation", "RegisterAgent", "error", err)
+				slog.With("error", err, "module", "group").WarnContext(r.Context(), "处理分组请求失败")
 			}
-			resource.Fail(r.Context(), w, resource.Invalid("limit 必须为 1—100"))
+			resource.Fail(r.Context(), w, resource.Invalid("limit 必须为 1—100").WithCause(err))
 			return
 		}
 		var groups []GroupSummary

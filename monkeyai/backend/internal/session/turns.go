@@ -17,6 +17,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/session/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -120,7 +121,7 @@ func (s *Service) postTurns(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, sessionFailure(http.StatusGone, "session_not_registered", "会话已清除"))
 		return
 	}
-	if err := checkHostVerification(row, verified); err != nil {
+	if err := checkHostVerification(r.Context(), row, verified); err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
@@ -171,9 +172,9 @@ func parseAfterTurn(r *http.Request) (int32, error) {
 	value, err := strconv.ParseInt(values[0], 10, 32)
 	if err != nil || value < 0 {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "session", "operation", "parseAfterTurn", "error", err)
+			slog.With("error", err, "module", "session").WarnContext(r.Context(), "解析会话轮次游标失败")
 		}
-		return 0, invalidState("after_turn 无效")
+		return 0, invalidState("after_turn 无效").WithCause(err)
 	}
 	return int32(value), nil
 }
@@ -430,10 +431,7 @@ func (s *Service) applyBatch(ctx context.Context, tx pgx.Tx, sessionID string, r
 		return 0, 0, err
 	}
 	if afterTurn != acked {
-		return 0, 0, &resource.Error{
-			Status: http.StatusConflict, Code: "cursor_mismatch", Message: "after_turn 与服务端确认位置不一致",
-			References: resource.Object{"acked_turn": acked},
-		}
+		return 0, 0, web.Reject(http.StatusConflict, "cursor_mismatch", "after_turn 与服务端确认位置不一致").WithReferences(resource.Object{"acked_turn": acked})
 	}
 	existing := make(map[int32][]byte, len(turns))
 	newIndexes := make([]int32, 0, len(turns))
@@ -545,21 +543,21 @@ func persistSnapshot(ctx context.Context, tx pgx.Tx, sessionID string, snapshot 
 func sameSnapshotJSON(stored, expected []byte) bool {
 	var left, right any
 	if err := json.Unmarshal(stored, &left); err != nil {
-		slog.Warn("操作失败", "module", "session", "operation", "sameSnapshotJSON", "error", err)
+		slog.With("error", err, "module", "session").Warn("比较会话快照失败")
 		return false
 	}
 	if err := json.Unmarshal(expected, &right); err != nil {
-		slog.Warn("操作失败", "module", "session", "operation", "sameSnapshotJSON", "error", err)
+		slog.With("error", err, "module", "session").Warn("比较会话快照失败")
 		return false
 	}
 	leftData, err := json.Marshal(left)
 	if err != nil {
-		slog.Error("编码会话状态失败", "error", err)
+		slog.With("error", err).Error("编码会话状态失败")
 		return false
 	}
 	rightData, err := json.Marshal(right)
 	if err != nil {
-		slog.Error("编码会话状态失败", "error", err)
+		slog.With("error", err).Error("编码会话状态失败")
 		return false
 	}
 	return bytes.Equal(leftData, rightData)

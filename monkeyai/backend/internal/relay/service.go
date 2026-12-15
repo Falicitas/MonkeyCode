@@ -27,6 +27,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/relay/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 	"github.com/hashicorp/yamux"
@@ -121,7 +122,7 @@ func NewService(pool *pgxpool.Pool, identities *identity.Service, devices *endpo
 		u, err := url.Parse(origin.value)
 		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Path != "" || (u.Scheme != "http" && u.Scheme != "https") {
 			if err != nil {
-				slog.Warn("操作失败", "module", "relay", "operation", "NewService", "error", err)
+				slog.With("error", err, "module", "relay").Warn("初始化中转服务失败")
 			}
 			return nil, fmt.Errorf("%s 必须为不含账号、路径、查询参数或片段的 HTTP(S) origin", origin.name)
 		}
@@ -133,7 +134,7 @@ func NewService(pool *pgxpool.Pool, identities *identity.Service, devices *endpo
 		u, err := url.Parse(origin)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
 			if err != nil {
-				slog.Warn("操作失败", "module", "relay", "operation", "NewService", "error", err)
+				slog.With("error", err, "module", "relay").Warn("初始化中转服务失败")
 			}
 			return nil, errors.New("Desktop Origin 必须为完整 HTTP(S) origin")
 		}
@@ -200,7 +201,7 @@ func (s *Service) allow(grant string) bool {
 func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
-	worker := logging.NewWorker(s.logger, "relay", "cleanup_connections", "database")
+	worker := logging.NewWorker("relay", "database")
 	for {
 		select {
 		case <-ctx.Done():
@@ -212,7 +213,11 @@ func (s *Service) Run(ctx context.Context) {
 				err = s.identity.CleanupDeviceRequests(cleanup)
 			}
 			cancel()
-			worker.Report(ctx, err)
+			if failure, recovery := worker.Check(ctx, err); failure != nil {
+				s.logger.With(slog.GroupAttrs("", failure...)).WarnContext(ctx, "清理中转连接失败")
+			} else if recovery != nil {
+				s.logger.With(slog.GroupAttrs("", recovery...)).InfoContext(ctx, "清理中转连接已恢复")
+			}
 			s.mu.Lock()
 			for id, bucket := range s.limiter {
 				if time.Since(bucket.start) > time.Minute {
@@ -261,7 +266,7 @@ func fail(ctx context.Context, w http.ResponseWriter, err error) {
 		resource.Fail(ctx, w, fault)
 		return
 	}
-	logging.Diagnostic(ctx, slog.Default(), slog.LevelError, "relay.authorization.failed", err)
+	slog.With("error", err, "event", "relay.authorization.failed").ErrorContext(ctx, "中转授权失败")
 	failure(ctx, w, http.StatusServiceUnavailable, "authorization_state_unavailable")
 }
 
@@ -270,13 +275,13 @@ func failure(ctx context.Context, w http.ResponseWriter, status int, code string
 		logging.Expected(ctx)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	resource.Fail(ctx, w, &resource.Error{Status: status, Code: code, Message: map[string]string{
+	resource.Fail(ctx, w, web.Reject(status, code, map[string]string{
 		"invalid_request": "请求参数无效", "invalid_scope": "申请权限无效", "permission_denied": "没有所需权限", "device_not_found": "设备不存在", "device_offline": "目标执行端离线",
 		"device_draining": "执行服务正在停止", "device_process_conflict": "此设备已有活动执行进程", "device_registration_changed": "设备登记已变化",
 		"device_revoked": "远程访问已撤销", "upgrade_required": "需要升级协议版本", "connection_expired": "连接授权已过期或撤销",
 		"authorization_state_unavailable": "授权核验暂不可用", "relay_overloaded": "中转资源达到上限", "device_connection_limit": "设备连接数达到上限",
 		"clock_sync_unavailable": "授时参考不可用", "not_found": "入口不存在", "terminal_limit_reached": "终端或数据流名额已满",
-	}[code]})
+	}[code]))
 }
 
 func (s *Service) gate(key target) *sync.Mutex {
@@ -325,10 +330,7 @@ func (s *Service) closeRoute(r *route, reason string) {
 		accesses = append(accesses, a)
 	}
 	s.mu.Unlock()
-	logging.Event(context.Background(), s.logger, slog.LevelInfo, "relay.route.closed", "设备路由已关闭",
-		"server_id", s.config.ServerID, "user_id", r.target.user, "machine_id", r.target.machine,
-		"boot_id", r.hello.BootID, "lease_epoch", r.state.LeaseEpoch, "channel_kind", "control",
-		"reason", reason, "last_seen_age_ms", lastSeenAge.Milliseconds())
+	s.logger.With("event", "relay.route.closed", "server_id", s.config.ServerID, "user_id", r.target.user, "machine_id", r.target.machine, "boot_id", r.hello.BootID, "lease_epoch", r.state.LeaseEpoch, "channel_kind", "control", "reason", reason, "last_seen_age_ms", lastSeenAge.Milliseconds()).Info("设备路由已关闭")
 	// 先记录本端撤销决定，再通知设备，避免对端随后的 EOF 掩盖关闭原因。
 	streamReason := "stream_closed"
 	if reason == "device_revoked" || reason == "grant_revoked" {
@@ -341,17 +343,17 @@ func (s *Service) closeRoute(r *route, reason string) {
 	}
 	if data != nil {
 		if err := data.Close(); err != nil && !closedConnection(err) {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "closeRoute", "error", err)
+			slog.With("error", err, "module", "relay").Error("关闭资源失败")
 		}
 	}
 	if control != nil {
 		if err := control.Close(); err != nil && !closedConnection(err) {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "closeRoute", "error", err)
+			slog.With("error", err, "module", "relay").Error("关闭资源失败")
 		}
 	}
 	if r.ws != nil {
 		if err := r.ws.CloseNow(); err != nil && !closedConnection(err) {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "closeRoute", "error", err)
+			slog.With("error", err, "module", "relay").Error("关闭资源失败")
 		}
 	}
 }
@@ -413,7 +415,7 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	}
 	for _, ws := range connections {
 		if err := ws.CloseNow(); err != nil && !closedConnection(err) {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "Shutdown", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(ctx, "关闭资源失败")
 		}
 	}
 	finished := make(chan struct{})
@@ -473,7 +475,7 @@ func (s *Service) DisconnectRuntime(user, machine string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := sqlc.New(s.pool).RevokeTargetConnections(ctx, sqlc.RevokeTargetConnectionsParams{UserID: user, MachineID: machine}); err != nil {
-		s.logger.ErrorContext(ctx, "撤销云环境连接票据失败", "error", err)
+		s.logger.With("error", err).ErrorContext(ctx, "撤销云环境连接票据失败")
 	}
 	s.closeRoute(r, "runtime_disconnected")
 }

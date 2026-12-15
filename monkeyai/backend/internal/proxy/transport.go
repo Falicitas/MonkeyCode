@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/netpolicy"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 
 	"context"
 	"crypto/tls"
@@ -38,7 +39,7 @@ func TransportFor(raw string) (*http.Transport, error) {
 	address, err := url.Parse(raw)
 	if err != nil || address.Host == "" {
 		if err != nil {
-			slog.Warn("操作失败", "module", "proxy", "operation", "TransportFor", "error", err)
+			slog.With("module", "proxy", slog.GroupAttrs("", upstream.TransportAttrs(err, raw)...)).Warn("创建上游传输配置失败")
 		}
 		return nil, fmt.Errorf("系统代理配置无效")
 	}

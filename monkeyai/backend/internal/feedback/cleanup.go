@@ -3,7 +3,6 @@ package feedback
 import (
 	"context"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"log/slog"
 	"time"
 
@@ -28,14 +27,14 @@ func (s *Service) Cleanup(ctx context.Context) error {
 			if firstErr == nil {
 				firstErr = storageFailure()
 			}
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "feedback.operation.warn", "清理过期反馈附件对象失败", "module", "feedback", "operation", "Cleanup", "feedback_id", row.FeedbackID, "attachment_id", row.ID, "error_type", errorType(err))
+			slog.With("error", err, "module", "feedback", "feedback_id", row.FeedbackID, "attachment_id", row.ID).WarnContext(ctx, "清理过期反馈附件对象失败")
 			continue
 		}
 		if _, err := sqlc.New(s.pool).DeleteAttachment(ctx, row.ID); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
-			logging.Event(ctx, slog.Default(), slog.LevelWarn, "feedback.operation.warn", "清理过期反馈附件记录失败", "module", "feedback", "operation", "Cleanup", "feedback_id", row.FeedbackID, "attachment_id", row.ID, "error_type", errorType(err))
+			slog.With("error", err, "module", "feedback", "feedback_id", row.FeedbackID, "attachment_id", row.ID).WarnContext(ctx, "清理过期反馈附件记录失败")
 		}
 	}
 	return firstErr
@@ -47,7 +46,7 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) error {
 		interval = time.Hour
 	}
 	if err := s.Cleanup(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "feedback.operation.warn", "反馈附件初次清理失败", "module", "feedback", "operation", "Run", "error", err)
+		slog.With("error", err, "module", "feedback").WarnContext(ctx, "反馈附件初次清理失败")
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -57,7 +56,7 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) error {
 			return ctx.Err()
 		case <-ticker.C:
 			if err := s.Cleanup(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				logging.Event(ctx, slog.Default(), slog.LevelWarn, "feedback.operation.warn", "反馈附件周期清理失败", "module", "feedback", "operation", "Run", "error", err)
+				slog.With("error", err, "module", "feedback").WarnContext(ctx, "反馈附件周期清理失败")
 			}
 		}
 	}

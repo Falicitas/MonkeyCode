@@ -3,6 +3,7 @@ package skill
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 )
 
 type memoryStorage map[string][]byte
@@ -33,6 +35,22 @@ func (s memoryStorage) Delete(_ context.Context, key string) error {
 }
 
 func (s memoryStorage) Ping(context.Context) error { return nil }
+
+func TestSkillPackageCauseSurvivesAuditError(t *testing.T) {
+	stored := archive(map[string]string{"SKILL.md": manifest})
+	s := NewService(nil, memoryStorage{"skills/review.zip": stored})
+	_, err := s.read(t.Context(), resource.Object{
+		"package_s3_key": "skills/review.zip", "package_size_bytes": float64(len(stored)), "package_sha256": "wrong",
+	})
+	var failure *resource.Error
+	if !errors.As(err, &failure) || failure.Code != "storage_corrupted" || failure.Cause == nil {
+		t.Fatalf("摘要不匹配时未保留原因：%v", err)
+	}
+	wrapped := (&web.Error{Status: 502, Code: "audit_source_unavailable"}).WithCause(err)
+	if web.Cause(wrapped).Error() != "技能包 SHA-256 摘要不符" {
+		t.Fatalf("多层业务错误丢失底层原因：%v", web.Cause(wrapped))
+	}
+}
 
 func TestServePackageWithoutStore(t *testing.T) {
 	p, err := Parse(archive(map[string]string{"SKILL.md": manifest}))

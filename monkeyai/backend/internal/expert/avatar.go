@@ -8,6 +8,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/expert/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -47,21 +48,21 @@ func (s *Service) serveAvatar(w http.ResponseWriter, req *http.Request, admin bo
 	}
 	defer func() {
 		if err := body.Close(); err != nil {
-			slog.Error("关闭资源失败", "module", "expert", "operation", "serveAvatar", "error", err)
+			slog.With("error", err, "module", "expert").ErrorContext(req.Context(), "关闭资源失败")
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(body, 2<<20))
 	if err != nil || len(data) >= 2<<20 {
 		if err != nil {
-			slog.WarnContext(req.Context(), "操作失败", "module", "expert", "operation", "serveAvatar", "error", err)
+			slog.With("error", err, "module", "expert").WarnContext(req.Context(), "读取专家头像失败")
 		}
-		resource.Fail(req.Context(), w, &resource.Error{Status: 502, Code: "storage_corrupted", Message: "专家头像读取失败"})
+		resource.Fail(req.Context(), w, web.Reject(502, "storage_corrupted", "专家头像读取失败").WithCause(err))
 		return
 	}
 	w.Header().Set("Content-Type", http.DetectContentType(data))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	if _, err := w.Write(data); err != nil {
-		slog.Error("写入输出失败", "module", "expert", "operation", "serveAvatar", "error", err)
+		slog.With("error", err, "module", "expert").ErrorContext(req.Context(), "写入输出失败")
 	}
 }

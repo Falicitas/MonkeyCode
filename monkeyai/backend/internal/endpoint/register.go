@@ -3,11 +3,12 @@ package endpoint
 import (
 	"context"
 	"encoding/json"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"io"
 	"log/slog"
 	"net/http"
 	"slices"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -38,7 +39,7 @@ func registration(data []byte) (Registration, error) {
 	var r Registration
 	fields, err := object(data)
 	if err != nil {
-		slog.Warn("操作失败", "module", "endpoint", "operation", "registration", "error", err)
+		slog.With("error", err, "module", "endpoint").Warn("解析端点注册信息失败")
 		return r, errInvalid
 	}
 	allowed := []string{
@@ -52,7 +53,7 @@ func registration(data []byte) (Registration, error) {
 		}
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
-		slog.Warn("操作失败", "module", "endpoint", "operation", "registration", "error", err)
+		slog.With("error", err, "module", "endpoint").Warn("解析端点注册信息失败")
 		return r, errInvalid
 	}
 	if !text(r.DeviceName, 128) || !text(r.OSVersion, 64) || !text(r.Arch, 32) || !text(r.ClientVersion, 64) ||
@@ -87,13 +88,13 @@ func (s *Service) register(w http.ResponseWriter, req *http.Request) {
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 4096))
 	if err != nil {
-		slog.WarnContext(req.Context(), "操作失败", "module", "endpoint", "operation", "register", "error", err)
+		slog.With("error", err, "module", "endpoint").WarnContext(req.Context(), "注册端点失败")
 		failure(req.Context(), w, 400, "invalid_request")
 		return
 	}
 	r, err := registration(data)
 	if err != nil {
-		slog.WarnContext(req.Context(), "操作失败", "module", "endpoint", "operation", "register", "error", err)
+		slog.With("error", err, "module", "endpoint").WarnContext(req.Context(), "注册端点失败")
 		failure(req.Context(), w, 400, "invalid_request")
 		return
 	}
@@ -107,7 +108,7 @@ func (s *Service) register(w http.ResponseWriter, req *http.Request) {
 			return nil, err
 		}
 		u.endpoints[machine] = e
-		s.broadcast(user, u)
+		s.broadcast(ctx, user, u)
 		return s.view(u, e), nil
 	})
 }

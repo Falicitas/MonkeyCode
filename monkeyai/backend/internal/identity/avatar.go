@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -16,9 +15,10 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -179,7 +179,7 @@ func (s *Service) removeAvatarObject(ctx context.Context, userID, avatarURL stri
 		return
 	}
 	if err := s.avatars.Delete(ctx, key); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelWarn, "identity.profile.failed", "清理旧头像失败", "user_id", userID, "error", err)
+		slog.With("error", err, "event", "identity.profile.failed", "user_id", userID).WarnContext(ctx, "清理旧头像失败")
 	}
 }
 
@@ -214,7 +214,7 @@ func (s *Service) avatar(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if err := body.Close(); err != nil {
-			logging.Diagnostic(ctx, slog.Default(), slog.LevelWarn, "identity.avatar.close.failed", err)
+			slog.With("error", err, "event", "identity.avatar.close.failed").WarnContext(ctx, "关闭用户头像响应失败")
 		}
 	}()
 	data, err := io.ReadAll(io.LimitReader(body, maxAvatarBytes+1))

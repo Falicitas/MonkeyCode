@@ -6,6 +6,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -26,7 +27,7 @@ type ImportPlan struct {
 }
 
 func importConflict(message string) error {
-	return &resource.Error{Status: 409, Code: "import_conflict", Message: message}
+	return web.Reject(409, "import_conflict", message)
 }
 func (s *Service) PlanImport(_ context.Context, p *ImportPackage) (ImportPlan, error) {
 	out := ImportPlan{PublisherID: p.Manifest.PublisherID, ReleaseID: p.Manifest.ReleaseID, Changes: []ImportChange{}}

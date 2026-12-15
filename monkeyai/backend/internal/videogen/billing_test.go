@@ -129,7 +129,7 @@ func TestVideoBillingUnknownStopsPoll(t *testing.T) {
 	if err != nil || task.Status != "unknown" || task.ErrorCode != code {
 		t.Fatalf("前端状态错误: %+v %v", task, err)
 	}
-	if !strings.Contains(logs.String(), `"error_code":"reservation_exceeded"`) || !strings.Contains(logs.String(), "status=unknown error_code=reservation_exceeded") {
+	if !strings.Contains(logs.String(), `"code":"reservation_exceeded"`) || !strings.Contains(logs.String(), "status=unknown error_code=reservation_exceeded") {
 		t.Fatalf("未保留计费诊断: %s", logs.String())
 	}
 }

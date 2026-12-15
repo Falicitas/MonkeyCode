@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
-
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 )
 
@@ -109,7 +107,7 @@ func (s *Service) notifyEmbeddingChange(ctx context.Context) {
 		return
 	}
 	if err := s.embeddingChangeHook(ctx); err != nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "model.operation.error", "同步知识库向量模型失败", "module", "model", "operation", "syncEmbeddingChange", "error", err)
+		slog.With("error", err, "module", "model").ErrorContext(ctx, "同步知识库向量模型失败")
 	}
 }
 
@@ -274,7 +272,7 @@ func (s *Service) AgentModels(ctx context.Context, userID string) ([]AgentModel,
 			if s.imageCapabilities != nil {
 				cap, err = s.imageCapabilities(item.Provider, item.ModelID)
 				if err != nil {
-					logging.Event(ctx, slog.Default(), slog.LevelError, "model.operation.error", "读取模型生图能力失败", "module", "model", "operation", "AgentModels", "model_id", item.ID, "error", err)
+					slog.With("error", err, "module", "model", "model_id", item.ID).ErrorContext(ctx, "读取模型生图能力失败")
 					continue
 				}
 				if validateImageCapabilities(item, cap) != nil {
@@ -288,7 +286,7 @@ func (s *Service) AgentModels(ctx context.Context, userID string) ([]AgentModel,
 			cap, err := VideoCapabilitiesFor(item.Provider, item.ModelID)
 			if err != nil || ValidateVideoCapabilities(item, cap) != nil {
 				if err != nil {
-					slog.WarnContext(ctx, "操作失败", "module", "model", "operation", "AgentModels", "error", err)
+					slog.With("error", err, "module", "model").WarnContext(ctx, "读取可用模型失败")
 				}
 				continue
 			}
@@ -345,7 +343,7 @@ func (s *Service) Resolve(ctx context.Context, credential, requestedModel string
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return Target{}, err
 		}
-		slog.WarnContext(ctx, "操作失败", "module", "model", "operation", "Resolve", "error", err)
+		slog.With("error", err, "module", "model").WarnContext(ctx, "解析模型失败")
 		return Target{}, ErrUnauthorized
 	}
 	item, err := s.repository.Resolve(ctx, userID, requestedModel)
@@ -437,7 +435,7 @@ func modelFromInput(input SaveInput) (Model, error) {
 	parsed, err := url.Parse(item.BaseURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
 		if err != nil {
-			slog.Warn("操作失败", "module", "model", "operation", "modelFromInput", "error", err)
+			slog.With("error", err, "module", "model").Warn("解析模型配置失败")
 		}
 		return Model{}, errors.New("base_url 必须是有效的 HTTP(S) 地址")
 	}

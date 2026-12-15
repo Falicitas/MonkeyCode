@@ -13,6 +13,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/model"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -345,7 +346,7 @@ func (s *Service) deleteKB(ctx context.Context, actor, id, match string, persona
 			return resource.NotFound
 		}
 		if match == "" {
-			return &resource.Error{Status: http.StatusPreconditionRequired, Code: "precondition_required", Message: "删除需要 If-Match"}
+			return web.Reject(http.StatusPreconditionRequired, "precondition_required", "删除需要 If-Match")
 		}
 	} else if item.String("ownership_type") != "system" {
 		return resource.Invalid("个人知识库仅允许治理删除")
@@ -387,7 +388,7 @@ func (s *Service) deleteKB(ctx context.Context, actor, id, match string, persona
 		DeletePrefix(context.Context, string) error
 	}); ok {
 		if err = cleaner.DeletePrefix(ctx, assetPrefix(id)); err != nil {
-			slog.WarnContext(ctx, "知识库已删除，图片目录清理失败", "kb_id", id, "error", err)
+			slog.With("error", err, "kb_id", id).WarnContext(ctx, "知识库已删除，图片目录清理失败")
 		}
 	}
 	return nil

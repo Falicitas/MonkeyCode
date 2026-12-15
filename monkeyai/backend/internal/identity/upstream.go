@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 )
 
 type OAuthConnection struct {
@@ -131,6 +131,9 @@ func (s *Service) providerURLs(ctx context.Context, connection OAuthConnection) 
 		}
 		defer closeUpstreamBody(ctx, response.Body, "读取 OIDC 元数据")
 		if response.StatusCode != http.StatusOK {
+			if slog.Default().Enabled(ctx, slog.LevelWarn) {
+				slog.With("event", "upstream.failed", "module", "identity", upstream.Response(ctx, response, upstream.AuthAttrs, connection.ClientSecret)).WarnContext(ctx, "读取 OIDC 元数据失败")
+			}
 			return providerMetadata{}, &upstreamHTTPError{operation: "读取 OIDC 元数据", status: response.StatusCode}
 		}
 		if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&metadata); err != nil {
@@ -195,14 +198,26 @@ func (s *Service) exchangeUpstream(ctx context.Context, connection OAuthConnecti
 	}
 	defer closeUpstreamBody(ctx, response.Body, "交换上游令牌")
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "identity", upstream.Response(ctx, response, upstream.AuthAttrs, connection.ClientSecret, code)).WarnContext(ctx, "交换上游令牌失败")
+		}
 		return upstreamProfile{}, &upstreamHTTPError{operation: "交换上游令牌", status: response.StatusCode}
 	}
 	var tokenResponse struct {
-		AccessToken string `json:"access_token"`
+		AccessToken string          `json:"access_token"`
+		Error       json.RawMessage `json:"error,omitempty"`
+		Description json.RawMessage `json:"error_description,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&tokenResponse); err != nil || tokenResponse.AccessToken == "" {
 		if err != nil {
-			slog.WarnContext(ctx, "操作失败", "module", "identity", "operation", "exchangeUpstream", "error", err)
+			slog.With("error", err, "module", "identity").WarnContext(ctx, "交换上游身份失败")
+		} else {
+			detail, marshalErr := json.Marshal(tokenResponse)
+			if marshalErr != nil {
+				slog.With("error", marshalErr).WarnContext(ctx, "编码上游令牌错误失败")
+			} else {
+				slog.With("event", "upstream.failed", "module", "identity", "upstream_status", response.StatusCode, slog.GroupAttrs("", upstream.AuthAttrs(detail, code, connection.ClientSecret)...)).WarnContext(ctx, "交换上游令牌失败")
+			}
 		}
 		return upstreamProfile{}, errors.New("上游未返回 access_token")
 	}
@@ -219,6 +234,9 @@ func (s *Service) exchangeUpstream(ctx context.Context, connection OAuthConnecti
 	}
 	defer closeUpstreamBody(ctx, response.Body, "读取上游用户")
 	if response.StatusCode != http.StatusOK {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "identity", upstream.Response(ctx, response, upstream.AuthAttrs, tokenResponse.AccessToken)).WarnContext(ctx, "读取上游用户信息失败")
+		}
 		return upstreamProfile{}, &upstreamHTTPError{operation: "读取上游用户", status: response.StatusCode}
 	}
 	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
@@ -315,8 +333,8 @@ func stringValue(values map[string]any, keys ...string) string {
 	return ""
 }
 
-func closeUpstreamBody(ctx context.Context, body io.ReadCloser, operation string) {
+func closeUpstreamBody(ctx context.Context, body io.ReadCloser, stage string) {
 	if err := body.Close(); err != nil && ctx.Err() == nil {
-		logging.Event(ctx, slog.Default(), slog.LevelError, "identity.upstream.close.failed", "关闭上游响应失败", "module", "identity", "operation", map[string]string{"读取 OIDC 元数据": "read_oidc_metadata", "交换上游令牌": "exchange_token", "读取上游用户": "read_userinfo"}[operation], "error_type", fmt.Sprintf("%T", err), "error", err)
+		slog.With("event", "identity.upstream.close.failed", "module", "identity", slog.GroupAttrs("", upstream.TransportAttrs(err)...)).ErrorContext(ctx, "关闭上游响应失败："+stage)
 	}
 }

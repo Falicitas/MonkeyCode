@@ -10,6 +10,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/session/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -70,7 +71,7 @@ func (s *Service) sessionStats(ctx context.Context, id string) (resource.Object,
 
 func (s *Service) clearSession(w http.ResponseWriter, r *http.Request) {
 	if !s.canPurge(r.Context()) {
-		resource.Fail(r.Context(), w, &resource.Error{Status: http.StatusForbidden, Code: "forbidden", Message: "没有清除会话的权限"})
+		resource.Fail(r.Context(), w, web.Reject(http.StatusForbidden, "forbidden", "没有清除会话的权限"))
 		return
 	}
 	operator, err := agentUser(r)

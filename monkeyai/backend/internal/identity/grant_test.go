@@ -1,11 +1,13 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +18,9 @@ import (
 	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestAuthorizationScopes(t *testing.T) {
@@ -320,6 +325,117 @@ func testScopedConsent(t *testing.T, origin, scopes string) {
 				t.Fatalf("批准范围未保留：%s %v", token.Scope, err)
 			}
 		})
+	}
+}
+
+func TestRefreshTokenFailureLog(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), "pool_min_conns=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Close()
+	var logs bytes.Buffer
+	for _, tc := range []struct {
+		client, code, level, cause, reason string
+		status                             int
+	}{
+		{"private-client", "invalid_client", "WARN", "客户端信息无效", "", http.StatusBadRequest},
+		{"monkeyai-desktop", "invalid_grant", "WARN", "refresh_token 无效或已过期", "grant_revoked", http.StatusBadRequest},
+		{"monkeyai-desktop", "invalid_grant", "WARN", "refresh_token 无效或已过期", "refresh_replay", http.StatusBadRequest},
+		{"monkeyai-desktop", "server_error", "ERROR", "closed pool", "", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.code+"/"+tc.reason, func(t *testing.T) {
+			db := pool
+			if tc.code == "invalid_grant" {
+				db = emailDatabase(t)
+			}
+			s := NewService(db, nil, "https://ai.example.com")
+			refreshToken := "abcdefgh-private-refresh"
+			var wantUser, wantPrefix any
+			switch tc.code {
+			case "invalid_client":
+				refreshToken = "short123"
+			case "invalid_grant":
+				user := grantUser(t, s)
+				issued := grantToken(t, s, user.ID, "device:bind")
+				if tc.reason == "refresh_replay" {
+					if _, err := s.Refresh(t.Context(), tc.client, issued.RefreshToken); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := s.RevokeGrant(t.Context(), issued.GrantID, "client_logout"); err != nil {
+					t.Fatal(err)
+				}
+				refreshToken = issued.RefreshToken
+				wantUser = user.ID
+			}
+			if len(refreshToken) > 8 {
+				wantPrefix = refreshToken[:8]
+			}
+			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			if tc.code == "server_error" {
+				logger = logging.New(&logs, slog.LevelWarn)
+			}
+			handler := web.New(logger).Middleware(http.HandlerFunc(s.token))
+			logs.Reset()
+			form := url.Values{"grant_type": {"refresh_token"}, "client_id": {tc.client}, "refresh_token": {refreshToken}, "user_id": {"private-forged-user"}}
+			r := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Authorization", "Bearer private-access")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			var body protocolError
+			if json.Unmarshal(w.Body.Bytes(), &body) != nil || w.Code != tc.status || body.Code != tc.code || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "closed pool") {
+				t.Fatalf("刷新失败响应异常：%d %s", w.Code, w.Body.String())
+			}
+			if strings.Contains(logs.String(), "private-") || strings.Contains(logs.String(), refreshToken) || strings.Contains(w.Body.String(), refreshToken) {
+				t.Fatal("刷新失败时泄露了凭据或使用了伪造的用户标识")
+			}
+			if strings.Contains(logs.String(), "identity.request.failed") || strings.Count(logs.String(), "identity.token.refresh.failed") != 1 {
+				t.Fatalf("刷新失败日志缺失或重复：%s", logs.String())
+			}
+			var row map[string]any
+			if err := json.NewDecoder(&logs).Decode(&row); err != nil {
+				t.Fatal(err)
+			}
+			if row["user_id"] != wantUser || row["refresh_token_prefix"] != wantPrefix {
+				t.Fatal("刷新失败日志的用户归属或令牌前缀有误")
+			}
+			if row["error_code"] != nil || row["error_type"] != nil {
+				t.Fatalf("刷新失败不应重复记录分类：%v", row)
+			}
+			var wantClient, wantErr any
+			if id := Clients[tc.client].ID; id != "" {
+				wantClient = id
+			}
+			wantMsg := "刷新访问令牌失败"
+			if tc.status >= 500 {
+				wantErr = tc.cause
+			} else if tc.reason != "" {
+				wantMsg = "刷新访问令牌被拒绝：" + tc.reason
+			} else {
+				wantMsg = "刷新访问令牌被拒绝：" + tc.cause
+			}
+			if tc.reason != "" && (row["reason"] != nil || strings.Contains(w.Body.String(), tc.reason)) {
+				t.Fatal("内部拒绝原因未正确记录或泄露到客户端")
+			}
+			if row["event"] != "identity.token.refresh.failed" || row["level"] != tc.level || row["code"] != tc.code || row["msg"] != wantMsg || row["error"] != wantErr || row["client_id"] != wantClient {
+				t.Fatalf("缺少刷新失败原因：%v", row)
+			}
+			if id := w.Header().Get("X-Request-ID"); id == "" || row["request_id"] != id || row["trace_id"] == nil || row["path"] != "/oauth/token" {
+				t.Fatalf("缺少刷新请求关联：%v", row)
+			}
+		})
+	}
+}
+
+func TestRefreshReasonsStayInternal(t *testing.T) {
+	for _, reason := range []string{"refresh_not_found", "directory_denied", "grant_expired", "grant_revoked", "refresh_replay", "refresh_expired", "refresh_revoked", "refresh_rotation_conflict", "user_inactive", "user_deleted"} {
+		protocol, status := oauthFailure(invalidRefresh(reason))
+		body, err := json.Marshal(protocol)
+		if err != nil || status != http.StatusBadRequest || protocol.reason != reason || protocol.DiagnosticCode() != "invalid_grant" ||
+			string(body) != `{"error":"invalid_grant","error_description":"refresh_token 无效或已过期"}` {
+			t.Fatalf("刷新失败的内部诊断或对外响应有误：%s %s %v", reason, body, err)
+		}
 	}
 }
 

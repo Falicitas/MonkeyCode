@@ -33,6 +33,6 @@ func (s *Service) allowMobileClient(ctx context.Context) bool {
 			return policy["monkeyai-mobile"]
 		}
 	}
-	slog.ErrorContext(ctx, "读取移动客户端登录策略失败", "error", err)
+	slog.With("error", err).ErrorContext(ctx, "读取移动客户端登录策略失败")
 	return false
 }

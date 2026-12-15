@@ -13,7 +13,6 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberscope"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -75,7 +74,7 @@ func (s *Service) userCandidates(w http.ResponseWriter, r *http.Request, q url.V
 	defer cancel()
 	rows, err := sqlc.New(s.db).SearchAdminUserCandidates(ctx, sqlc.SearchAdminUserCandidatesParams{VisibleUsers: scope.IDs(), IncludeDeleted: includeDeleted, UserID: id, Query: term, ResultLimit: int32(limit + 1)})
 	if err != nil {
-		logging.Event(r.Context(), slog.Default(), slog.LevelError, "identity.request.failed", "搜索用户失败", "module", "identity", "operation", "userCandidates", "error", err)
+		slog.With("error", err, "event", "identity.request.failed", "module", "identity").ErrorContext(r.Context(), "搜索用户失败")
 		writeError(r.Context(), w, http.StatusInternalServerError, "server_error", "读取用户失败")
 		return
 	}

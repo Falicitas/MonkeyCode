@@ -74,20 +74,18 @@ FROM video_jobs j JOIN billing_transactions b ON b.id=j.billing_transaction_id W
 	}
 }
 
-func TestPollFailureArgs(t *testing.T) {
-	blocked := &url.Error{Op: "Get", URL: "https://private.example/path", Err: errAddressBlocked}
+func TestPollFailureAttrs(t *testing.T) {
+	blocked := &url.Error{Op: "Get", URL: "https://private.example/path?token=private-token", Err: errAddressBlocked}
 	failed := &processFailure{phase: "query_provider", proxy: true, err: blocked}
-	got, attrs := pollFailureArgs(failed)
-	if got != blocked || len(attrs) != 4 || attrs[0] != "phase" || attrs[1] != "query_provider" || attrs[2] != "proxy_used" || attrs[3] != true {
-		t.Fatalf("失败诊断错误: %v %v", got, attrs)
+	fields := map[string]any{}
+	for _, a := range pollFailureAttrs(failed).Value.Group() {
+		fields[a.Key] = a.Value.Any()
 	}
-	var coded interface{ DiagnosticCode() string }
-	if !errors.As(got, &coded) || coded.DiagnosticCode() != "upstream_address_blocked" {
-		t.Fatalf("根错误分类丢失: %v", got)
+	if fields["phase"] != "query_provider" || fields["proxy_used"] != true || fields["code"] != "upstream_address_blocked" || fields["error"] != strings.ReplaceAll(blocked.Error(), "private-token", "[REDACTED]") {
+		t.Fatalf("失败诊断错误: %v", fields)
 	}
-	raw := errors.New("raw")
-	if got, attrs := pollFailureArgs(raw); got != raw || attrs != nil {
-		t.Fatalf("无包装错误不应附加诊断: %v %v", got, attrs)
+	if attrs := pollFailureAttrs(errors.New("raw")).Value.Group(); len(attrs) != 1 || attrs[0].Key != "error" || attrs[0].Value.String() != "raw" {
+		t.Fatalf("无包装错误不应附加诊断: %v", attrs)
 	}
 }
 

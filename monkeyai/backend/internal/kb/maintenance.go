@@ -7,6 +7,7 @@ import (
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/kb/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -28,23 +29,23 @@ func (s *Service) SwitchEmbeddingModel(ctx context.Context, id, modelID, match s
 		return nil, err
 	}
 	if match == "" {
-		return nil, &resource.Error{Status: 428, Code: "precondition_required", Message: "切换向量模型需要 If-Match"}
+		return nil, web.Reject(428, "precondition_required", "切换向量模型需要 If-Match")
 	}
 	if match != fmt.Sprintf(`"%v"`, current["revision"]) {
 		return nil, resource.Conflict
 	}
 	currentModelID := strings.TrimSpace(current.String("embedding_model_id"))
 	if modelID == currentModelID && objectInt64(current["embedding_dimension"]) > 0 {
-		return nil, &resource.Error{Status: 409, Code: "embedding_model_unchanged", Message: "目标向量模型与当前模型相同"}
+		return nil, web.Reject(409, "embedding_model_unchanged", "目标向量模型与当前模型相同")
 	}
 	var dimension int
 	if modelID != "" {
 		if _, err := uuid.Parse(modelID); err != nil {
-			return nil, resource.InvalidCode("embedding_model_unavailable", "向量模型不存在、未启用或已被删除")
+			return nil, resource.InvalidCode("embedding_model_unavailable", "向量模型不存在、未启用或已被删除").WithCause(err)
 		}
 		value, err := sqlc.New(s.store.Pool).GetEmbeddingModel(ctx, modelID)
 		if err != nil {
-			return nil, resource.InvalidCode("embedding_model_unavailable", "向量模型不存在、未启用或已被删除")
+			return nil, resource.InvalidCode("embedding_model_unavailable", "向量模型不存在、未启用或已被删除").WithCause(err)
 		}
 		if value <= 0 {
 			return nil, resource.InvalidCode("embedding_dimension_invalid", "向量模型缺少可用维度，请先测试并保存模型")
@@ -375,14 +376,14 @@ func (s *Service) buildVectorIndex(ctx context.Context, kbID, modelID string, di
 	for index, row := range rows {
 		result, embedErr := s.models.EmbedText(ctx, modelID, row.Content)
 		if embedErr != nil {
-			return nil, resource.InvalidCode("vector_unavailable", fmt.Sprintf("分片 %d 向量化失败: %v", index, embedErr))
+			return nil, resource.InvalidCode("vector_unavailable", fmt.Sprintf("分片 %d 向量化失败: %v", index, embedErr)).WithCause(embedErr)
 		}
 		if len(result.Vector) != dimension {
 			return nil, resource.InvalidCode("vector_dimension_mismatch", fmt.Sprintf("向量维度不匹配: 配置 %d，实际 %d", dimension, len(result.Vector)))
 		}
 		vector, formatErr := formatVector(result.Vector)
 		if formatErr != nil {
-			return nil, resource.InvalidCode("vector_unavailable", formatErr.Error())
+			return nil, resource.InvalidCode("vector_unavailable", formatErr.Error()).WithCause(formatErr)
 		}
 		vectors = append(vectors, rebuiltVector{id: row.ID, embedding: vector, metadata: "{}"})
 	}

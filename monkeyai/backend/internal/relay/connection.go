@@ -57,7 +57,7 @@ func (s *Service) connections(w http.ResponseWriter, r *http.Request) {
 	data, err := readBody(w, r, maxControlMessage)
 	if err != nil || decodeMessage(data, &in) != nil {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 		}
 		failure(r.Context(), w, 400, "invalid_request")
 		return
@@ -86,30 +86,30 @@ func (s *Service) connections(w http.ResponseWriter, r *http.Request) {
 	}
 	ticket, err := randomSecret()
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 		failure(r.Context(), w, 503, "authorization_state_unavailable")
 		return
 	}
 	tx, err := s.pool.Begin(r.Context())
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 		failure(r.Context(), w, 503, "authorization_state_unavailable")
 		return
 	}
 	defer func() {
 		if err := tx.Rollback(context.WithoutCancel(r.Context())); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("回滚事务失败", "module", "relay", "operation", "connections", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(r.Context(), "回滚事务失败")
 		}
 	}()
 	q := sqlc.New(tx)
 	if _, err = q.LockUser(r.Context(), p.UserID); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 		failure(r.Context(), w, 503, "authorization_state_unavailable")
 		return
 	}
 	valid, err := s.identity.AuthorizeDevice(r.Context(), tx, p, "device:connect")
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 		failure(r.Context(), w, 503, "authorization_state_unavailable")
 		return
 	}
@@ -128,7 +128,7 @@ func (s *Service) connections(w http.ResponseWriter, r *http.Request) {
 	}
 	hostValid, hostErr := s.identity.AuthorizeDevice(r.Context(), tx, route.principal, "device:publish")
 	if hostErr != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", hostErr)
+		slog.With("error", hostErr, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 		failure(r.Context(), w, 503, "authorization_state_unavailable")
 		return
 	}
@@ -149,7 +149,7 @@ func (s *Service) connections(w http.ResponseWriter, r *http.Request) {
 		if err != nil || row.MachineID != machine || row.RevokedAt != nil || !time.Now().Before(row.ExpiresAt) || row.GrantVersion != state.GrantVersion {
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				if err != nil {
-					slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", err)
+					slog.With("error", err, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 				}
 				failure(r.Context(), w, 503, "authorization_state_unavailable")
 			} else {
@@ -184,7 +184,7 @@ func (s *Service) connections(w http.ResponseWriter, r *http.Request) {
 		}
 		count, err := q.CountConnections(r.Context(), sqlc.CountConnectionsParams{UserID: p.UserID, MachineID: machine, GrantVersion: state.GrantVersion})
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 			failure(r.Context(), w, 503, "authorization_state_unavailable")
 			return
 		}
@@ -214,7 +214,7 @@ func (s *Service) connections(w http.ResponseWriter, r *http.Request) {
 		var encodeErr error
 		protocol, encodeErr = json.Marshal(negotiated)
 		if encodeErr != nil {
-			s.logger.ErrorContext(r.Context(), "编码连接协议失败", "error", encodeErr)
+			s.logger.With("error", encodeErr).ErrorContext(r.Context(), "编码连接协议失败")
 			failure(r.Context(), w, 500, "internal_error")
 			return
 		}
@@ -230,12 +230,12 @@ func (s *Service) connections(w http.ResponseWriter, r *http.Request) {
 		row, err = q.RotateTicket(r.Context(), sqlc.RotateTicketParams{ID: row.ID, TicketHash: secretHash(ticket), Scopes: scopes, ExpiresAt: expiry})
 	}
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 		failure(r.Context(), w, 503, "authorization_state_unavailable")
 		return
 	}
 	if err = tx.Commit(r.Context()); err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "connections", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "查询设备连接失败")
 		failure(r.Context(), w, 503, "authorization_state_unavailable")
 		return
 	}

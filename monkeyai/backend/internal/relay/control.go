@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/upstream"
 )
 
 type Control struct{ client *http.Client }
@@ -61,6 +64,9 @@ func (c *Control) call(ctx context.Context, in controlRequest) (out controlState
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if slog.Default().Enabled(ctx, slog.LevelWarn) {
+			slog.With("event", "upstream.failed", "module", "relay", upstream.Response(ctx, resp, upstream.BodyAttrs, in.Grant)).WarnContext(ctx, "中转控制请求失败")
+		}
 		return out, fmt.Errorf("Relay 内部请求失败：HTTP %d", resp.StatusCode)
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -120,7 +121,7 @@ func (s *Service) requestEmbedding(ctx context.Context, item Model, input string
 			if rawErr == nil {
 				rawErr = resultErr
 			}
-			LogModelRequestError(ctx, nil, "embedding", item, status, diagnostic, rawErr)
+			slog.With(slog.GroupAttrs("", RequestErrorAttrs("embedding", item, status, diagnostic, rawErr)...)).ErrorContext(ctx, "向量模型请求失败")
 		}
 	}()
 	if item.APIKey == "" || strings.ContainsAny(item.APIKey, "\r\n") {
@@ -155,6 +156,7 @@ func (s *Service) requestEmbedding(ctx context.Context, item Model, input string
 		}
 		raw, err := s.proxies.ProxyURL(ctx, item.ProxyID)
 		if err != nil {
+			rawErr = err
 			if ctx.Err() != nil {
 				return embeddingProbeResponse{}, ctx.Err()
 			}
@@ -162,6 +164,7 @@ func (s *Service) requestEmbedding(ctx context.Context, item Model, input string
 		}
 		proxyURL, err := url.Parse(raw)
 		if err != nil || proxyURL.Hostname() == "" || !slices.Contains([]string{"http", "https", "socks5", "socks5h"}, proxyURL.Scheme) {
+			rawErr = err
 			return embeddingProbeResponse{}, errors.New("网络代理地址无效")
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
@@ -170,6 +173,7 @@ func (s *Service) requestEmbedding(ctx context.Context, item Model, input string
 	ctx = netpolicy.WithModelOwner(ctx, item.OwnershipType)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(requestBody))
 	if err != nil {
+		rawErr = err
 		return embeddingProbeResponse{}, errors.New("模型地址无效")
 	}
 	req.Header.Set("Accept", "application/json")

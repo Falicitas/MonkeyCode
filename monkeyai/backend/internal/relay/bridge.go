@@ -1,5 +1,5 @@
 // [INPUT]: 设备身份、签名握手、保留确认读取中断的 bridgeTransport 与对应通道的 yamux 配置。
-// [OUTPUT]: 发布已验证的控制路由，按代次与授权附着数据通道，区分确认中断、消息超限和内容无效。
+// [OUTPUT]: 发布已验证的控制路由，按代次与授权附着数据通道；握手拒绝记录原因，底层异常保留原文。
 // [POS]: 设备隧道入口，与 lease 的存活探测共用进程接管窗口。
 // [PROTOCOL]: 变更时更新此头部，然后检查 guidelines.md
 package relay
@@ -22,6 +22,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/endpoint"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
 	"github.com/coder/websocket"
 	"github.com/hashicorp/yamux"
 )
@@ -67,14 +68,14 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 	var transport bridgeTransport
 	ws, err := transport.accept(w, r)
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "bridge", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "建立设备通道失败")
 		return
 	}
 	s.mu.Lock()
 	if s.draining.Load() {
 		s.mu.Unlock()
 		if err := ws.CloseNow(); err != nil && !closedConnection(err) {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "bridge", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(r.Context(), "关闭资源失败")
 		}
 		return
 	}
@@ -82,12 +83,12 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	defer func() {
 		if err := ws.CloseNow(); err != nil && !closedConnection(err) {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "bridge", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(r.Context(), "关闭资源失败")
 		}
 		s.mu.Lock()
 		delete(s.active, ws)
 		s.mu.Unlock()
-		logging.Event(r.Context(), s.logger, slog.LevelDebug, "relay.bridge.closed", "设备通道已关闭", "channel_kind", channel)
+		s.logger.With("event", "relay.bridge.closed", "channel_kind", channel).DebugContext(r.Context(), "设备通道已关闭")
 	}()
 	ws.SetReadLimit(maxControlMessage)
 	initial, initialCancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -111,7 +112,7 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if channel == "data" && !bytes.Equal(public, state.PublicKey) {
-		s.wsError(initial, ws, &resource.Error{Status: 403, Code: "permission_denied", Message: "设备公钥不匹配"})
+		s.wsError(initial, ws, web.Reject(403, "permission_denied", "设备公钥不匹配"))
 		return
 	}
 	initialCancel()
@@ -119,7 +120,7 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	nonce, err := randomSecret()
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "bridge", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "建立设备通道失败")
 		return
 	}
 	challenge := Challenge{Type: "challenge", ServerID: s.config.ServerID, OwnerUserID: p.UserID, ChallengeID: uuid.New().String(), Nonce: nonce, TTLMS: 60000, ServerTime: time.Now().UTC(), GrantID: p.GrantID, RegistrationVersion: state.RegistrationVersion}
@@ -129,7 +130,7 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 	var proof Proof
 	if err := readWS(handshake, ws, &proof); err != nil || proof.Type != "proof" || proof.ChallengeID != challenge.ChallengeID {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "bridge", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(r.Context(), "建立设备通道失败")
 		}
 		s.wsError(handshake, ws, errProtocol)
 		return
@@ -142,9 +143,9 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil || len(public) != ed25519.PublicKeySize || !ed25519.Verify(public, message, signature) {
 		if err != nil {
-			slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "bridge", "error", err)
+			slog.With("error", err, "module", "relay").WarnContext(r.Context(), "建立设备通道失败")
 		}
-		s.wsError(handshake, ws, &resource.Error{Status: 403, Code: "invalid_device_proof", Message: "设备证明无效"})
+		s.wsError(handshake, ws, web.Reject(403, "invalid_device_proof", "设备证明无效").WithCause(err))
 		return
 	}
 	if err := s.verifyBridgeGrant(handshake, p); err != nil {
@@ -171,7 +172,7 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		if conflict {
 			gate.Unlock()
-			s.wsError(handshake, ws, &resource.Error{Status: 409, Code: "device_process_conflict", Message: "设备已有活动执行进程"})
+			s.wsError(handshake, ws, web.Reject(409, "device_process_conflict", "设备已有活动执行进程"))
 			return
 		}
 		state, err = s.devices.Enroll(handshake, p, endpoint.Enrollment{MachineID: hello.MachineID, PublicKey: public, DisplayName: hello.DisplayName, Platform: hello.Platform, Arch: hello.Arch,
@@ -181,7 +182,7 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 			s.wsError(handshake, ws, err)
 			return
 		}
-		logging.Event(r.Context(), s.logger, slog.LevelInfo, "relay.bridge.proved", "设备证明已提交", "module", "relay", "operation", "bridge", "server_id", s.config.ServerID, "user_id", p.UserID, "machine_id", hello.MachineID, "boot_id", hello.BootID, "intent", hello.Intent, "registration_version", state.RegistrationVersion, "grant_version", state.GrantVersion, "lease_epoch", state.LeaseEpoch)
+		s.logger.With("event", "relay.bridge.proved", "module", "relay", "server_id", s.config.ServerID, "user_id", p.UserID, "machine_id", hello.MachineID, "boot_id", hello.BootID, "intent", hello.Intent, "registration_version", state.RegistrationVersion, "grant_version", state.GrantVersion, "lease_epoch", state.LeaseEpoch).InfoContext(r.Context(), "设备证明已提交")
 		if hello.Intent == "publish" {
 			if p.IsRuntime() {
 				// 首次握手开始时授权尚未绑定，路由使用登记事务确认的身份。
@@ -213,10 +214,10 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(readErr, websocket.ErrMessageTooBig):
 		// WebSocket 已发送 1009 关闭帧。
-		logging.Event(handshake, s.logger, slog.LevelWarn, "relay.bridge.rejected", "设备确认消息超限", "reason", "message_too_big", "phase", "ready_ack")
+		s.logger.With("event", "relay.bridge.rejected", "reason", "message_too_big", "phase", "ready_ack").WarnContext(handshake, "设备确认消息超限")
 		return
 	case readErr != nil && !errors.Is(readErr, errProtocol):
-		logging.Event(handshake, s.logger, slog.LevelDebug, "relay.bridge.interrupted", "读取设备确认时连接中断", "phase", "ready_ack", "error", readErr)
+		s.logger.With("error", readErr, "event", "relay.bridge.interrupted", "phase", "ready_ack").DebugContext(handshake, "读取设备确认时连接中断")
 		return
 	}
 	if readErr != nil || ack.Type != "ready_ack" || ack.RegistrationVersion != ready.RegistrationVersion || !identityOnly && ack.LeaseEpoch != ready.LeaseEpoch {
@@ -231,12 +232,12 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(1 << 20)
 	mux, err := yamux.Server(conn, muxConfig(channel))
 	if err != nil {
-		slog.WarnContext(r.Context(), "操作失败", "module", "relay", "operation", "bridge", "error", err)
+		slog.With("error", err, "module", "relay").WarnContext(r.Context(), "建立设备通道失败")
 		return
 	}
 	defer func() {
 		if err := mux.Close(); err != nil && !closedConnection(err) {
-			slog.Error("关闭资源失败", "module", "relay", "operation", "bridge", "error", err)
+			slog.With("error", err, "module", "relay").ErrorContext(r.Context(), "关闭资源失败")
 		}
 	}()
 	if channel == "data" {
@@ -245,7 +246,7 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 		if reason := s.dataRouteChange(old); reason != "" {
 			s.mu.Unlock()
 			gate.Unlock()
-			logging.Event(r.Context(), s.logger, slog.LevelWarn, "relay.bridge.rejected", "数据确认时控制路由已失效", "reason", reason, "phase", "ready_ack")
+			s.logger.With("event", "relay.bridge.rejected", "reason", reason, "phase", "ready_ack").WarnContext(r.Context(), "数据确认时控制路由已失效")
 			return
 		}
 		previous := old.data
@@ -255,10 +256,10 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 			"machine_id", hello.MachineID, "boot_id", hello.BootID, "lease_epoch", state.LeaseEpoch)
 		s.mu.Unlock()
 		gate.Unlock()
-		logging.Event(r.Context(), s.logger, slog.LevelInfo, "relay.bridge.ready", "设备数据通道已就绪")
+		s.logger.With("event", "relay.bridge.ready").InfoContext(r.Context(), "设备数据通道已就绪")
 		if previous != nil {
 			if err := previous.Close(); err != nil && !closedConnection(err) {
-				slog.Error("关闭资源失败", "module", "relay", "operation", "bridge", "error", err)
+				slog.With("error", err, "module", "relay").ErrorContext(r.Context(), "关闭资源失败")
 			}
 		}
 		defer func() {
@@ -271,7 +272,7 @@ func (s *Service) bridge(w http.ResponseWriter, r *http.Request) {
 		// 数据通道只接受控制面打开的业务流，拒绝执行端反向拨号。
 		if incoming, err := mux.AcceptStream(); err == nil {
 			if err := incoming.Close(); err != nil && !closedConnection(err) {
-				slog.Error("关闭资源失败", "module", "relay", "operation", "bridge", "error", err)
+				slog.With("error", err, "module", "relay").ErrorContext(r.Context(), "关闭资源失败")
 			}
 		}
 		return
@@ -294,7 +295,7 @@ func (s *Service) verifyBridgeGrant(ctx context.Context, p identity.Principal) e
 	}
 	if !valid {
 		logging.Bind(ctx, slog.String("reason", "grant_invalid"))
-		return &resource.Error{Status: 403, Code: "permission_denied", Message: "设备授权已失效"}
+		return web.Reject(403, "permission_denied", "设备授权已失效")
 	}
 	return nil
 }
@@ -318,7 +319,7 @@ func (s *Service) dataRoute(ctx context.Context, key target, p identity.Principa
 	r, pending, reason := s.matchDataRoute(key, p.GrantID, hello, state)
 	if pending != nil {
 		// 在锁外等待本次发布。超时沿用原错误码，就绪或关闭后重新核验。
-		logging.Event(ctx, s.logger, slog.LevelDebug, "relay.bridge.waiting", "数据通道等待控制就绪", "reason", reason)
+		s.logger.With("event", "relay.bridge.waiting", "reason", reason).DebugContext(ctx, "数据通道等待控制就绪")
 		wait, stop := context.WithTimeout(ctx, time.Second)
 		defer stop()
 		select {
@@ -348,7 +349,7 @@ func (s *Service) dataRoute(ctx context.Context, key target, p identity.Principa
 	}
 	if reason != "" {
 		logging.Bind(ctx, slog.String("reason", reason))
-		return nil, &resource.Error{Status: 409, Code: "device_registration_changed", Message: "数据通道不能附着当前执行连接"}
+		return nil, resource.Error{Status: 409, Code: "device_registration_changed", Message: "数据通道不能附着当前执行连接"}.WithCause(errors.New(reason))
 	}
 	return r, nil
 }
@@ -412,18 +413,23 @@ func (s *Service) wsError(ctx context.Context, ws *websocket.Conn, err error) {
 	} else if errors.Is(err, errProtocol) {
 		code = "invalid_tunnel_message"
 	}
-	logging.MessageError(ctx, code, "")
-	if err := writeWS(ctx, ws, map[string]any{"type": "error", "code": code}); err != nil {
-		slog.Error("操作失败", "module", "relay", "operation", "wsError", "error", err)
+	msg := "设备隧道握手失败"
+	if fault != nil {
+		msg = fault.Error()
+	} else if errors.Is(err, errProtocol) {
+		msg = "设备隧道消息无效"
 	}
-	logCode := "internal_error"
-	switch code {
-	case "authorization_state_unavailable", "invalid_tunnel_message", "permission_denied", "invalid_device_proof", "device_process_conflict", "device_registration_changed", "device_revoked", "device_not_found":
-		logCode = code
+	logging.FromContext(ctx).With("event", "protocol.response.error", "code", code).WarnContext(ctx, msg)
+	if err := writeWS(ctx, ws, map[string]any{"type": "error", "code": code}); err != nil {
+		slog.With("error", err, "module", "relay").ErrorContext(ctx, "写入连接错误消息失败")
 	}
 	level := slog.LevelWarn
 	if fault != nil && fault.Status < 500 || ctx.Err() != nil {
 		level = slog.LevelDebug
 	}
-	logging.Event(ctx, s.logger, level, "relay.bridge.rejected", "设备握手失败", "module", "relay", "operation", "handshake", "error_code", logCode, "error", err)
+	logger := s.logger.With("event", "relay.bridge.rejected", "module", "relay", "code", code)
+	if fault == nil && !errors.Is(err, errProtocol) || fault != nil && fault.Cause != nil {
+		logger = logger.With("error", web.Cause(err))
+	}
+	logger.Log(ctx, level, msg)
 }
