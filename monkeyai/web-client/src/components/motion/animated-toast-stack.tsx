@@ -53,6 +53,7 @@ export type AnimatedToast = {
   action?: AnimatedToastAction
   duration?: number
   dismissible?: boolean
+  reduceMotion?: boolean
   createdAt?: number
 }
 
@@ -342,7 +343,7 @@ const ToastItem = memo(function ToastItem({
   icons?: Partial<Record<ToastStatus, ReactNode>>
   renderToast?: (toast: AnimatedToast) => ReactNode
 }) {
-  const reduce = useReducedMotion()
+  const reduce = useReducedMotion() || toast.reduceMotion
   const { t } = useTranslation()
   const status = toast.status ?? "neutral"
   const Icon = STATUS_ICON[status]
@@ -354,7 +355,7 @@ const ToastItem = memo(function ToastItem({
 
   return (
     <motion.li
-      layout
+      layout={!toast.reduceMotion}
       initial={
         reduce
           ? { opacity: 0 }
@@ -408,7 +409,7 @@ const ToastItem = memo(function ToastItem({
             )}
           >
             <motion.span
-              layout
+              layout={!toast.reduceMotion}
               className={cn(
                 "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full",
                 hasDetails && "mt-0.5",

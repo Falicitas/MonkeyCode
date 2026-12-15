@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import test from "node:test"
+import { connectWorkspaceDevice } from "../src/lib/device-connection.ts"
 import { isSafeClientLaunchURL } from "../src/lib/client-callback.ts"
 import {
   beginDeviceAuthorization,
@@ -18,6 +19,12 @@ function browser(t) {
   for (const [name, value] of Object.entries({
     location: { origin },
     window: { location: { origin } },
+    localStorage: {
+      data: new Map(),
+      setItem(k, v) { this.data.set(k, v) },
+      removeItem(k) { this.data.delete(k) },
+      getItem(k) { return this.data.get(k) ?? null },
+    },
     sessionStorage: {
       setItem: (k, v) => values.set(k, v),
       removeItem: (k) => values.delete(k),
@@ -48,7 +55,7 @@ test("普通 HTTP 缺少 crypto.subtle 时仍生成有效的 PKCE S256 挑战", 
   assert.equal(url.searchParams.get("code_challenge"), createHash("sha256").update(verifier).digest("base64url"))
 })
 
-test("同标签页刷新只恢复同账号的短期访问令牌", (t) => {
+test("普通授权对象不能注入刷新凭据，换号时清理授权", (t) => {
   const values = browser(t)
   const grant = { token: "short-lived", expiresAt: Date.now() + 60_000 }
   saveDeviceGrant("alice", { ...grant, refresh_token: "must-not-persist" })
@@ -96,20 +103,128 @@ test("同一标签休眠超过访问期限：并发恢复只轮换一次，登�
   const url = new URL(await beginDeviceAuthorization("alice"), origin)
   const first = await completeDeviceAuthorization("alice", new URLSearchParams({ state: url.searchParams.get("state"), code: "fixture" }))
   saveDeviceGrant("alice", first)
+  const cloned = new Map(storage)
+  assert.ok(!JSON.stringify([...localStorage.data]).includes("rotation-"))
+  const reloaded = await import("../src/lib/workspace-oauth.ts?reload")
+  assert.equal(reloaded.restoreDeviceGrant("alice").refresh, undefined)
   now += 2 * 3600_000
-  assert.equal(restoreDeviceGrant("alice"), null)
-  const [a, b] = await Promise.all([usableDeviceGrant("alice"), usableDeviceGrant("alice")])
+  assert.equal(reloaded.restoreDeviceGrant("alice"), null)
+  const [a, b] = await Promise.all([reloaded.usableDeviceGrant("alice"), reloaded.usableDeviceGrant("alice")])
   assert.equal(rotations, 1)
   assert.equal(a.token, "access-1"); assert.deepEqual(a, b)
   assert.equal(a.canReadSessions, true); assert.equal(a.canControlSessions, undefined)
-  assert.ok(![...storage.values()].some(value => value.includes("rotation-")))
+  assert.ok(![...storage.values()].some(value => value.includes("rotation-0")))
+  assert.ok([...storage.values()].some(value => value.includes("rotation-1")))
+  if (navigator.locks) {
+    const active = new Map(storage)
+    storage.clear(); cloned.forEach((v, k) => storage.set(k, v))
+    const duplicate = await import("../src/lib/workspace-oauth.ts?duplicate")
+    assert.equal(await duplicate.usableDeviceGrant("alice"), null)
+    assert.equal(rotations, 1)
+    storage.clear(); active.forEach((v, k) => storage.set(k, v))
+  }
   now += 2 * 3600_000
   const requested = new Promise(resolve => { entered = resolve })
-  const inFlight = usableDeviceGrant("alice")
+  const inFlight = reloaded.usableDeviceGrant("alice")
   await requested
-  clearDeviceGrant(); resume()
+  assert.ok(![...storage.values()].some(value => value.includes("rotation-")))
+  reloaded.clearDeviceGrant(); resume()
   assert.equal(await inFlight, null)
   assert.equal(await usableDeviceGrant("alice"), null)
+})
+
+test("核验临时失败可恢复，轮换响应丢失后刷新页面也不重发", async t => {
+  const storage = browser(t)
+  const grant = { token: "fixture", expiresAt: Date.now() + 30_000 }
+  saveDeviceGrant("alice", grant)
+  const [key] = storage.keys()
+  storage.set(key, JSON.stringify({ user: "alice", ...grant, refresh: "one-use" }))
+  let checks = 0, posts = 0
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url === "/api/auth/v1/session") return ++checks === 1 ? new Response(null, {status: 503})
+      : Response.json({ authenticated: true, user: { id: "alice" } })
+    posts++
+    throw new TypeError("offline")
+  })
+  await assert.rejects(usableDeviceGrant("alice"), /确认登录/)
+  await assert.rejects(usableDeviceGrant("alice"), /offline/)
+  const page = await import("../src/lib/workspace-oauth.ts?lost")
+  assert.deepEqual(await page.usableDeviceGrant("alice"), grant)
+  assert.equal(posts, 1)
+})
+
+async function connectedDevice(t, responses, lifetime = 900) {
+  browser(t)
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 })
+  const machine = "12345678-1234-1234-1234-123456789012"
+  const grant = { token: "access", canReadSessions: true, expiresAt: Date.now() + 3600000 }
+  saveDeviceGrant("alice", grant)
+  const requests = [], states = [], sockets = []
+  const original = Object.getOwnPropertyDescriptor(globalThis, "WebSocket")
+  class Socket {
+    static OPEN = 1; static CLOSING = 2
+    protocol = "monkeyai.v1"; readyState = 1
+    constructor() { sockets.push(this); queueMicrotask(() => this.onopen()) }
+    close() { this.readyState = 3 }
+    send(data) {
+      const { id } = JSON.parse(data)
+      this.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", id, result: { protocolVersion: 1 } }) })
+    }
+  }
+  Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: Socket })
+  t.after(() => Object.defineProperty(globalThis, "WebSocket", original))
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const body = JSON.parse(init.body)
+    requests.push(body.connection_id)
+    const status = responses.shift() ?? 200
+    if (!status) throw new TypeError("offline")
+    if (status !== 200) return new Response(null, {status})
+    return Response.json({ machine_id: machine, connection_id: machine, ticket: "fixture", scopes: body.scopes,
+      protocol: { acp: 1, runtime_api: 1 }, http_base: origin + "/api/v1/endpoints/" + machine + "/proxy/", expires_in: lifetime })
+  })
+  const stop = connectWorkspaceDevice("alice", machine, grant, state => states.push(state))
+  t.after(stop)
+  async function advance(ms) { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
+  await advance(0)
+  assert.equal(states.at(-1).phase, "connected")
+  return { advance, sockets, states, requests, stop, machine }
+}
+
+test("设备续期：弱网、503、429 退避后原通道续期，成功重排定时器，停止取消重试", async t => {
+  const { advance, sockets, states, requests, stop, machine } = await connectedDevice(t, [200, 0, 503, 429, 200, 0])
+  await advance(720000)
+  for (const delay of [1000, 2000, 4000]) {
+    const count = requests.length
+    await advance(delay - 1); assert.equal(requests.length, count)
+    await advance(1); assert.equal(requests.length, count + 1)
+  }
+  assert.deepEqual(requests, [undefined, machine, machine, machine, machine])
+  await advance(720000)
+  assert.equal(states.at(-1).phase, "connected")
+  assert.equal(sockets.length, 1); assert.equal(sockets[0].readyState, 1)
+  stop(); await advance(30000); assert.equal(requests.length, 6)
+})
+
+test("不支持 AbortSignal.any 时仍能为原连接续期", async t => {
+  const original = Object.getOwnPropertyDescriptor(AbortSignal, "any")
+  Object.defineProperty(AbortSignal, "any", { configurable: true, value: undefined })
+  t.after(() => Object.defineProperty(AbortSignal, "any", original))
+  const { advance, states, requests, machine } = await connectedDevice(t, [200, 200])
+  await advance(720000)
+  assert.deepEqual(requests, [undefined, machine])
+  assert.equal(states.at(-1).phase, "connected")
+})
+
+test("设备续期：明确拒绝不重试", async t => {
+  const { advance, states, requests } = await connectedDevice(t, [200, 401])
+  await advance(720000); await advance(10000)
+  assert.equal(states.at(-1).needsAuthorization, true); assert.equal(requests.length, 2)
+})
+
+test("设备续期：超过原票据期限停止重试", async t => {
+  const { advance, states, requests } = await connectedDevice(t, [200, 503, 503], 10)
+  await advance(8000); await advance(1000); await advance(1000)
+  assert.equal(states.at(-1).phase, "failed"); assert.equal(requests.length, 3)
 })
 
 test("同源回调和 PKCE 授权码只兑换一次，令牌与当前账号匹配", async (t) => {
@@ -141,7 +256,7 @@ test("同源回调和 PKCE 授权码只兑换一次，令牌与当前账号匹�
   assert.equal(request.get("redirect_uri"), origin + "/client/oauth/callback")
   assert.equal(
     request.get("scope"),
-    "device:connect session:read session:control environment:read environment:manage files:read files:write"
+    "device:connect session:read session:control environment:read environment:manage files:read files:write resources:manage"
   )
   assert.equal(request.get("client_id"), "monkeyai-web")
   const redirect = request.get("redirect_uri"),

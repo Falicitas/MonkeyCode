@@ -78,7 +78,7 @@ test("授权只按实际授予的 scope 恢复；只读用户不会发出写请�
     const url = new URL(await beginDeviceAuthorization("u", target), origin)
     assert.equal(
       url.searchParams.get("scope"),
-      "device:connect session:read session:control environment:read environment:manage files:read files:write"
+      "device:connect session:read session:control environment:read environment:manage files:read files:write resources:manage"
     )
     const grant = await completeDeviceAuthorization(
       "u",

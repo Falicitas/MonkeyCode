@@ -2,6 +2,29 @@ import { useEffect, useState } from "react"
 import type { DeviceChannel } from "@/lib/device-connection"
 import type { ChatModel } from "@/lib/device-models"
 
+const cached = new WeakMap<DeviceChannel, { models?: ChatModel[]; pending?: Promise<ChatModel[]> }>()
+
+function load(channel: DeviceChannel) {
+  const entry = cached.get(channel) ?? {}
+  cached.set(channel, entry)
+  if (entry.models) return Promise.resolve(entry.models)
+  if (!entry.pending) {
+    entry.pending = channel.models().then((models) => {
+      entry.models = models
+      entry.pending = undefined
+      return models
+    }, (error) => {
+      entry.pending = undefined
+      throw error
+    })
+  }
+  return entry.pending
+}
+
+function invalidate(channel: DeviceChannel) {
+  cached.delete(channel)
+}
+
 export function useDeviceModelCatalog(channel?: DeviceChannel) {
   const [attempt, retry] = useState(0)
   const [result, setResult] = useState<{
@@ -13,7 +36,7 @@ export function useDeviceModelCatalog(channel?: DeviceChannel) {
   useEffect(() => {
     if (!channel) return
     let live = true
-    channel.models().then(
+    load(channel).then(
       (models) => {
         if (live) setResult({ channel, attempt, models })
       },
@@ -40,6 +63,6 @@ export function useDeviceModelCatalog(channel?: DeviceChannel) {
     models: current?.models ?? [],
     error: current?.error,
     loading: !!channel && !current,
-    reload: () => retry((n) => n + 1),
+    reload: () => { invalidate(channel!); retry((n) => n + 1) },
   }
 }

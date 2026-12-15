@@ -2,6 +2,25 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { parseChatMarkdown, writeMarkdownClipboard } from "../src/lib/device-chat-markdown.ts"
 
+test("公式支持行内、独立段落和表格，不把金额或代码识别为公式", () => {
+  const { html, blocks } = parseChatMarkdown([
+    "行内 $x$ 和 \\(y\\)，价格 $5 到 $10，代码 `$z$`",
+    "$$a^2$$",
+    "| 列 |\n|---|\n| $b$ |",
+  ].join("\n\n"))
+  assert.equal(html.match(/dc-math-inline/g)?.length, 2)
+  assert.match(html, /dc-math-block">a\^2</)
+  assert.ok(html.includes("$5 到 $10"))
+  assert.ok(html.includes("<code>$z$</code>"))
+  assert.match(blocks[0].html, /dc-math-inline">b</)
+})
+
+test("金额不吞掉行内代码，后续公式仍可解析", () => {
+  const { html } = parseChatMarkdown("价格 $5，变量写作 `$`，匹配 ``end$``，公式 $x$")
+  assert.ok(html.includes("价格 $5，变量写作 <code>$</code>，匹配 <code>end$</code>"))
+  assert.match(html, /dc-math-inline">x</)
+})
+
 const table = [
   "| 名称 | 数量 | 备注 |",
   "| :-- | --: | :-: |",

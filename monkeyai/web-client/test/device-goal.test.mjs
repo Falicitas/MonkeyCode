@@ -5,7 +5,7 @@ import i18n from "i18next"
 import { friendlyError, errorSummary } from "../src/lib/device-chat-errors.ts"
 import { composerActivity } from "../src/lib/device-composer-state.ts"
 import {
-  changeGoal, goalCommand, goalDuration, goalInputIssue, goalStatus, parseGoalBudget,
+  changeGoal, goalCommand, goalDuration, goalEditConflict, goalInputIssue, goalStatus, parseGoalBudget,
   readGoal, readGoalBudget, saveGoalBudget, supportsGoals,
 } from "../src/lib/device-goal.ts"
 import { sidebarActivity } from "../src/lib/device-sidebar-activity.ts"
@@ -17,6 +17,13 @@ import { composerDrafts, draftKey } from "../src/pages/client/composer-drafts.ts
 const locales = JSON.parse(readFileSync(new URL("../src/i18n/goal.json", import.meta.url), "utf8"))
 const zh = locales["zh-CN"]
 test.before(() => i18n.init({ lng: "zh-CN", resources: { "zh-CN": { goal: zh } } }))
+
+test("编辑目标只拦截正文冲突，状态换代或自己的保存回执不误报", () => {
+  assert.equal(goalEditConflict("旧正文", "草稿", "旧正文"), false)
+  assert.equal(goalEditConflict("旧正文", " 草稿 ", "草稿"), false)
+  assert.equal(goalEditConflict("旧正文", "草稿", "其他修改"), true)
+  assert.equal(goalEditConflict("旧正文", "旧正文", "其他修改"), true)
+})
 
 const snapshot = (fields = {}) => ({
   goal_id: "g", generation: 1, state_version: 5, is_current: true, status: "active",

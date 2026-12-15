@@ -18,6 +18,7 @@ import {
 } from "@/lib/workspace-cloud"
 import { CloudIcon, LaptopIcon, RefreshIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { useAppToast } from "@/components/animated-toast-provider"
 import { BrandLogo } from "@/components/brand-logo"
 import { DevicePlatformIcon } from "@/components/device-platform-icon"
 import { Button } from "@/components/ui/button"
@@ -44,6 +45,7 @@ import {
   beginDeviceAuthorization,
   CALLBACK_PATH,
   clearDeviceGrant,
+  CodeExchangeError,
   completeDeviceAuthorization,
   restoreDeviceGrant,
   usableDeviceGrant,
@@ -117,6 +119,7 @@ export function ClientPage() {
 
 function Workspace({ user }: { user: string }) {
   const navigate = useNavigate()
+  const { showToast, dismissToast } = useAppToast()
   const { branding } = useBranding()
   const [grant, setGrant] = useState<DeviceGrant | null>(() =>
     location.pathname === CALLBACK_PATH ? null : restoreDeviceGrant(user)
@@ -208,6 +211,7 @@ function Workspace({ user }: { user: string }) {
     }
     if (!exchange.current) return
     let active = true
+    let toastId: string | undefined
     exchange.current
       .then((value) => {
         if (active) {
@@ -235,6 +239,16 @@ function Workspace({ user }: { user: string }) {
       .catch((reason: unknown) => {
         if (active) {
           setGrant(restoreDeviceGrant(user))
+          if (reason instanceof CodeExchangeError) {
+            toastId = showToast({
+              status: "error",
+              title: reason.message,
+              description: <span className="select-text whitespace-pre-line [overflow-wrap:anywhere]">{reason.details}</span>,
+              duration: 0,
+              dismissible: true,
+              reduceMotion: true,
+            })
+          }
           setError(
             reason instanceof Error
               ? reason.message
@@ -247,8 +261,9 @@ function Workspace({ user }: { user: string }) {
       })
     return () => {
       active = false
+      if (toastId) dismissToast(toastId)
     }
-  }, [user, navigate])
+  }, [user, navigate, showToast, dismissToast])
 
   useEffect(() => {
     if (grant || busy || error || exchange.current) return

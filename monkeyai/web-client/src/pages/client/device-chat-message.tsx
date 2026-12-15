@@ -28,6 +28,8 @@ import {
 } from "@/lib/device-user-markdown"
 import { errorSummary, friendlyError } from "@/lib/device-chat-errors"
 import { parseChatMarkdown, writeMarkdownClipboard, type MarkdownBlock } from "@/lib/device-chat-markdown"
+import { typesetChatMath } from "@/lib/device-chat-math"
+import "katex/dist/katex.min.css"
 import { useUserMarkdown } from "./user-markdown-preference"
 import type { MessageQuote } from "@/lib/device-message-quotes"
 import DOMPurify from "dompurify"
@@ -65,7 +67,7 @@ import {
   Comment01Icon,
 } from "@hugeicons/core-free-icons"
 
-const inlineTags = ["br", "strong", "em", "del", "a", "code"]
+const inlineTags = ["br", "strong", "em", "del", "a", "code", "span"]
 const safeLink = /^(?:https?:\/\/|mailto:)/i
 
 function inline(parts: UserMarkdownInline[]): ReactNode {
@@ -156,12 +158,18 @@ type BlockDisplay = { answer: boolean; streaming: boolean }
 const MarkdownTable = memo(function MarkdownTable({
   html, text, answer, streaming,
 }: Extract<MarkdownBlock, { type: "table" }> & BlockDisplay) {
-  const table = DOMPurify.sanitize(html, {
+  const sanitized = DOMPurify.sanitize(html, {
+    RETURN_DOM: true,
     ALLOWED_TAGS: [...inlineTags, "table", "thead", "tbody", "tr", "td", "th"],
-    ALLOWED_ATTR: ["href", "align"],
+    ALLOWED_ATTR: ["href", "align", "class"],
     ADD_URI_SAFE_ATTR: ["align"],
     ALLOWED_URI_REGEXP: safeLink,
   })
+  const body = sanitized instanceof Element ? sanitized : document.createElement("body")
+  for (const span of body.querySelectorAll("span.dc-math-inline, span.dc-math-block")) {
+    span.innerHTML = typesetChatMath(span)
+  }
+  const table = body.innerHTML
   return (
     <div className="dc-table">
       {answer && !streaming && (
@@ -228,7 +236,7 @@ const Body = memo(function Body({ text, answer = false, streaming = false }: {
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: [...inlineTags, "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "hr"],
-    ALLOWED_ATTR: ["href", "start", "data-block"],
+    ALLOWED_ATTR: ["href", "start", "data-block", "class"],
     ADD_URI_SAFE_ATTR: ["start", "data-block"],
     ALLOWED_URI_REGEXP: safeLink,
   })
@@ -237,6 +245,9 @@ const Body = memo(function Body({ text, answer = false, streaming = false }: {
     return Array.from(parent.childNodes, (node, key) => {
       if (!(node instanceof Element)) return node.textContent
       const pending = tail && node === parent.lastElementChild
+      if (node.matches("span.dc-math-inline, span.dc-math-block")) {
+        return <span key={key} className={node.className} dangerouslySetInnerHTML={{ __html: typesetChatMath(node) }} />
+      }
       if (node.localName === "div" && node.hasAttribute("data-block")) {
         const block = blocks[Number(node.getAttribute("data-block"))]
         if (!block) return null

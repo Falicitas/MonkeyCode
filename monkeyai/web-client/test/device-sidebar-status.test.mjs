@@ -24,6 +24,24 @@ test("同一行的交互、执行、未读结果与三种后台工作按参考�
   assert.equal(sidebarStatus({ ...idle, agentsRunning: false }), "backgroundCommands")
 })
 
+test("点击已完成只消费可见的这一次结果，重播不点亮、新结果不被旧点击清除", () => {
+  const st = sidebarActivity()
+  const finish = { status: "idle", updatedAt: end, tasks: [{ type: "process", status: "running" }] }
+  event(st, 1, finish, { finish: true })
+  const shown = st.version
+  assert.equal(st.consumeSuccess(s.id, shown), true)
+  assert.equal(st.consumeSuccess(s.id, shown), false)
+  event(st, 1, finish, { finish: true })
+  assert.equal(mark(st), "backgroundCommands")
+  event(st, 2, { ...finish, updatedAt: "2026-10-03T12:02:00Z" }, { finish: true })
+  assert.equal(st.consumeSuccess(s.id, shown), false)
+  assert.equal(mark(st), "success")
+  assert.equal(st.consumeSuccess(s.id, st.version), true)
+  event(st, 3, { status: "error", updatedAt: "2026-10-03T12:03:00Z" }, { finish: true })
+  assert.equal(st.consumeSuccess(s.id, st.version), false)
+  assert.equal(mark(st), "error")
+})
+
 test("未打开会话的实时摘要优先于旧列表；代理收尾后已完成，读后仍显示后台命令", () => {
   const st = sidebarActivity(); st.list([s], 0)
   event(st, 2, { status: "idle", updatedAt: end }, { finish: true, taskSummary: { agentsRunning: true, processesRunning: true } })
