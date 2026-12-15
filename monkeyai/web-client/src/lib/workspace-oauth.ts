@@ -37,9 +37,9 @@ type Pending = {
   target?: DeviceTarget
 }
 
-// 轮换凭据只留在当前页面的内存；刷新/复制标签页都不会复制它。
+// 只接受兑换接口签发的刷新凭据，不通过公开的 DeviceGrant 传递。
 const issued = new WeakMap<DeviceGrant, string>()
-type Renewal = { user: string; access: string; refresh?: string; pending?: Promise<DeviceGrant | null> }
+type Renewal = { user: string; access: string; refresh?: string; memoryOnly?: boolean; pending?: Promise<DeviceGrant | null> }
 let renewal: Renewal | undefined
 
 export function clearDeviceGrant() {
@@ -69,15 +69,32 @@ export function saveDeviceGrant(user: string, grant: DeviceGrant) {
   } = grant
   const refresh = issued.get(grant)
   issued.delete(grant)
-  renewal = refresh ? { user, access: token, refresh } : undefined
+  renewal = undefined
   clearSkillFirstPages()
   try {
     sessionStorage.removeItem(CREDIT_HISTORY_CACHE_KEY)
+    // 复制标签页会克隆 sessionStorage。跨页只共享随机占位符，不共享凭据。
+    let claim: string | undefined
+    if (refresh && !navigator.locks) {
+      // 缺少跨标签互斥时，复制标签会重复轮换并导致整个授权被撤销。
+      renewal = { user, access: token, refresh, memoryOnly: true }
+    } else if (refresh) {
+      try {
+        claim = crypto.randomUUID()
+        localStorage.setItem(GRANT_KEY + ".claim." + claim, "1")
+      } catch {
+        // 跨页协调不可用时仍允许当前页面轮换，但不把一次性凭据复制给其他标签。
+        claim = undefined
+        renewal = { user, access: token, refresh, memoryOnly: true }
+      }
+    }
     sessionStorage.setItem(
       GRANT_KEY,
       JSON.stringify({
         user,
         token,
+        refresh: renewal?.memoryOnly ? undefined : refresh,
+        claim,
         expiresAt,
         canManageEnvironments,
         canReadSessions,
@@ -95,9 +112,15 @@ export function saveDeviceGrant(user: string, grant: DeviceGrant) {
 export function restoreDeviceGrant(user: string | null): DeviceGrant | null {
   try {
     const raw = sessionStorage.getItem(GRANT_KEY)
-    if (raw === null) return null
+    if (raw === null) { renewal = undefined; return null }
     const saved = JSON.parse(raw)
-    if (user && saved?.user === user && renewal?.user === user && renewal.access === saved.token && saved.expiresAt <= Date.now()) return null
+    if (user && saved?.user === user && typeof saved.token === "string" && saved.token && Number.isFinite(saved.expiresAt)) {
+      if (renewal?.user !== user || renewal.access !== saved.token) {
+        renewal = typeof saved.refresh === "string" && saved.refresh && navigator.locks
+          ? { user, access: saved.token, refresh: saved.refresh } : undefined
+      }
+      if (saved.expiresAt <= Date.now() && (renewal?.refresh || renewal?.pending)) return null
+    }
     if (
       user &&
       saved?.user === user &&
@@ -156,13 +179,37 @@ export async function usableDeviceGrant(user: string): Promise<DeviceGrant | nul
     if (!stillCurrent()) return null
     if (!account?.authenticated || account.user?.id !== user) { clearDeviceGrant(); return null }
     const refresh = state.refresh!
-    state.refresh = undefined
+    const consume = () => {
+      if (!stillCurrent()) return false
+      controller.signal.throwIfAborted()
+      const saved = JSON.parse(sessionStorage.getItem(GRANT_KEY)!)
+      if (!state.memoryOnly && saved.refresh !== refresh) return false
+      if (saved.claim) {
+        const key = GRANT_KEY + ".claim." + saved.claim
+        if (!localStorage.getItem(key)) { clearDeviceGrant(); return false }
+        localStorage.removeItem(key)
+      }
+      delete saved.refresh
+      delete saved.claim
+      sessionStorage.setItem(GRANT_KEY, JSON.stringify(saved))
+      state.refresh = undefined
+      return true
+    }
+    const claimed = navigator.locks
+      ? await navigator.locks.request(GRANT_KEY, { signal: controller.signal }, consume)
+      : consume()
+    if (!claimed || !stillCurrent()) return null
     const response = await fetch("/oauth/token", {
       method: "POST", credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer", signal: controller.signal,
       body: new URLSearchParams({ grant_type: "refresh_token", client_id: WEB_CLIENT_ID, refresh_token: refresh }),
     })
     if (!stillCurrent()) return null
-    if (!response.ok) { clearDeviceGrant(); return null }
+    if (!response.ok) {
+      if (response.status === 408 || response.status === 429 || response.status >= 500) {
+        throw new Error("暂时无法刷新授权，请稍后重试。")
+      }
+      clearDeviceGrant(); return null
+    }
     const token = await response.json()
     if (!stillCurrent()) return null
     const next = grantFromToken(token)
@@ -217,6 +264,95 @@ export async function beginDeviceAuthorization(
   return "/oauth/authorize?" + query
 }
 
+const exchangeHint = "授权码未能兑换，请重新授权。"
+const MAX_EXCHANGE_ERROR_BYTES = 16 * 1024
+const EXCHANGE_ERROR_TIMEOUT_MS = 3_000
+
+export class CodeExchangeError extends Error {
+  readonly details: string
+
+  constructor(message: string, details: string) {
+    super(message)
+    this.details = details
+  }
+}
+
+// 仅对失败响应限时限量。网关可能不发送 Content-Length，或一直不结束响应。
+async function readExchangeErrorBody(response: Response): Promise<unknown> {
+  const reader = response.body?.getReader()
+  if (!reader) return null
+
+  let cancelled = false
+  const cancel = () => {
+    cancelled = true
+    void reader.cancel().catch(() => undefined)
+    return null
+  }
+  const timeout = setTimeout(cancel, EXCHANGE_ERROR_TIMEOUT_MS)
+  try {
+    if (Number(response.headers.get("Content-Length")) > MAX_EXCHANGE_ERROR_BYTES) return cancel()
+    const bytes = new Uint8Array(MAX_EXCHANGE_ERROR_BYTES)
+    let used = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (cancelled) return null
+      if (done) break
+      if (used + value.byteLength > bytes.length) return cancel()
+      bytes.set(value, used)
+      used += value.byteLength
+    }
+    if (!used) return null
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, used)))
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timeout)
+    reader.releaseLock()
+  }
+}
+
+function errorFields(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function codeExchangeError(response: Response, body: unknown, secrets: string[]) {
+  const fields = errorFields(body)
+  // OAuth 错误是扁平结构，服务端公共异常处理中间件则返回 error.code 和 error.message。
+  const nested = errorFields(fields.error)
+  const message = response.ok ? "授权响应无效，请重新授权。" : exchangeHint
+  const lines = ["HTTP " + response.status]
+  const credentials = [
+    ...secrets,
+    fields.access_token, fields.refresh_token, fields.client_secret,
+    nested.access_token, nested.refresh_token, nested.client_secret,
+  ]
+
+  // 网关也可能返回 JSON。只接受短文本字段，拒绝回显的凭据、链接和结构化内容。
+  function safeField(value: unknown, format: RegExp) {
+    if (typeof value !== "string") return ""
+    const text = value.trim()
+    if (!format.test(text) || credentials.some(secret => typeof secret === "string" && secret && text.includes(secret))) return ""
+    return text
+  }
+
+  const error = safeField(typeof fields.error === "string" ? fields.error : nested.code, /^[a-z][a-z0-9_-]{0,39}$/i)
+  if (error) lines.push("error: " + error)
+
+  // web.Message 将跟踪编号附在本地化描述末尾。
+  const detail = fields.error_description ?? nested.message
+  const raw = typeof detail === "string" ? detail.trim() : ""
+  const suffix = /\[trace_id:\s*([\w-]{1,64})\]$/i.exec(raw)
+  const description = safeField(raw.slice(0, suffix?.index), /^[\p{L}\p{N} _.,'’!?()，。！？、（）-]{1,240}$/u)
+  if (description && !/\b(?:bearer|basic|authorization_token|access_token|refresh_token|client_secret|password|cookie)\b|[\w-]{32,}/i.test(description)) {
+    lines.push("error_description: " + description)
+  }
+  const trace = [suffix?.[1], fields.trace_id, nested.trace_id, response.headers.get("X-Trace-ID")]
+    .map(value => safeField(value, /^[\w-]{1,64}$/))
+    .find(Boolean)
+  if (trace) lines.push("[trace_id: " + trace + "]")
+  return new CodeExchangeError(message, lines.join("\n"))
+}
+
 export async function completeDeviceAuthorization(
   user: string,
   query: URLSearchParams
@@ -239,6 +375,7 @@ export async function completeDeviceAuthorization(
     !query.get("code")
   )
     throw new Error("未完成设备授权，可重新授权。")
+  const code = query.get("code")!
   const response = await fetch("/oauth/token", {
     method: "POST",
     credentials: "omit",
@@ -249,14 +386,17 @@ export async function completeDeviceAuthorization(
       grant_type: "authorization_code",
       client_id: WEB_CLIENT_ID,
       redirect_uri: location.origin + CALLBACK_PATH,
-      code: query.get("code")!,
+      code,
       code_verifier: pending.verifier,
     }),
+  }).catch(() => {
+    throw new CodeExchangeError(exchangeHint, "网络请求失败，未收到 HTTP 响应。")
   })
-  if (!response.ok) throw new Error("授权码未能兑换，请重新授权。")
-  const token = await response.json()
+  const secrets = [code, pending.verifier, pending.state]
+  if (!response.ok) throw codeExchangeError(response, await readExchangeErrorBody(response), secrets)
+  const token = await response.json().catch(() => null)
   const grant = grantFromToken(token)
-  if (!grant) throw new Error("授权响应无效，请重新授权。")
+  if (!grant) throw codeExchangeError(response, token, secrets)
   // The approval screen allows switching accounts. Never show that account's devices inside the original user's workspace.
   const me = await fetch("/api/v1/me", {
     headers: { Authorization: "Bearer " + token.access_token },

@@ -69,6 +69,11 @@ export function goalInputIssue(available: boolean, current: boolean, busy: boole
   if (!available || busy) return "unavailable"
 }
 
+export function goalEditConflict(original: string, draft: string, current: string) {
+  // 暂停、继续和本次保存的回执也可能换代，只有不同的正文才会互相覆盖。
+  return current.trim() !== original.trim() && current.trim() !== draft.trim()
+}
+
 export function goalStatus(goal: SessionGoal) {
   if (!goal.is_current) return goal.current_execution_id ? "ending" : null
   if (goal.current_execution_id && goal.status === "paused") return "pausing"
@@ -101,11 +106,24 @@ function budgetOf(view: unknown) {
   throw new Error("goal_settings_unavailable")
 }
 
+const budgetCache = new WeakMap<DeviceChannel, { value?: number | null; pending?: Promise<unknown> }>()
+
 export async function readGoalBudget(channel: DeviceChannel, signal: AbortSignal, minimum = 0) {
   // 与技能目录共用设备配置视图，普通读取不触发资源同步。
-  const view = await channel.skillConfig?.(false, signal)
+  const entry: { value?: number | null; pending?: Promise<unknown> } = budgetCache.get(channel) ?? {}
+  budgetCache.set(channel, entry)
+  const view = entry.value !== undefined && !minimum
+    ? { goals: { default_token_budget: entry.value }, viewRevision: 0 }
+    : await (entry.pending ??= channel.skillConfig!(false, signal).then(value => {
+      const parsed = budgetOf(value)
+      entry.value = parsed
+      entry.pending = undefined
+      return value
+    }, error => { entry.pending = undefined; throw error }))
   if (minimum && (!record(view) || !count(view.viewRevision) || view.viewRevision < minimum)) throw new Error("goal_settings_unavailable")
-  return budgetOf(view)
+  const result = budgetOf(view)
+  if (!minimum) entry.value = result
+  return result
 }
 
 export async function saveGoalBudget(channel: DeviceChannel, value: number | null, signal: AbortSignal) {

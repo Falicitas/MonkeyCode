@@ -5,7 +5,7 @@ import { Delete02Icon, Edit02Icon, PauseIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import { goalDuration, goalObjective, goalStatus, type GoalAction, type SessionGoal } from "@/lib/device-goal"
+import { goalDuration, goalEditConflict, goalObjective, goalStatus, type GoalAction, type SessionGoal } from "@/lib/device-goal"
 import "./device-goal.css"
 
 export type GoalControl = {
@@ -64,7 +64,7 @@ export function GoalPanel({ goal, disabled, busy, action }: {
   action: GoalControl["action"]
 }) {
   const { t, i18n } = useTranslation("goal")
-  const [edit, setEdit] = useState<{ text: string; generation: number }>()
+  const [edit, setEdit] = useState<{ text: string; original: string }>()
   const status = goalStatus(goal)
   if (!status) return null
   const stopping = status === "pausing" || status === "ending"
@@ -73,7 +73,7 @@ export function GoalPanel({ goal, disabled, busy, action }: {
   const reason = goal.wait?.reason || (goal.reason_code && /^[a-z_]+$/.test(goal.reason_code) && i18n.exists("goal:stopReasons." + goal.reason_code)
     ? t("stopReasons." + goal.reason_code)
     : goal.reason || (resumable || status === "budget_limited" ? t("stopReasons." + status) : undefined))
-  const changed = edit && edit.generation !== goal.generation
+  const changed = edit && goalEditConflict(edit.original, edit.text, goal.objective)
   const { objective, tooLong } = goalObjective(edit?.text)
   const editing = goal.is_current && edit
   const canSave = editing && objective && !changed && !tooLong && !locked && !stopping
@@ -92,7 +92,7 @@ export function GoalPanel({ goal, disabled, busy, action }: {
         {busy && <Spinner small />}
         {goal.is_current && <>
           <Button type="button" variant="ghost" size="icon-xs" disabled={locked || stopping || !!editing} aria-label={t("edit")} title={t("edit")}
-            onClick={() => setEdit({ text: goal.objective, generation: goal.generation })}><HugeiconsIcon icon={Edit02Icon} size={14} /></Button>
+            onClick={() => setEdit({ text: goal.objective, original: goal.objective })}><HugeiconsIcon icon={Edit02Icon} size={14} /></Button>
           {status === "active" || status === "waiting" ? <Button type="button" variant="ghost" size="icon-xs" disabled={locked} aria-label={t("pause")} title={t("pause")}
             onClick={() => void action("pause")}><HugeiconsIcon icon={PauseIcon} size={14} /></Button> : null}
           <Button type="button" variant="ghost" size="icon-xs" disabled={locked} aria-label={t("clear")} title={t("clearHint")}
@@ -103,12 +103,15 @@ export function GoalPanel({ goal, disabled, busy, action }: {
       </div>
     </div>
     {editing && <div className="dc-goal-edit">
-      <Textarea aria-label={t("edit")} autoFocus rows={2} value={editing.text} disabled={locked || stopping}
+      <Textarea aria-label={t("edit")} autoFocus rows={3} value={editing.text} disabled={locked || stopping}
+        className="min-h-20 max-h-40 resize-none overflow-y-auto bg-background leading-relaxed text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
+        aria-invalid={changed || tooLong || undefined}
+        aria-describedby={changed || tooLong ? "goal-error-" + goal.goal_id : undefined}
         onChange={e => setEdit({ ...editing, text: e.target.value })}
         onKeyDown={e => {
           if (!e.nativeEvent.isComposing && e.key === "Escape") { e.preventDefault(); setEdit(undefined) }
         }} />
-      {(changed || tooLong) && <p role="alert">{t(changed ? "changed" : "tooLong")}</p>}
+      {(changed || tooLong) && <p id={"goal-error-" + goal.goal_id} className="mt-1.5 text-xs text-destructive" role="alert">{t(changed ? "changed" : "tooLong")}</p>}
       <div className="mt-2 flex justify-end gap-1.5">
         <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => setEdit(undefined)}>{t("cancel")}</Button>
         <Button type="button" size="xs" disabled={!canSave} onClick={() => void save()}>{t("save")}</Button>

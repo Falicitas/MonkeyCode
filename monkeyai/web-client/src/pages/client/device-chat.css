@@ -407,6 +407,11 @@
 .dc-markdown > * + * {
   margin-top: 0.55em;
 }
+.dc-markdown .dc-math-block {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
 .dc-markdown :is(h1, h2, h3, h4, h5, h6) {
   font-weight: var(--font-weight-semibold);
   line-height: 1.45;

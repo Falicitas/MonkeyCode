@@ -87,23 +87,4 @@
 .dc-goal-controls > span { white-space: nowrap; line-height: 24px; }
 .dc-goal-controls button { color: var(--muted-foreground); }
 .dc-goal-controls button svg { width: 14px; height: 14px; }
-.dc-goal-edit { max-height: 148px; overflow: auto; padding: 0 12px 16px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.dc-goal-edit textarea,
-:root[data-theme] .dw-composer .dc-goal-edit textarea[data-slot="textarea"] {
-  display: block;
-  resize: none;
-  min-height: 4.8em;
-  max-height: 6.4em;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  background: transparent;
-  box-shadow: none;
-  font: inherit;
-  color: inherit;
-}
-.dc-goal-edit textarea:focus-visible,
-:root[data-theme] .dw-composer .dc-goal-edit textarea[data-slot="textarea"]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
+.dc-goal-edit { padding: 4px 12px 12px; overflow-wrap: anywhere; }

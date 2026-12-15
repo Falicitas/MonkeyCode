@@ -8,6 +8,7 @@ import {
 
 type AnimatedToastContextValue = {
   showToast: (toast: ToastInput) => string
+  dismissToast: (id: string) => void
 }
 
 const AnimatedToastContext = createContext<AnimatedToastContextValue | null>(
@@ -19,7 +20,7 @@ export function AnimatedToastProvider({ children }: { children: ReactNode }) {
     defaultDuration: 4200,
     limit: 5,
   })
-  const contextValue = useMemo(() => ({ showToast }), [showToast])
+  const contextValue = useMemo(() => ({ showToast, dismissToast }), [showToast, dismissToast])
 
   return (
     <AnimatedToastContext.Provider value={contextValue}>

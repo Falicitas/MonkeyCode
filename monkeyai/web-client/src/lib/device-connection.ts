@@ -1,15 +1,15 @@
-import { usableDeviceGrant, validMachineId, type DeviceGrant } from "./workspace-oauth"
-import { deviceQuoteLimit } from "./device-message-quotes"
-import { supportsGoals } from "./device-goal"
+import { usableDeviceGrant, validMachineId, type DeviceGrant } from "./workspace-oauth.ts"
+import { deviceQuoteLimit } from "./device-message-quotes.ts"
+import { supportsGoals } from "./device-goal.ts"
 import { receiveDeviceSkills } from "./device-skill-library.ts"
-import { createDeviceInteractions } from "./device-interactions"
+import { createDeviceInteractions } from "./device-interactions.ts"
 import {
   uploadFile,
   uploadLimits,
   type UploadLimits,
   type UploadedFile,
-} from "./device-uploads"
-import { catalogModel, isRecord, type ChatModel } from "./device-models"
+} from "./device-uploads.ts"
+import { catalogModel, isRecord, type ChatModel } from "./device-models.ts"
 
 export class DeviceConnectionError extends Error {
   readonly needsAuthorization: boolean
@@ -31,7 +31,8 @@ async function connectionTicket(
   user: string,
   machine: string,
   grant: DeviceGrant,
-  signal: AbortSignal
+  signal: AbortSignal,
+  renewing = false
 ) {
   if (!validMachineId(machine)) throw new Error("设备地址无效。")
   if (!grant.canReadSessions || grant.expiresAt <= Date.now())
@@ -58,6 +59,9 @@ async function connectionTicket(
   if (readFolders) scopes.push("files:read")
   if (resources) scopes.push("resources:manage")
   const prior = sessionStorage.getItem(key)
+  // 续期只轮换已有连接，不在失败重试中反复创建新连接。
+  if (renewing && (!prior || !validMachineId(prior)))
+    throw new DeviceConnectionError("设备连接已过期，请重新连接。")
   const request = (id?: string) =>
     fetch(path + "/connections", {
       method: "POST",
@@ -89,9 +93,13 @@ async function connectionTicket(
     )?.error?.code === "connection_expired"
   ) {
     sessionStorage.removeItem(key)
+    if (renewing) throw new DeviceConnectionError("设备连接已过期，请重新连接。")
     response = await request()
   }
   const body = await response.json().catch(() => null)
+  signal.throwIfAborted()
+  if (response.status === 408 || response.status === 429 || response.status >= 500)
+    throw new Error("暂时无法获取设备连接票据。")
   if (!response.ok)
     throw new DeviceConnectionError(
       body?.error?.message || "无法获取设备连接票据。",
@@ -112,7 +120,7 @@ async function connectionTicket(
     body.protocol?.acp !== 1 ||
     body.protocol?.runtime_api !== 1
   )
-    throw new Error("设备连接票据与请求不匹配。")
+    throw new DeviceConnectionError("设备连接票据与请求不匹配。")
   const base = new URL(body.http_base)
   if (
     !["http:", "https:"].includes(base.protocol) ||
@@ -122,7 +130,7 @@ async function connectionTicket(
     base.username ||
     base.password
   )
-    throw new Error("设备代理地址无效。")
+    throw new DeviceConnectionError("设备代理地址无效。")
   sessionStorage.setItem(key, body.connection_id)
   // 始终经过工作台自己的受信代理，不向响应中提供的其他主机发送票据。
   const endpoint = new URL(base.pathname + "acp", location.origin)
@@ -454,7 +462,20 @@ export function connectWorkspaceDevice(
       return page
     },
   }
-  async function issue() {
+  let ticketDeadline = 0
+  let retryDelay = 1000
+  function renew() {
+    if (signal.aborted) return
+    void issue(true).catch(error => {
+      if (signal.aborted) return
+      const remaining = ticketDeadline - Date.now()
+      if (error instanceof DeviceConnectionError || remaining <= 0) return onError(error)
+      renewal = setTimeout(renew, Math.min(remaining, retryDelay))
+      retryDelay = Math.min(30_000, retryDelay * 2)
+    })
+  }
+  async function issue(renewing = false) {
+    if (renewing && Date.now() >= ticketDeadline) throw new DeviceConnectionError("设备连接已过期，请重新连接。")
     const next = await usableDeviceGrant(user)
     signal.throwIfAborted()
     if (!next?.canReadSessions) throw new DeviceConnectionError("需要重新授权才能连接。", true)
@@ -463,16 +484,26 @@ export function connectWorkspaceDevice(
       throw new DeviceConnectionError("设备权限已变化，请重新连接。")
     }
     grant = next
-    const result = await connectionTicket(user, machine, grant, signal)
+    const remaining = ticketDeadline - Date.now()
+    if (renewing && remaining <= 0) throw new DeviceConnectionError("设备连接已过期，请重新连接。")
+    const request = new AbortController()
+    const abort = () => request.abort()
+    signal.addEventListener("abort", abort, { once: true })
+    const timeout = renewing ? setTimeout(abort, Math.min(15_000, remaining)) : undefined
+    const result = await connectionTicket(user, machine, grant, request.signal, renewing).finally(() => {
+      clearTimeout(timeout)
+      signal.removeEventListener("abort", abort)
+    })
     if (!signal.aborted) {
       ticket = result.ticket
+      ticketDeadline = Date.now() + result.expiresIn * 1000
+      retryDelay = 1000
+      const accessLeft = grant.expiresAt - Date.now()
       renewal = setTimeout(
-        () => {
-          void issue().catch(onError)
-        },
+        renew,
         Math.max(
           1000,
-          Math.min(result.expiresIn * 800, grant.expiresAt - Date.now())
+          Math.min(result.expiresIn * 800, accessLeft > 60_000 ? accessLeft - 60_000 : accessLeft)
         )
       )
     }

@@ -67,6 +67,14 @@ export function sidebarActivity() {
         Number.isFinite(Date.parse(updatedAt)) && Date.parse(updatedAt) === Date.parse(row.updatedAt ?? "")
     },
     read,
+    consumeSuccess(id: string, displayedVersion: number) {
+      const row = rows.get(id)
+      if (!row || row.version > displayedVersion || row.result !== "success" || row.status !== "idle" ||
+        row.agentsRunning || row.goalStatus === "active") return false
+      if (row.updatedAt) read(id, row.updatedAt)
+      row.result = undefined
+      return true
+    },
     goal(id: string, goal: SessionSnapshot["goal"]) {
       const row = entry(id)
       goalNotice(row, goal)

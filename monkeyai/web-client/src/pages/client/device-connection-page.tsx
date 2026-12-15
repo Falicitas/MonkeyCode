@@ -49,6 +49,7 @@ import { DeviceFilesPanel } from "./device-files-panel"
 import { resolveChatFile, saveDeviceBlob, type ChatFile, type FilePanelRequest } from "@/lib/device-chat-files"
 import type { ChatFileActions } from "./device-chat-files"
 import { DeviceNavigation } from "./device-navigation"
+import { DeviceSidebarRail, useSidebarLayout } from "./device-sidebar-layout"
 import {
   SidebarRemoteConnection,
   type DeviceDirectorySnapshot,
@@ -83,7 +84,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { useBranding } from "@/hooks/use-branding"
-import { useIsMobile } from "@/hooks/use-mobile"
 import "./device-workspace.css"
 import { DeviceSkillContext } from "./device-skill-context"
 
@@ -253,7 +253,7 @@ export function DeviceConnectionPage({
       if (mark) marks.set(s.id, mark)
       return { ...s, status: activity.status, processesRunning: activity.processesRunning, agentsRunning: activity.agentsRunning }
     })
-    return { sessions, marks }
+    return { sessions, marks, version: notices.turns.version }
   }, [index, channel, listedChannel, notices, inbox, interactionChange, sidebarRevision])
   const onRead = useCallback((ch: DeviceChannel, id: string, updatedAt: string) => {
     if (ch !== current.current || ch !== notices.ch || !notices.turns.canMarkRead(id, updatedAt)) return
@@ -283,7 +283,7 @@ export function DeviceConnectionPage({
     drafts.update(key, change)
     redraw((n) => n + 1)
   }
-  const [menu, setMenu] = useState(false)
+  const { body, drawer, menu, setMenu } = useSidebarLayout()
   const [submission, setSubmission] = useState<{
     key: string; session: string; phase: SubmissionPhase | "compacting"; detail?: string
     goal?: string
@@ -935,7 +935,6 @@ export function DeviceConnectionPage({
   const title =
     selectedSession?.title ||
     (session ? "当前会话" : "新会话")
-  const isMobile = useIsMobile()
   const headerProject = index?.projects.find(p => p.id === selectedSession?.projectId)?.name ||
     (!selectedSession?.isDefaultWorkspace && selectedSession?.cwd.split(/[\/]/).filter(Boolean).pop())
   const activeSession = sidebar.sessions.find(s => s.id === session)
@@ -1001,7 +1000,7 @@ export function DeviceConnectionPage({
     setProjectDialog({ source, channel, key })
   }
   function startProjectDraft(id?: string) {
-    focusAfterDrawer.current = isMobile
+    focusAfterDrawer.current = drawer
     select("", id)
     focusComposer((n) => n + 1)
   }
@@ -1014,14 +1013,15 @@ export function DeviceConnectionPage({
           machine={machine}
           name={name}
           platform={typeof state?.platform === "string" ? state.platform : ""}
-          compact={!isMobile && collapsed}
+          compact={!drawer && collapsed}
           busy={sending || menuBusy}
         />
       }
       onNewSession={startProjectDraft}
       onCreateProject={() => openProjectDialog("sidebar")}
-      layout={isMobile ? "drawer" : collapsed ? "compact" : "expanded"}
-      onToggle={() => (isMobile ? setMenu(false) : setCollapsed((v) => !v))}
+      layout={drawer ? "drawer" : collapsed ? "compact" : "expanded"}
+      listVisible={drawer ? menu : !collapsed}
+      onToggle={() => (drawer ? setMenu(false) : setCollapsed((v) => !v))}
       marks={sidebar.marks}
       projects={index?.projects || []}
       sessions={sidebar.sessions}
@@ -1040,6 +1040,11 @@ export function DeviceConnectionPage({
       notice={menuNotice}
       onRefresh={() => refresh((n) => n + 1)}
       onSelect={(id, p) => {
+        if (channel && channel === current.current && channel === notices.ch && sidebar.marks.get(id) === "success" &&
+          notices.turns.consumeSuccess(id, sidebar.version)) {
+          setSidebarRevision(n => n + 1)
+          if (channel.canWrite) void channel.request("_monkeyai/session/flags", { sessionId: id, read: true }).catch(() => {})
+        }
         if (id && id === session) {
           setMenu(false)
           return
@@ -1161,7 +1166,7 @@ export function DeviceConnectionPage({
       }
     />
   )
-  const mobileNav = isMobile && (
+  const drawerNav = drawer && (
     <Sheet
       open={menu}
       onOpenChange={(open) => {
@@ -1171,7 +1176,13 @@ export function DeviceConnectionPage({
     >
       <SheetTrigger
         render={
-          <Button variant="ghost" size="icon" aria-label="项目和会话" />
+          <Button
+            variant={session ? "ghost" : "outline"}
+            size="icon-lg"
+            className="dw-drawer-trigger"
+            aria-label="项目和会话"
+            title="展开侧栏"
+          />
         }
       >
         <HugeiconsIcon
@@ -1181,7 +1192,9 @@ export function DeviceConnectionPage({
           aria-hidden="true"
         />
       </SheetTrigger>
+      {/* 关闭时保留项目展开状态和搜索快捷键。 */}
       <SheetContent
+        keepMounted
         side="left"
         className="dw-nav-sheet gap-0"
         showCloseButton={false}
@@ -1195,7 +1208,7 @@ export function DeviceConnectionPage({
     </Sheet>
   )
   return (
-    <DeviceSkillContext.Provider value={channel}><main className="dw-shell">
+    <DeviceSkillContext.Provider value={channel}><main className="dw-shell" data-files-open={filesOpen || undefined}>
       {projectDialog && channel === projectDialog.channel && key === projectDialog.key && (
         <DeviceProjectDialog
           device={name}
@@ -1232,17 +1245,13 @@ export function DeviceConnectionPage({
           }}
         />
       )}
-      <div className="dw-body" data-files-open={filesOpen || undefined}>
-        {!isMobile && (
-          <aside className="dw-rail" data-compact={collapsed || undefined}>
-            {nav}
-          </aside>
-        )}
-        {!session && mobileNav}
+      <div className="dw-body" ref={body} data-drawer={drawer || undefined}>
+        {!drawer && <DeviceSidebarRail compact={collapsed}>{nav}</DeviceSidebarRail>}
         <section className="dw-main" aria-label="会话工作区">
+          {!session && drawerNav}
           {session && (
             <header className="dw-chat-header">
-              {mobileNav}
+              {drawerNav}
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 {headerProject && headerProject !== title && <><span className="max-w-[min(35%,12rem)] truncate text-xs text-muted-foreground" title={selectedSession?.cwd}>{headerProject}</span><span aria-hidden="true" className="text-muted-foreground/40">/</span></>}
                 <h2 className="min-w-0 font-medium" title={headerProject === title ? selectedSession?.cwd : title}>{title}</h2>
@@ -1369,12 +1378,12 @@ export function DeviceConnectionPage({
             </div>
           )}
         </section>
-        {filesMounted && channel?.download && (
-          <DeviceFilesPanel key={key} session={session} channel={channel}
-            target={filesView.target} onTarget={showFiles} fileActions={fileActions}
-            open={filesOpen} download={channel.download} onReturnToChat={returnToChat} />
-        )}
       </div>
+      {filesMounted && channel?.download && (
+        <DeviceFilesPanel key={key} session={session} channel={channel}
+          target={filesView.target} onTarget={showFiles} fileActions={fileActions}
+          open={filesOpen} download={channel.download} onReturnToChat={returnToChat} />
+      )}
     </main></DeviceSkillContext.Provider>
   )
 }

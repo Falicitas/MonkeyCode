@@ -1,6 +1,8 @@
 import { Marked, Renderer, type Tokens } from "marked"
 
-const markdown = new Marked({ breaks: true })
+import { chatMath } from "./device-chat-math.ts"
+
+const markdown = new Marked({ breaks: true, extensions: chatMath })
 const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 

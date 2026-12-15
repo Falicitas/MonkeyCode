@@ -319,11 +319,13 @@ export function DeviceModelPicker({
           />
         </PopoverTrigger>
         <PopoverContent
-          side="top"
+          side={session ? "top" : "bottom"}
           align="end"
           sideOffset={8}
           collisionAvoidance={
-            session ? undefined : { side: "none", align: "shift" }
+            session
+              ? undefined
+              : { side: "flip", align: "shift", fallbackAxisSide: "none" }
           }
           aria-label="模型选择"
           aria-busy={busy}

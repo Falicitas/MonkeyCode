@@ -93,6 +93,7 @@ export function DeviceNavigation({
   onNewSession,
   onCreateProject,
   layout,
+  listVisible,
   onToggle,
   projects,
   sessions,
@@ -117,6 +118,7 @@ export function DeviceNavigation({
   onNewSession: (project?: string) => void
   onCreateProject: () => void
   layout: "expanded" | "compact" | "drawer"
+  listVisible: boolean
   onToggle: () => void
   projects: Project[]
   sessions: Session[]
@@ -294,11 +296,12 @@ export function DeviceNavigation({
     else onSelect(id, p)
   }
   useEffect(() => {
+    if (!listVisible) return
     const el = scroll.current?.querySelector<HTMLElement>(
       '[aria-current="page"]'
     )
     if (el) el.scrollIntoView({ block: "nearest" })
-  }, [session, current?.id, current?.pinned, current?.archivedAt, loaded])
+  }, [listVisible, session, current?.id, current?.pinned, current?.archivedAt, loaded])
   function row(s: Session) {
     const running = s.status === "running", mark = marks.get(s.id)
     const description = mark === "success" && s.processesRunning ? "本轮已完成，后台命令仍在运行" : mark && sidebarLabels[mark]

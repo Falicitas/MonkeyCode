@@ -11,7 +11,6 @@
 .dw-shell {
   min-height: 0;
   display: flex;
-  flex-direction: column;
   color: var(--foreground);
 }
 .dw-device-label,
@@ -45,10 +44,11 @@
   --dw-compact-width: 48px;
   --dw-rail-slot: 32px;
   --dw-rail-inset: calc((var(--dw-compact-width) - var(--dw-rail-slot)) / 2);
-  --dw-rail-width: 256px;
+  --dw-rail-width: var(--dw-expanded-width);
   width: var(--dw-rail-width);
   flex: none;
-  overflow: hidden;
+  /* 展开时只裁切，避免当前会话的 scrollIntoView 带动整个侧栏横向滚动。 */
+  overflow: clip;
   display: flex;
 }
 .dw-rail[data-compact] {
@@ -57,6 +57,47 @@
 .dw-rail > .dw-navigation {
   /* 外层逐步露出导航，内容始终按目标宽度排版，不随过渡逐帧换行。 */
   flex: 0 0 var(--dw-rail-width);
+}
+.dw-rail-resize[data-slot="separator"] {
+  flex: 0 0 10px;
+  margin-inline-end: -6px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  background: transparent;
+}
+.dw-rail-resize:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+.dw-shell:not([data-files-open]) .dw-body[data-drawer] > .dw-main {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+.dw-main > .dw-drawer-trigger {
+  align-self: flex-start;
+  margin: 8px 12px 0;
+  border-radius: 12px;
+}
+.dw-main > .dw-drawer-trigger ~ .dw-connection-tip {
+  position: static;
+  align-self: center;
+  transform: none;
+  margin-top: 8px;
+}
+.dw-body[data-drawer] .dw-chat-header {
+  padding-inline: 8px 12px;
+  gap: 8px;
+}
+.dw-nav-sheet[data-slot="sheet-content"] {
+  width: min(20rem, calc(100% - 3rem));
+  overflow: hidden;
+  border: 0;
+}
+.dw-nav-sheet[hidden] {
+  display: none;
 }
 
 /* 文件工具独立于会话滚动；宽屏并排，窄屏逐层进入目录和文件。 */
@@ -112,8 +153,8 @@
 .df-detail strong { color: var(--foreground); font-weight: var(--font-weight-medium); }
 .df-detail small { font-size: 12px; }
 @media (max-width: 1050px) {
-  .dw-body[data-files-open] > .dw-main { display: none; }
-  .dw-body[data-files-open] .df-chat-restore { display: inline-flex; }
+  .dw-shell[data-files-open] > .dw-body { display: none; }
+  .dw-shell[data-files-open] .df-chat-restore { display: inline-flex; }
   .df-panel { flex: 1; margin: 6px; }
 }
 @media (max-width: 600px) {
@@ -123,7 +164,7 @@
   .df-back { display: inline-flex; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .dw-rail {
+  .dw-rail:not([data-resizing]) {
     transition: width 200ms linear;
   }
 }
@@ -196,17 +237,15 @@
 .dw-brand-toggle > svg {
   margin-inline: 8px;
 }
-@media (max-width: 767px) {
-  .dw-nav-header {
-    padding: 16px 12px 10px 16px;
-  }
-  .dw-header-logo {
-    width: 32px;
-    height: 32px;
-  }
-  .dw-header-brand {
-    margin-inline-start: 7px;
-  }
+.dw-nav-sheet .dw-nav-header {
+  padding: 16px 12px 10px 16px;
+}
+.dw-nav-sheet .dw-header-logo {
+  width: 32px;
+  height: 32px;
+}
+.dw-nav-sheet .dw-header-brand {
+  margin-inline-start: 7px;
 }
 .dw-nav-actions,
 .dw-nav-scroll {
@@ -465,6 +504,10 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* 标题和输入框按内容占高，剩余空间按黄金比例分给上下留白。 */
+  grid-template-rows: minmax(48px, 38.2fr) auto minmax(48px, 61.8fr);
 }
 .dw-home-inner,
 .dw-reply {
@@ -473,7 +516,11 @@
   margin-inline: auto;
 }
 .dw-home-inner {
-  padding: clamp(72px, 16vh, 176px) 0 48px;
+  grid-row: 2;
+}
+.dw-body[data-drawer] .dw-home-inner {
+  /* 展开按钮已占用顶部 48px，保持新会话输入区的位置。 */
+  padding-top: clamp(24px, 16vh - 48px, 128px);
 }
 .dw-home h2 {
   display: flex;
@@ -962,9 +1009,6 @@
   outline-offset: 1px;
 }
 @media (max-width: 767px) {
-  .dw-home-inner {
-    padding-top: clamp(44px, 11vh, 88px);
-  }
   .dw-home-inner,
   .dw-reply {
     width: calc(100% - 24px);
