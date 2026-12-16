@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 )
@@ -76,7 +77,12 @@ func Ensure(ctx context.Context, s lifecycle.Spec, runner Runner, approve Approv
 		if !status.Valid() {
 			return errors.New("运行时公开身份无效")
 		}
-		return approve(ctx, Request{EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, Generation: s.Generation, MachineID: status.MachineID, PublicKey: status.PublicKey, UserCode: code})
+		started := time.Now()
+		err := approve(ctx, Request{EnvironmentID: s.EnvironmentID, InstanceID: s.InstanceID, Generation: s.Generation, MachineID: status.MachineID, PublicKey: status.PublicKey, UserCode: code})
+		if !observe && err == nil {
+			slog.InfoContext(ctx, "后台已确认 runtime 授权", "environment_id", s.EnvironmentID, "generation", s.Generation, "device_login", code != "", "elapsed", time.Since(started))
+		}
+		return err
 	}
 	if !status.matches(s.Runtime) {
 		if observe {

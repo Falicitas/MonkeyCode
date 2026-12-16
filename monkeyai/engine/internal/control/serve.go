@@ -27,6 +27,7 @@ type Health struct {
 type CommandLoop interface {
 	SetConcurrency(operations, inspections int) error
 	Tick(context.Context, *Client, Config) error
+	Wake() <-chan struct{}
 	Close()
 	NetworkPolicies(context.Context) []string
 }
@@ -151,16 +152,20 @@ func ServeVersion(ctx context.Context, log io.Writer, commands CommandLoop, vers
 			return pending
 		}
 		// 升级器确认新进程心跳后才放行任务，失败回滚不会让新版改写环境状态。
+		var wake <-chan struct{}
 		if commands != nil && errors.Is(pending, os.ErrNotExist) {
 			if err := commands.Tick(ctx, c, cfg); errors.Is(err, ErrUnauthorized) {
 				return err
 			} else if err != nil {
 				fmt.Fprintln(log, "环境命令同步失败，将保留本地状态并重试：", err)
+			} else {
+				wake = commands.Wake()
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-wake:
 		case <-time.After(3 * time.Second):
 		}
 	}

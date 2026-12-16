@@ -15,6 +15,7 @@ type safetyLoop struct {
 
 func (s *safetyLoop) SetConcurrency(int, int) error               { return nil }
 func (s *safetyLoop) Tick(context.Context, *Client, Config) error { return nil }
+func (s *safetyLoop) Wake() <-chan struct{}                       { return nil }
 func (s *safetyLoop) Close()                                      {}
 func (s *safetyLoop) NetworkPolicies(context.Context) []string    { return nil }
 func (s *safetyLoop) Guard(ctx context.Context, _ Config) error {

@@ -21,6 +21,12 @@ runtime 卷挂载在 `/var/lib/monkeyai`，实际传入 `--state-dir /var/lib/mo
 
 托管规格必须使用 `public-only`，并确保固定 DNS、后台 HTTP(S)、中转 WS(S) 和所需服务可达。后台位于私网时由管理员配置[网段白名单](NETWORK.md)；不自动放宽私网规则。宿主配置的 HTTP(S) 代理会传给引擎启动的 Runtime 进程（含登录及 serve），也会影响继承这些变量的子进程；已运行的 serve 须重新启动云电脑才能改用新代理。`isolated` 保留给本地容器执行，不可用于客户端云电脑登录。
 
+## 宿主程序缓存
+
+Docker/gVisor 在环境卷没有目标版本时，按系统镜像摘要和完整发行清单（含架构、版本、修订和文件摘要）查询宿主的 `data_dir/runtime-cache`。首次下载并隔离准备后，原子发布校验通过的程序、许可证与清单。并发创建时同一项只由一个任务准备。后续命中时逐文件校验并复制到独立环境卷，不共享硬链接、身份、凭据或用户目录。损坏的缓存会重新准备；发布新缓存时保留最近生成的四项，正在使用的旧项暂不回收。Firecracker 的程序安装路径不变。
+
+在同一宿主用相同镜像和发行版本连续新建两个环境，分别用 `environment history --id <环境ID>` 查看“宿主 runtime 缓存未命中”或“宿主 runtime 缓存命中”的 `elapsed`（含等锁）。首次设备登录和登录后身份确认会主动唤醒串行交换，每次仍只发送队首一项，交换失败按原间隔重试。对照“后台已确认 runtime 授权”的 `device_login` 和 `elapsed` 区分两次等待；该耗时不含 Runtime 自身轮询。
+
 ## 启动流程
 
 1. 后台冻结 `runtime.server/server_id/user_id` 到规范化实例规格；宿主必须报告 `runtime_protocol=1` 才能承载该规格。

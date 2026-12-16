@@ -106,7 +106,7 @@ func open(name string) (execution, error) {
 		if err != nil {
 			return err
 		}
-		return current.Update(ctx, *spec.RuntimePackage)
+		return current.WithCache(filepath.Join(cfg.DataDir, "runtime-cache"), spec).Update(ctx, *spec.RuntimePackage)
 	})
 	return d.WithRegistry(func(reference string) (string, error) { return client.RegistryAuth(cfg.HostID, reference) }), nil
 }

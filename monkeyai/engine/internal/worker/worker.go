@@ -102,6 +102,7 @@ type Worker struct {
 	wg                            sync.WaitGroup
 	closed                        bool
 	approvals                     []*approval
+	wake                          chan struct{}
 	runtimeUpdates                bool
 	usage                         bool
 	protection                    bool
@@ -124,6 +125,7 @@ func New(root string, executor Executor) (*Worker, error) {
 	}
 	w := &Worker{operations: operationSlots, inspections: inspectionSlots, root: root, executor: executor, entries: map[string]entry{}, checked: map[string]time.Time{}, active: make(map[string]job)}
 	w.writing = make(map[string]chan struct{})
+	w.wake = make(chan struct{}, 1)
 	w.persist = w.writeEntry
 	files, err := os.ReadDir(root)
 	if err != nil {
@@ -262,6 +264,11 @@ func hostTarget(s lifecycle.Spec, cfg control.Config) (lifecycle.Spec, error) {
 
 func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.Config) error {
 	w.mu.Lock()
+	// 定时器和授权通知可能同时就绪。本次快照已覆盖此前的通知。
+	select {
+	case <-w.wake:
+	default:
+	}
 	in := exchange{Protocol: 1, Cursor: w.cursor, Results: []Observation{}}
 	ids := w.ids()
 	for _, id := range ids {
@@ -320,10 +327,8 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 			if reply.Reason != "" {
 				err = errors.New("后台拒绝运行时授权")
 			}
-			select {
-			case pending.done <- err:
-			default:
-			}
+			w.removeApprovalLocked(pending)
+			pending.done <- err
 		}
 	}
 	for _, ack := range out.Acknowledged {
@@ -643,6 +648,26 @@ func sameObservation(a, b Observation) bool {
 
 func (*Worker) NetworkPolicies(ctx context.Context) []string { return network.Policies(ctx) }
 
+func (w *Worker) Wake() <-chan struct{} { return w.wake }
+
+func (w *Worker) notifyApprovalLocked() {
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (w *Worker) removeApprovalLocked(p *approval) {
+	i := slices.Index(w.approvals, p)
+	if i < 0 {
+		return
+	}
+	w.approvals = slices.Delete(w.approvals, i, i+1)
+	if i == 0 && len(w.approvals) > 0 {
+		w.notifyApprovalLocked()
+	}
+}
+
 func (w *Worker) approve(ctx context.Context, request standalone.Request) error {
 	p := &approval{request: request, done: make(chan error, 1)}
 	w.mu.Lock()
@@ -651,14 +676,15 @@ func (w *Worker) approve(ctx context.Context, request standalone.Request) error 
 		return errors.New("运行时授权请求冲突")
 	}
 	w.approvals = append(w.approvals, p)
+	if len(w.approvals) == 1 {
+		w.notifyApprovalLocked()
+	}
 	w.mu.Unlock()
-	defer func() {
-		w.mu.Lock()
-		w.approvals = slices.DeleteFunc(w.approvals, func(a *approval) bool { return a == p })
-		w.mu.Unlock()
-	}()
 	select {
 	case <-ctx.Done():
+		w.mu.Lock()
+		w.removeApprovalLocked(p)
+		w.mu.Unlock()
 		return ctx.Err()
 	case err := <-p.done:
 		return err

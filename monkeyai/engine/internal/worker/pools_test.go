@@ -99,9 +99,14 @@ func TestConcurrentApprovalsKeepSignedRepliesSeparate(t *testing.T) {
 	}
 	pending := func(n int) { wait(t, func() bool { w.mu.Lock(); defer w.mu.Unlock(); return len(w.approvals) == n }) }
 	a := request("a")
-	pending(1)
+	waitApprovalWake(t, w)
 	b := request("b")
 	pending(2)
+	select {
+	case <-w.Wake():
+		t.Fatal("队尾入队不应重复唤醒队首")
+	default:
+	}
 	cfg := control.Config{HostID: "host"}
 	remote.mu.Lock()
 	remote.denyRuntime = true
@@ -118,6 +123,7 @@ func TestConcurrentApprovalsKeepSignedRepliesSeparate(t *testing.T) {
 		t.Fatal("授权等待超时")
 	}
 	pending(1)
+	waitApprovalWake(t, w)
 	remote.mu.Lock()
 	remote.denyRuntime = false
 	remote.mu.Unlock()
@@ -139,6 +145,69 @@ func TestConcurrentApprovalsKeepSignedRepliesSeparate(t *testing.T) {
 		t.Fatal(remote.requests)
 	}
 }
+func waitApprovalWake(t *testing.T, w *Worker) {
+	t.Helper()
+	select {
+	case <-w.Wake():
+	case <-time.After(time.Second):
+		t.Fatal("授权入队未及时唤醒命令同步")
+	}
+}
+
+func TestApprovalWakeAfterCancellationAndError(t *testing.T) {
+	remote, client := server(t, target(t))
+	w, err := New(directory(t), &fakeExecutor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a, b := make(chan error, 1), make(chan error, 1)
+	go func() { a <- w.approve(ctx, standalone.Request{EnvironmentID: "a", UserCode: "code"}) }()
+	waitApprovalWake(t, w)
+	go func() { b <- w.approve(t.Context(), standalone.Request{EnvironmentID: "b"}) }()
+	wait(t, func() bool { w.mu.Lock(); defer w.mu.Unlock(); return len(w.approvals) == 2 })
+	cancel()
+	if err := <-a; err != context.Canceled {
+		t.Fatal(err)
+	}
+	waitApprovalWake(t, w)
+	remote.mu.Lock()
+	remote.fail = true
+	remote.mu.Unlock()
+	cfg := control.Config{HostID: "host"}
+	if err := w.Tick(t.Context(), client, cfg); err == nil {
+		t.Fatal("预期同步失败")
+	}
+	select {
+	case <-w.Wake():
+		t.Fatal("失败后不应忙重试")
+	case <-b:
+		t.Fatal("同步失败不应直接结束授权")
+	default:
+	}
+	remote.mu.Lock()
+	remote.fail = false
+	remote.mu.Unlock()
+	if err := w.Tick(t.Context(), client, cfg); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-b:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("重试未返回")
+	}
+	remote.mu.Lock()
+	defer remote.mu.Unlock()
+	if len(remote.requests) != 1 || remote.requests[0].EnvironmentID != "b" {
+		t.Fatal("重发了过期授权")
+	}
+}
+
 func TestDiagnosticsShowsQueuedEnvironmentBeforeStateExists(t *testing.T) {
 	root, err := os.MkdirTemp("/tmp", "engine-diag-")
 	if err != nil {

@@ -31,6 +31,7 @@ type Manager struct {
 	root    string
 	client  *control.Client
 	prepare Preparer
+	cache   *hostCache
 }
 
 func (m *Manager) WithFetcher(fetch Fetcher) *Manager { m.fetch = fetch; return m }
@@ -182,31 +183,8 @@ func (m *Manager) Update(ctx context.Context, release lifecycle.RuntimePackage) 
 			return err
 		}
 		defer os.RemoveAll(stage)
-		for _, name := range []string{"monkeyai-runtime", "ohmyagent", "LICENSES.txt", "bundle.json"} {
-			if _, ok := release.Files[name]; !ok {
-				continue
-			}
-			if err := m.download(ctx, release, name, filepath.Join(stage, name)); err != nil {
-				return err
-			}
-		}
-		if release.SingleFile() {
-			if m.prepare == nil {
-				return errors.New("runtime 原始文件需要宿主隔离准备器")
-			}
-			prepared, err := m.prepare(ctx, filepath.Join(stage, "monkeyai-runtime"), stage, release, m.candidates(filepath.Join(root, "releases")))
-			if err != nil {
-				return err
-			}
-			if prepared.Validate() != nil || prepared.SingleFile() || !matchesRelease(prepared, release) {
-				return errors.New("runtime 准备结果与官方文件不一致")
-			}
-			release = prepared
-		}
-		if err := validateFiles(stage, release, true); err != nil {
-			return err
-		}
-		if err := validateBinaries(stage, release); err != nil {
+		release, err = m.populate(ctx, stage, release)
+		if err != nil {
 			return err
 		}
 		raw, _ := json.Marshal(release)
@@ -231,6 +209,34 @@ func (m *Manager) Update(ctx context.Context, release lifecycle.RuntimePackage) 
 	raw, _ := json.Marshal(release)
 	return control.Write(filepath.Join(root, "current.json"), raw, 0600)
 }
+func (m *Manager) prepareFiles(ctx context.Context, stage string, release lifecycle.RuntimePackage) (lifecycle.RuntimePackage, error) {
+	for _, name := range []string{"monkeyai-runtime", "ohmyagent", "LICENSES.txt", "bundle.json"} {
+		if _, ok := release.Files[name]; !ok {
+			continue
+		}
+		if err := m.download(ctx, release, name, filepath.Join(stage, name)); err != nil {
+			return release, err
+		}
+	}
+	if release.SingleFile() {
+		if m.prepare == nil {
+			return release, errors.New("runtime 原始文件需要宿主隔离准备器")
+		}
+		prepared, err := m.prepare(ctx, filepath.Join(stage, "monkeyai-runtime"), stage, release, m.candidates(filepath.Dir(stage)))
+		if err != nil {
+			return release, err
+		}
+		if prepared.Validate() != nil || prepared.SingleFile() || !matchesRelease(prepared, release) {
+			return release, errors.New("runtime 准备结果与官方文件不一致")
+		}
+		release = prepared
+	}
+	if err := validateFiles(stage, release, true); err != nil {
+		return release, err
+	}
+	return release, validateBinaries(stage, release)
+}
+
 func (m *Manager) download(ctx context.Context, release lifecycle.RuntimePackage, name, path string) error {
 	expected := release.Files[name]
 	var body io.ReadCloser
@@ -258,6 +264,10 @@ func (m *Manager) download(ctx context.Context, release lifecycle.RuntimePackage
 		body = response.Body
 	}
 	defer body.Close()
+	return writeVerified(path, name, body, expected)
+}
+
+func writeVerified(path, name string, body io.Reader, expected lifecycle.RuntimeFile) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
