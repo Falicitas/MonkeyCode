@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   createElement,
   Fragment,
   memo,
@@ -42,7 +44,12 @@ import {
   type ChatPart,
   type Message,
   type ToolPart,
+  type HistoryScope,
+  type HistoryResult,
+  currentHistoryResult,
+  readSteps,
 } from "@/lib/device-workspace"
+import type { DeviceChannel } from "@/lib/device-connection"
 import { ChevronRight, CircleAlert } from "lucide-react"
 import { ChatDeliveries, ChatFileCard, type ChatFileActions } from "./device-chat-files"
 import { GoalMessageLabel } from "./device-goal"
@@ -485,6 +492,40 @@ const TraceCodeBlock = memo(function TraceCodeBlock({
   )
 })
 
+export const HistoryReader = createContext<HistoryScope | null>(null)
+
+function useHistoryDetail<T>(id: string, enabled: boolean,
+  load: (channel: DeviceChannel, session: string, id: string, signal: AbortSignal) => Promise<T>) {
+  const reader = useContext(HistoryReader)
+  const [result, setResult] = useState<HistoryResult<T>>()
+  const value = currentHistoryResult(result, reader, id)
+  useEffect(() => {
+    if (!reader || !enabled || value !== undefined) return
+    const controller = new AbortController()
+    load(reader.channel, reader.session, id, controller.signal).then(
+      data => { if (!controller.signal.aborted) setResult({ reader, id, value: data }) },
+      () => { if (!controller.signal.aborted) setResult({ reader, id, value: null }) }
+    )
+    return () => controller.abort()
+  }, [reader, id, enabled, load, value])
+  return { reader, value, retry: () => setResult(undefined) }
+}
+
+function readToolDetail(channel: DeviceChannel, session: string, id: string, signal: AbortSignal) {
+  return channel.toolDetail(session, id, signal)
+}
+
+function ToolDetail({ tool }: { tool: ToolPart }) {
+  const { reader, value: detail, retry } = useHistoryDetail(tool.id, true, readToolDetail)
+  if (!reader) return null
+  if (detail === null) return <Button type="button" size="sm" variant="ghost" onClick={retry}>重试读取工具详情</Button>
+  if (!detail) return <small role="status">正在读取工具详情…</small>
+  return <>
+    {detail.input !== undefined && <TraceCodeBlock title="输入" value={detail.input} />}
+    {detail.output !== undefined && <TraceCodeBlock title={tool.truncated ? "输出（节选）" : "输出"} value={detail.output} />}
+  </>
+}
+
 function Block({
   part,
   live,
@@ -565,10 +606,14 @@ function Block({
             ))}
           </ol>
         )}
-        {toolOpen && !grouped && shown.input !== undefined && (
+        {shown.deferredDetail && grouped && part.status === "failed" && !toolOpen && (
+          <Button size="sm" variant="ghost" onClick={() => setToolOpen(true)}>查看程序输出</Button>
+        )}
+        {shown.deferredDetail && toolOpen && <ToolDetail key={shown.id} tool={shown} />}
+        {toolOpen && !grouped && !shown.deferredDetail && shown.input !== undefined && (
           <TraceCodeBlock title="输入" value={shown.input} />
         )}
-        {(grouped ? part.status === "failed" : toolOpen) && shown.output !== undefined && (
+        {(grouped ? part.status === "failed" : toolOpen) && !shown.deferredDetail && shown.output !== undefined && (
           <TraceCodeBlock
             title={(grouped ? "程序输出" : "输出") + (shown.truncated ? "（节选）" : "")}
             value={shown.output}
@@ -735,7 +780,7 @@ function SteerMetadata({ message, onResend }: { message: Message; onResend?: (me
 }
 
 export function ChatMessage({
-  message: m,
+  message,
   pending,
   extras,
   fileActions,
@@ -762,6 +807,10 @@ export function ChatMessage({
   // 用户正在读详情时，回复结束也不把这段记录移进新的折叠容器。
   const [reading, setReading] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const { reader, value: steps, retry } = useHistoryDetail(message.id, historyOpen && !!message.deferredSteps, readSteps)
+  const loaded = message.deferredSteps ? steps : undefined
+  const m = loaded ? { ...message, parts: loaded } : message
+  const deferred = !!message.deferredSteps && !loaded
   const user = m.role === "user",
     split = user || reading ? 0 : finalReplyIndex(m, continued)
   const inHistory = (i: number) =>
@@ -860,12 +909,14 @@ export function ChatMessage({
       data-user-files={user && m.hasFiles || undefined}
       aria-label={pending?.preview ? "待回显消息" : user ? "你" : "助手"}
     >
-      {split > 0 && (
+      {(split > 0 || deferred) && (
         <TracePanel
           label="执行过程"
           open={historyOpen}
           toggle={() => setHistoryOpen(!historyOpen)}
         >
+          {deferred && historyOpen && (steps === null ? <Button type="button" size="sm" variant="ghost" onClick={retry}>重试读取执行过程</Button>
+            : <small role="status">{reader ? "正在读取执行过程…" : "等待会话同步…"}</small>)}
           {history}
         </TracePanel>
       )}

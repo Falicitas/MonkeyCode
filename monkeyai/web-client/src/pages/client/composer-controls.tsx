@@ -415,6 +415,7 @@ type Options = {
   goalChip?: ReactNode
   skillPanel?: (close: () => void) => ReactNode
   skillCount?: number
+  onActionsOpen: (open: boolean) => void
   fileHint?: string
 }
 export function ComposerTools({
@@ -431,6 +432,7 @@ export function ComposerTools({
   goalChip,
   skillPanel,
   skillCount,
+  onActionsOpen,
   fileHint,
 }: Options) {
   const [result, setResult] = useState<{
@@ -489,6 +491,7 @@ export function ComposerTools({
   return (
     <div className="dc-tools-left">
       <ComposerActionsMenu
+        onActionsOpen={onActionsOpen}
         pickFiles={pickFiles}
         onGoal={onGoal}
         skillPanel={skillPanel}

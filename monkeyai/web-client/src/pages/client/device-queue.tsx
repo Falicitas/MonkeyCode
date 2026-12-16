@@ -30,7 +30,8 @@ import "./device-queue.css"
 import type { DeviceChannel } from "@/lib/device-connection"
 import type { Preparation } from "@/lib/device-turn"
 import { refreshedRead } from "@/lib/device-workspace"
-import { readDeviceQueue, nextQueueMessage, queueForChat, hasQueueReceipt, type ChatArrival } from "./device-queue-row"
+import { readDeviceQueue, nextQueueMessage, queueForChat, hasQueueReceipt, queueAccess, queueEditFields, type QueueEdit, type ChatArrival } from "./device-queue-row"
+import type { UploadedFile } from "@/lib/device-uploads"
 import { ChatFileCard, type ChatFileActions } from "./device-chat-files"
 import { ComposerQuote } from "./composer-quotes"
 import type { MessageQuote } from "@/lib/device-message-quotes"
@@ -51,12 +52,13 @@ export type QueueDispatch = {
   inputStage?: Queue["inputStage"]
   canSendNext: boolean
   canSaveEdit: boolean
+  canCancelEdit: boolean
   editingBusy: boolean
   editLocked: boolean
   previews: Queue["previews"]
   preparation?: Preparation
 }
-export type QueueEdit = { id: string; editId: string; text: string }
+export type { QueueEdit } from "./device-queue-row"
 export type QueueActions = { next(): void; save(): void; cancel(): void }
 const reason = (e: unknown) =>
   e instanceof Error ? e.message : "设备未确认队列操作。"
@@ -98,6 +100,7 @@ export function DeviceQueue({
     acknowledged.current = arrivals.filter(a => a.receiptSeq !== undefined).map(a => a.id)
   }, [arrivals])
   const [collapsed, setCollapsed] = useState(false)
+  const [readError, setReadError] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -109,11 +112,16 @@ export function DeviceQueue({
   const reload = useRef<() => void>(() => {})
   useEffect(() => {
     generation.current++
+    const controller = new AbortController()
+    setReadError("")
     let latestSeq = -1
+    let accepted = 0
     function accept(raw: unknown, checked?: string[]) {
       const seq = object(raw) && typeof raw.eventSeq === "number" ? raw.eventSeq : undefined
       if (seq !== undefined && seq < latestSeq) return
       const value = readDeviceQueue(raw, session)
+      accepted++
+      setReadError("")
       if (seq !== undefined) latestSeq = seq
       for (const id of handled.current) {
         if (!value.messages.some(m => m.id === id)) handled.current.delete(id)
@@ -124,21 +132,21 @@ export function DeviceQueue({
     }
     const reader = refreshedRead(
       async () => {
-        const rev = version.current
-        return {
-          rev,
-          checked: acknowledged.current,
-          value: await channel.queue(session),
+        const rev = version.current, prior = accepted, checked = acknowledged.current
+        try {
+          return { rev, checked, value: await channel.queue(session, controller.signal) }
+        } catch (e) {
+          if (rev !== version.current || accepted !== prior || lock.current) return
+          throw e
         }
       },
-      ({ rev, value, checked }) => {
-        if (rev === version.current && !lock.current) accept(value, checked)
+      result => {
+        if (result && result.rev === version.current && !lock.current) accept(result.value, result.checked)
       },
       (e) => {
-        setSnapshot(undefined)
         setRefreshing(false)
         setBusy(false)
-        setError(reason(e))
+        setReadError(reason(e))
       }
     )
     reload.current = reader.schedule
@@ -155,6 +163,7 @@ export function DeviceQueue({
       lock.current = false
       off()
       reader.stop()
+      controller.abort()
       onDispatch(undefined)
       if (lease.current) {
         const { id, editId } = lease.current
@@ -176,45 +185,59 @@ export function DeviceQueue({
   useEffect(() => {
     if (toCheck) reload.current()
   }, [toCheck])
-  const disabled = blocked || busy || refreshing || !channel.canWrite
+  const { disabled, canCancelEdit } = queueAccess(channel.canWrite, blocked, busy, refreshing || !!readError, edit, lease.current)
   const canSendNext = !disabled && !edit && !!nextQueueMessage(queue, handled.current)
-  const canSaveEdit = !disabled && !!edit?.text.trim() && !!queue?.messages.some(m => m.id === edit.id && m.editing && !m.restricted)
+  const fields = edit && queueEditFields(queue?.messages.find(m => m.id === edit.id), edit)
+  const canSaveEdit = !disabled && !!fields && !queue?.needsReview &&
+    (!edit?.files.length || !!(channel.upload && channel.fileGrant && channel.uploads))
   const editingBusy = busy && !!lease.current
   useLayoutEffect(() => {
-    if (scoped || error) onRead?.()
-  }, [scoped, error, onRead])
+    if (scoped || readError) onRead?.()
+  }, [scoped, readError, onRead])
   useLayoutEffect(() => {
     onDispatch(queue && view ? {
       waiting: view.waiting, drained: view.drained,
       channel, session, submitting: queue.submitting, submittingId: queue.submittingId, preparing: queue.preparing,
-      inputStage: queue.inputStage, previews: queue.previews, canSendNext, canSaveEdit, editingBusy, editLocked: disabled,
+      inputStage: queue.inputStage, previews: queue.previews, canSendNext, canSaveEdit, canCancelEdit, editingBusy, editLocked: disabled,
       hasMessages: !!(queue.messages.length || queue.previews.length), needsReview: queue.needsReview,
       preparation: queue.preparation ? { channel, session, ...queue.preparation } : undefined,
     } : undefined)
-  }, [queue, view, channel, session, canSendNext, canSaveEdit, editingBusy, disabled, onDispatch])
+  }, [queue, view, channel, session, canSendNext, canSaveEdit, canCancelEdit, editingBusy, disabled, onDispatch])
   async function act(
     action: string,
     fields: Record<string, unknown> = {},
     start?: QueueEdit
   ) {
-    if (disabled || lock.current) return
+    if (lock.current || (action === "endEdit" ? !canCancelEdit : disabled)) return
     lock.current = true
     const gen = generation.current
     version.current++
     setBusy(true)
     setError("")
     if (start) lease.current = start
+    const uploaded: UploadedFile[] = []
+    let attempted = false, confirmed = false
     try {
+      if (action === "update" && edit) {
+        for (const entry of edit.files) {
+          if (!entry.file || !channel.upload || !channel.fileGrant || !channel.uploads) throw new Error("当前连接不能上传附件。")
+          uploaded.push(await channel.upload(session, entry.file, () => {}))
+          if (gen !== generation.current || channel.connectionSignal?.aborted) return
+        }
+      }
+      attempted = true
       const reply = await channel.request(method, {
         sessionId: session,
         action,
         ...fields,
+        ...(uploaded.length ? { attachments: uploaded } : {}),
         ...(action === "sendNow"
           ? { _meta: { operationId: crypto.randomUUID() } }
           : {}),
       })
       if (!object(reply) || reply.sessionId !== session)
         throw new Error("设备未确认当前会话的队列操作。")
+      confirmed = true
       if (gen !== generation.current) return
       if (action === "sendNow" && typeof fields.id === "string")
         handled.current.add(fields.id)
@@ -225,11 +248,14 @@ export function DeviceQueue({
       }
     } catch (e) {
       if (gen === generation.current) {
-        setError(reason(e) + " 请核对最新队列。")
+        setError(reason(e) + (attempted ? " 请核对最新队列。" : " 附件未上传完成，修改已保留。"))
         // 开始编辑的回执可能丢失，保留原令牌供用户释放，不重放写入。
         if (start) onEdit(start)
       }
     } finally {
+      // 写回执丢失时不能假设上传未被使用，也不重放 update。
+      if (!attempted || confirmed) for (const { uploadId } of uploaded)
+        void channel.request("_monkeyai/uploads/cancel", { sessionId: session, uploadId }).catch(() => {})
       if (gen === generation.current) {
         version.current++
         lock.current = false
@@ -246,13 +272,13 @@ export function DeviceQueue({
       if (first) void act("sendNow", { id: first.id })
     },
     save() {
-      if (canSaveEdit && edit) void act("update", { id: edit.id, editId: edit.editId, text: edit.text })
+      if (canSaveEdit && fields) void act("update", fields)
     },
     cancel() {
       if (edit) void act("endEdit", { id: edit.id, editId: edit.editId })
     },
   }))
-  if (!error && !queue?.messages.length && !queue?.needsReview)
+  if (!readError && !error && !queue?.messages.length && !queue?.needsReview)
     return null
   const needsReview = queue?.needsReview
   return (
@@ -298,9 +324,9 @@ export function DeviceQueue({
           )}
         </div>
       )}
-      {error && (
+      {(readError || error) && (
         <div role="alert" className="dq-warning">
-          {error}{" "}
+          {readError || error}{" "}
           <Button
             size="xs"
             variant="ghost"
@@ -308,6 +334,7 @@ export function DeviceQueue({
             type="button"
             onClick={() => {
               setError("")
+              setRefreshing(true)
               reload.current()
             }}
           >
@@ -436,11 +463,7 @@ function QueueRow({
     ? "正在提交…"
     : actions === "recover"
       ? "发送结果待确认"
-      : m.restricted && !m.editing
-        ? "请在客户端操作"
-        : m.steering
-          ? "已交付，等待接收"
-          : ""
+      : m.steering ? "已交付，等待接收" : ""
   const sendLabel =
     actions === "recover" ? "核对后重发" : running ? "插入本轮" : "立即发送"
   return (
@@ -527,7 +550,7 @@ function QueueRow({
       )}
       {actions !== "hidden" && (
         <div className="dq-actions">
-          {!m.restricted && (
+          {actions === "ready" && (
             <Button
               variant="ghost"
               size="icon-xs"
@@ -541,7 +564,7 @@ function QueueRow({
                 void act(
                   "beginEdit",
                   { id: m.id, editId },
-                  { id: m.id, editId, text: m.text }
+                  { id: m.id, editId, text: m.text, original: m, removed: [], files: [] }
                 )
               }}
             >

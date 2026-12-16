@@ -2,6 +2,7 @@ import type { ChatFile } from "@/lib/device-chat-files"
 import { canvasParts, messageQuoteParts, type ChatReference } from "../../lib/device-message-quotes.ts"
 import type { InputStage } from "@/lib/device-composer-state"
 import type { Message } from "@/lib/device-workspace"
+import type { DraftFile } from "@/lib/device-uploads"
 
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object"
@@ -44,10 +45,10 @@ function queueParts(m: Record<string, unknown>): QueuePart[] {
 export function readQueueRow(m: unknown, q: Record<string, unknown>) {
   if (!object(m) || typeof m.id !== "string" || typeof m.text !== "string")
     throw new Error("待发消息格式无效。")
-  const restricted =
-    [m.attachments, m.quotes, m.canvasNodes].some(
-      (v) => v != null && (!Array.isArray(v) || v.length > 0)
-    ) || !!m.quote
+  const parts = queueParts(m)
+  const paths = parts.flatMap(p => p.kind === "file" ? [p.file.target] : [])
+  const removable = paths.every(Boolean) && new Set(paths).size === paths.length &&
+    Array.isArray(m.attachments) && m.attachments.length === paths.length && !m.attachments.some(a => a.canvasNodeId)
   const editing = Array.isArray(q.editingIds) && q.editingIds.includes(m.id)
   const submitting = q.submittingId === m.id
   const uncertain =
@@ -57,14 +58,16 @@ export function readQueueRow(m: unknown, q: Record<string, unknown>) {
   let actions: "hidden" | "recover" | "locked" | "ready"
   // 核对后的删除和重发只传队列条目 ID，不重建附件或引用。
   if (uncertain && !editing && !submitting) actions = "recover"
-  else if (restricted || editing) actions = "hidden"
+  else if (editing) actions = "hidden"
   else if (submitting || steering) actions = "locked"
   else actions = "ready"
   return {
     id: m.id,
     text: m.text,
-    parts: queueParts(m),
-    restricted,
+    parts,
+    paths,
+    removable,
+    quoted: !!m.quote || !!(Array.isArray(m.quotes) && m.quotes.length),
     editing,
     submitting,
     uncertain,
@@ -112,6 +115,37 @@ export function readDeviceQueue(result: unknown, session: string) {
 }
 
 type QueueRow = ReturnType<typeof readQueueRow>
+export type QueueEdit = {
+  id: string
+  editId: string
+  text: string
+  original: QueueRow
+  removed: string[]
+  files: DraftFile[]
+}
+
+// 读失败后旧快照不能用于写入，但仍可用本地持有的编辑令牌释放锁。
+export function queueAccess(canWrite: boolean, blocked: boolean, busy: boolean, stale: boolean,
+  edit?: QueueEdit, lease?: QueueEdit) {
+  const locked = !canWrite || blocked || busy
+  return {
+    disabled: locked || stale,
+    canCancelEdit: !locked && !!edit && edit.id === lease?.id && edit.editId === lease.editId,
+  }
+}
+
+// Runtime 默认保留附件、画布和引用。只有明确删除时才指定原队列路径，不用缩略图重建文件。
+export function queueEditFields(row: QueueRow | undefined, edit: QueueEdit) {
+  if (!row || row.id !== edit.id || !row.editing || row.submitting || row.uncertain || row.steering ||
+    row.text !== edit.original.text || row.paths.length !== edit.original.paths.length ||
+    row.paths.some((path, i) => path !== edit.original.paths[i])) return
+  if (edit.removed.length && (!row.removable || edit.removed.some(path => !row.paths.includes(path)))) return
+  const kept = row.paths.filter(path => !edit.removed.includes(path))
+  const text = edit.text.trim()
+  if (!text && (row.quoted || (!kept.length && !edit.files.length))) return
+  return { id: edit.id, editId: edit.editId, text, ...(edit.removed.length ? { keepAttachments: kept } : {}) }
+}
+
 export type ChatArrival = {
   id: string
   at: number

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   readHistory,
+  currentHistoryResult,
   finalReplyIndex,
   readJoinedHistory,
   mergeLatest,
@@ -17,6 +18,18 @@ import {
   traceToolSummary,
 } from "../src/lib/device-workspace.ts"
 import { parseUserMarkdown } from "../src/lib/device-user-markdown.ts"
+
+test("工具详情和执行步骤只在原读取上下文内复用；重连时旧内容和失败状态都失效", () => {
+  const reader = { channel: {}, session: "s" }
+  for (const value of [null, { output: "旧输出" }, [{ type: "text", text: "旧步骤" }]]) {
+    const result = { reader, id: "a", value }
+    assert.equal(currentHistoryResult(result, reader, "a"), value)
+    assert.equal(currentHistoryResult(result, null, "a"), undefined)
+    assert.equal(currentHistoryResult(result, { ...reader, channel: {} }, "a"), undefined)
+    assert.equal(currentHistoryResult(result, { ...reader, session: "other" }, "a"), undefined)
+    assert.equal(currentHistoryResult(result, reader, "b"), undefined)
+  }
+})
 
 test("同一轮输入、思考、工具、用量和队列通知不回读历史，结束时才核对", () => {
   const feed = transcriptFeed(), fields = sessionFieldFeed()

@@ -24,7 +24,7 @@ import { DeviceTaskPlan } from "./device-task-plan"
 import { ComposerQuote } from "./composer-quotes"
 import { ComposerFile } from "./composer-file"
 import type { ChatFileActions } from "./device-chat-files"
-import type { DraftFile } from "@/lib/device-uploads"
+import { validateFile, type DraftFile } from "@/lib/device-uploads"
 import type { MessageQuote } from "@/lib/device-message-quotes"
 import { DeviceModelPicker } from "./device-model-picker"
 import { insertSkill, leadingCommand, slashQuery, type ComposerSkill, type DraftSkill, type SkillChoices } from "@/lib/device-skills"
@@ -217,7 +217,7 @@ export function DeviceComposer({
   const skillList = useId()
   const library = useMemo(() => controlsChannel?.skillConfig && controlsChannel.canWrite ? deviceSkillLibrary(controlsChannel) : undefined, [controlsChannel])
   const skillVersion = useSyncExternalStore(library?.subscribe ?? noSkillUpdates, library?.snapshot ?? noSkillVersion)
-  useEffect(() => library?.watch(session, choice?.revision), [library, session, choice?.revision])
+  const [actionsOpen, setActionsOpen] = useState(false)
   const skills = useMemo(() => library?.view(session, choice?.expertId ?? "", skillChoices), [library, session, choice?.expertId, skillChoices, skillVersion])
   const skillKeys = useRef<SkillPickerKeys>(null)
   const [skillActive, setSkillActive] = useState<string>()
@@ -231,6 +231,11 @@ export function DeviceComposer({
   const query = skillsAllowed && focused && !dismissed ? slashQuery(draft, ...cursor, goalControl.available) : null
   const manage = canBrowseSkills && manageSkills
   const skillOpen = query !== null || manage
+  // 配置视图包含完整技能目录，不让它与首屏历史争用设备通道。
+  const needsSkills = skillOpen || actionsOpen
+  useEffect(() => {
+    if (needsSkills) return library?.watch(session, choice?.revision)
+  }, [library, session, choice?.revision, needsSkills])
   useEffect(() => {
     if (!skillOpen) return
     const leave = (event: Event) => {
@@ -303,6 +308,29 @@ export function DeviceComposer({
       ? dispatch
       : undefined
   const activeDispatch = queueState?.submitting ? queueState : undefined
+  const [editIssue, setEditIssue] = useState("")
+  useEffect(() => setEditIssue(""), [edit?.editId])
+  const kept = edit?.original.parts.filter(p => p.kind === "file" && !edit.removed.includes(p.file.target)) ?? []
+  function addFiles(incoming: File[]) {
+    if (!edit) return onFiles(incoming)
+    if (!incoming.length || sending || pending !== undefined || queueState?.editLocked) return
+    const limits = queueChannel?.uploads
+    if (attachmentIssue || !limits || !queueChannel.fileGrant) {
+      setEditIssue(attachmentIssue || "当前连接不能上传附件。")
+      return
+    }
+    try {
+      if (incoming.length + edit.files.length > 32) throw new Error("一次最多添加 32 个附件。")
+      const added = incoming.map(file => {
+        validateFile(file, limits)
+        return { id: crypto.randomUUID(), name: file.name, size: file.size, file }
+      })
+      setEdit({ ...edit, files: [...edit.files, ...added] })
+      setEditIssue("")
+    } catch (error) {
+      setEditIssue(error instanceof Error ? error.message : "无法添加附件。")
+    }
+  }
   const [modelBusy, setModelBusy] = useState(false)
   const inputBlocked = !!awaiting || expertSwitchPending
   const canSend = !syncing && !inputBlocked && !modelBusy && !configuring && !queueState?.editingBusy && (edit ? !!queueState?.canSaveEdit : !disabled)
@@ -570,7 +598,7 @@ export function DeviceComposer({
           if (e.dataTransfer.types.includes("Files")) {
             e.preventDefault()
             e.dataTransfer.dropEffect =
-              armed || edit || attachmentIssue || sending || pending !== undefined
+              armed || (edit && queueState?.editLocked) || attachmentIssue || sending || pending !== undefined
                 ? "none"
                 : "copy"
           }
@@ -585,7 +613,7 @@ export function DeviceComposer({
           e.preventDefault()
           dragDepth.current = 0
           setDragging(false)
-          if (!edit) onFiles(Array.from(e.dataTransfer.files))
+          addFiles(Array.from(e.dataTransfer.files))
         }}
         onSubmit={(e) => {
           e.preventDefault()
@@ -613,7 +641,7 @@ export function DeviceComposer({
             ref={picker}
             aria-label="选择附件"
             onChange={(e) => {
-              onFiles(Array.from(e.currentTarget.files ?? []))
+              addFiles(Array.from(e.currentTarget.files ?? []))
               e.currentTarget.value = ""
             }}
           />
@@ -637,7 +665,7 @@ export function DeviceComposer({
           <div className="dc-editor" data-with-header={hasEditorHeader || undefined} data-goal-armed={armed || undefined}>
             {dragging && (
               <div className="dc-file-drop" aria-hidden="true">
-                {armed ? t("noAttachments") : edit ? "编辑待发送文字时不能添加附件" : attachmentIssue || "松开以添加附件"}
+                {armed ? t("noAttachments") : attachmentIssue || "松开以添加附件"}
               </div>
             )}
             <Button
@@ -659,13 +687,28 @@ export function DeviceComposer({
               />
             </Button>
             {edit && <div className="dc-editing" role="status">
-              <span>编辑待发送消息</span>
+              <span>编辑待发送消息{edit.original.quoted ? " · 保留引用" : ""}</span>
               <Button type="button" size="icon-xs" variant="ghost" aria-label="取消编辑" title="取消编辑"
-                disabled={!queueChannel?.canWrite || sending || pending !== undefined || expertSwitchPending || queueState?.editLocked}
+                disabled={!queueState?.canCancelEdit}
                 onClick={() => queue.current?.cancel()}>
                 <HugeiconsIcon icon={Cancel01Icon} size={13} aria-hidden="true" />
               </Button>
             </div>}
+            {edit && (!!kept.length || !!edit.files.length || editIssue) && (
+              <div className="dq-quotes" aria-label="待发送消息的附件">
+                {kept.map((part, index) => part.kind === "file" && (
+                  <div key={index} className="dq-quote" title={part.file.title}>
+                    <span className="dq-quote-title flex-1">{part.file.title}</span>
+                    {edit.original.removable && <button type="button" className="dq-quote-remove"
+                      disabled={queueState?.editLocked} aria-label={"移除附件：" + part.file.title}
+                      onClick={() => setEdit({ ...edit, removed: [...edit.removed, part.file.target] })}>×</button>}
+                  </div>
+                ))}
+                {edit.files.map(f => <ComposerFile key={f.id} entry={f} disabled={!!queueState?.editLocked}
+                  onRemove={() => { setEdit({ ...edit, files: edit.files.filter(item => item !== f) }); setEditIssue("") }} />)}
+                {editIssue && <span role="alert" className="dq-quote-warning">{editIssue}</span>}
+              </div>
+            )}
             {!edit && hasEditorHeader && (
               <div className="dq-quotes" aria-label="已添加的附件与引用">
                 {files.map((f) => (
@@ -719,7 +762,7 @@ export function DeviceComposer({
                 const pasted = Array.from(e.clipboardData.files)
                 if (pasted.length) {
                   e.preventDefault()
-                  if (!edit) onFiles(pasted)
+                  addFiles(pasted)
                 }
               }}
               enterKeyHint={mobile ? "enter" : undefined}
@@ -833,6 +876,7 @@ export function DeviceComposer({
           </div>
           <div className="dw-tools">
             <ComposerTools
+              onActionsOpen={setActionsOpen}
               session={session}
               channel={controlsChannel}
               onGoal={goalControl.available && !currentGoal && !displayRunning && !running && !inputBlocked && !edit &&
@@ -860,7 +904,7 @@ export function DeviceComposer({
                     : undefined
               }
               pickFiles={
-                armed || edit || sending || pending !== undefined
+                armed || (edit && (queueState?.editLocked || attachmentIssue)) || sending || pending !== undefined
                   ? undefined
                   : (onAuthorizeFiles ??
                     (attachmentIssue

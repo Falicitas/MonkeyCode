@@ -22,7 +22,7 @@ import { DeviceReplyActivity } from "./device-reply-activity"
 import type { ComposerTranscript } from "./device-composer"
 import { DeviceQuestionCard } from "./device-question-card"
 import { DevicePermissionCard } from "./device-permission-card"
-import { ChatMessage, PendingGoalMessage } from "./device-chat-message"
+import { ChatMessage, PendingGoalMessage, HistoryReader } from "./device-chat-message"
 import type { ChatFileActions } from "./device-chat-files"
 import { QueueMessageParts, type QueueDispatch } from "./device-queue"
 import { chatTimeline, type ChatArrival } from "./device-queue-row"
@@ -43,8 +43,10 @@ import {
   mergeLatest,
   conversationFrame,
   replyActivity,
-  refreshedRead,
+  revisionReader,
+  needsStateDetails,
   type HistoryWindow,
+  type OpeningLine,
   type Message,
   type SessionSnapshot,
 } from "@/lib/device-workspace"
@@ -127,6 +129,8 @@ export function DeviceConversation({
   })
   const [synced, setSynced] = useState<DeviceChannel>(),
     [status, setStatus] = useState("")
+  const [openingPage, setOpeningPage] = useState<{ channel: DeviceChannel; lines: OpeningLine[] }>()
+  const readSignal = useRef<AbortSignal | undefined>(undefined)
   const [watching, setWatching] = useState<DeviceChannel>()
   const [queueChannel, setQueueChannel] = useState<DeviceChannel>()
   const queueRead = !!channel && queueChannel === channel
@@ -148,9 +152,12 @@ export function DeviceConversation({
   }, [interaction])
   const localPreview = newSession || !!pendingGoal || arrivals.some(a => a.optimistic)
   const preview = useMemo(() => transcripts.get(session), [transcripts, session])
-  const { live, ready, syncing, messages, awaiting, card, pendingNotice, queueSource, replyHeight } = conversationFrame({
+  const lines = openingPage && openingPage.channel === channel && !localPreview && !preview && !synced && !error ? openingPage.lines : undefined
+  const historyReader = useMemo(() => channel && synced === channel ? { channel, session } : null, [channel, synced, session])
+  const { live, ready: historyReady, syncing, messages, awaiting, card, pendingNotice, queueSource, replyHeight } = conversationFrame({
     channel, synced, watching, queueRead, received, preview, localPreview, error, interaction, reported,
   })
+  const ready = historyReady || !!lines
   const [revealed, setRevealed] = useState(localPreview)
   const opening = !!channel && !revealed
   const composerPending = opening || (syncing && !localPreview)
@@ -246,6 +253,7 @@ export function DeviceConversation({
     if (!channel) return
     const current = ++generation.current
     const controller = new AbortController()
+    readSignal.current = controller.signal
     let subscribed = false
     let execution: string | undefined
     function applyState(state: ReturnType<typeof fields.snapshot>) {
@@ -257,7 +265,15 @@ export function DeviceConversation({
       setActivityExecutionId(execution)
     }
     const feed = transcriptFeed()
-    const reader = refreshedRead(
+    const details = revisionReader(
+      () => channel.stateDetails(session, controller.signal),
+      value => {
+        const updated = tasks.notice("_monkeyai/session/state", value)
+        if (updated) onPatch(channel, session, updated)
+      },
+      () => reader.schedule(undefined, true)
+    )
+    const reader = revisionReader(
       async () => {
         feed.reading()
         fields.reading()
@@ -272,14 +288,17 @@ export function DeviceConversation({
           channel,
           session,
           tailIds.current,
-          controller.signal
+          controller.signal,
+          lines => { if (!controller.signal.aborted) setOpeningPage({ channel, lines }) }
         )
       },
       (page) => {
         remember()
         const later = feed.snapshot(page.eventSeq)
+        details.cover(page.eventSeq)
         setHistory(previous => later.reduce(appendTranscriptChunk, mergeLatest(previous, page)))
         tailIds.current = page.tailIds
+        setOpeningPage(undefined)
         if (!busy.current) setLoadingOlder(false)
         setSynced(channel)
         const state = fields.snapshot(page.sessionFields, page.eventSeq ?? -1)
@@ -309,7 +328,12 @@ export function DeviceConversation({
           onReady(channel, session, { ...state, ...tasks.current, eventSeq: patch.eventSeq as number }, state.updatedAt)
         }
       }, method === "session/update" && !!updated)
-      if (refresh) reader.schedule()
+      if (refresh) {
+        const gap = method === "_monkeyai/session/history_changed" && !params.queueMessageId
+        reader.schedule(params.eventSeq, gap)
+      } else if (method === "_monkeyai/session/state" && needsStateDetails(params)) {
+        details.schedule(params.eventSeq, true)
+      }
     })
     refreshHistory.current = reader.schedule
     void reader.run()
@@ -324,6 +348,7 @@ export function DeviceConversation({
       controller.abort()
       busy.current = false
       reader.stop()
+      details.stop()
       off()
     }
   }, [channel, session, revision, onReady, onPatch, tasks, fields, remember])
@@ -360,9 +385,9 @@ export function DeviceConversation({
     busy.current = true
     setLoadingOlder(true)
     try {
-      const page = await readHistory(channel, session, older)
+      const page = await readHistory(channel, session, older, readSignal.current)
       if (current !== generation.current) return
-      // 首屏不足一屏时自动补页仍要贴底，只有主动查看更早消息才脱离。
+      // 短会话也可手动上翻，不强制跳回底部。
       if (manual) bottom.release()
       remember()
       setHistory((prior) =>
@@ -391,13 +416,10 @@ export function DeviceConversation({
   useEffect(() => {
     const el = timeline.current,
       target = sentinel.current
-    if (!el || !target || !live || olderError || opening) return
+    if (!el || !target || !live || olderError || opening || !away) return
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (
-          entry.isIntersecting &&
-          (!bottom.pinned || el.scrollHeight <= el.clientHeight)
-        )
+        if (entry.isIntersecting && !bottom.pinned && el.scrollHeight > el.clientHeight)
           void earlier()
       },
       { root: el, rootMargin: "240px 0px 0px" }
@@ -470,9 +492,6 @@ export function DeviceConversation({
               <Button
                 size="sm"
                 variant="ghost"
-                className={
-                  olderError || loadingOlder ? "" : "sr-only focus:not-sr-only"
-                }
                 disabled={!live || loadingOlder}
                 onClick={() => void earlier(true)}
               >
@@ -503,7 +522,14 @@ export function DeviceConversation({
               {synced ? "这条会话还没有可显示的消息。" : "连接后读取会话。"}
             </p>
           )}
-          {rows.map(({ key, message: m, preview, queueId }, i) => {
+          {lines && <p role="status" className="text-center text-xs text-muted-foreground">正在加载完整会话，以下为预览</p>}
+          {lines?.map((line, i) => (
+            <div key={i} className="dc-message" data-role={line.role}>
+              <div className={line.role === "user" ? "dc-user-bubble" : "dc-markdown"} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{line.text}</div>
+            </div>
+          ))}
+          <HistoryReader.Provider value={historyReader}>
+          {!lines && rows.map(({ key, message: m, preview, queueId }, i) => {
             const inSlot = !!queueId && queueId === queue?.submittingId
             const stage = inSlot && inputStage
             const isPending = !!preview || (!m.steer && !!queueId && submittingIds.has(queueId))
@@ -540,6 +566,7 @@ export function DeviceConversation({
               </Fragment>
             )
           })}
+          </HistoryReader.Provider>
           {synced && !live && (
             <p role="status" className="dc-footer">
               {channel ? "正在同步会话…" : "连接已断开，显示上次同步的记录。"}
@@ -595,7 +622,7 @@ export function DeviceConversation({
         ref={reply}
         className="dw-reply"
         data-revealed={channel ? revealed : undefined}
-        data-preview={!!preview && composerPending || undefined}
+        data-preview={(!!preview || !!lines) && composerPending || undefined}
         style={replyHeight ? { minHeight: `min(${replyHeight}px, 100%)` } : undefined}
         inert={!session || composerPending}
       >

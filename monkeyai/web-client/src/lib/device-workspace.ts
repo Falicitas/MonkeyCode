@@ -65,8 +65,10 @@ export type ChatPart =
       input?: unknown
       output?: string
       truncated: boolean
+      deferredDetail?: boolean
     }
 export type Message = {
+  deferredSteps?: number
   queueMessageId?: string
   turnId?: string
   delivered?: ChatFile[]
@@ -203,7 +205,7 @@ export function traceToolState(part: ToolPart, children: ToolPart[], live: boole
   const failures = grouped && part.status === "completed"
     ? children.filter(child => child.status === "failed").length : 0
   const status = shown.status === "failed" || failures > 0 ? "failed" : part.status
-  const expandable = grouped || shown.input !== undefined || shown.output !== undefined
+  const expandable = grouped || !!shown.deferredDetail || shown.input !== undefined || shown.output !== undefined
 
   let notice = ""
   if (status === "failed") notice = failures ? failures + " 项失败" : "失败"
@@ -349,12 +351,30 @@ export async function directory(ch: DeviceChannel) {
   })
   return { projects, sessions }
 }
+export type OpeningLine = Pick<Message, "role" | "text">
+
 export async function readHistory(
   ch: DeviceChannel,
   id: string,
-  cursor?: string
+  cursor?: string,
+  signal?: AbortSignal,
+  onPreview?: (lines: OpeningLine[]) => void,
+  refresh = false
 ): Promise<HistoryPage> {
-  const page = await ch.history(id, cursor)
+  const reading = cursor || refresh ? "page" : onPreview ? "open" : "tail"
+  let page = await ch.history(id, cursor, { reading, signal })
+  signal?.throwIfAborted()
+  if (onPreview && reading === "open" && record(page) && record(page.session) && page.session.id === id && Array.isArray(page.readingPreview)) {
+    // 预览可能截断正文，不能作为真实消息参与引用、已读、队列和增量合并。
+    const lines = page.readingPreview.flatMap((line): OpeningLine[] => {
+      if (!record(line) || (line.role !== "assistant" && line.role !== "user") || typeof line.text !== "string") return []
+      return [{ role: line.role, text: line.text }]
+    })
+    if (lines.length) onPreview(lines)
+    signal?.throwIfAborted()
+    page = await ch.history(id, undefined, { reading: "tail", signal })
+    signal?.throwIfAborted()
+  }
   if (
     !record(page) ||
     !record(page.session) ||
@@ -374,6 +394,23 @@ export async function readHistory(
     sessionFields: page.session,
     ...projectSession(page.session, page.eventSeq),
   }
+}
+
+export type HistoryScope = { channel: DeviceChannel; session: string }
+export type HistoryResult<T> = { reader: HistoryScope; id: string; value: T | null }
+
+// 断线后同一条消息可能继续挂载；新连接首次渲染不能复用旧详情或旧错误。
+export function currentHistoryResult<T>(result: HistoryResult<T> | undefined, reader: HistoryScope | null, id: string) {
+  return result && result.reader === reader && result.id === id ? result.value : undefined
+}
+
+export async function readSteps(ch: DeviceChannel, id: string, messageId: string, signal: AbortSignal) {
+  const page = await ch.history(id, undefined, { messageId, signal })
+  signal.throwIfAborted()
+  if (!record(page) || !record(page.session) || page.session.id !== id || !Array.isArray(page.messages)) throw new Error("执行过程无效。")
+  const message = page.messages.find(m => record(m) && m.id === messageId && m.role === "assistant")
+  if (!message || message.deferredSteps) throw new Error("执行过程不可用。")
+  return projectMessage(id, message, record(page.toolCalls) ? page.toolCalls : {}).parts
 }
 
 function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, byTurn?: ReturnType<typeof deliveredFiles>): Message {
@@ -401,6 +438,7 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
         input: tool.input,
         output: typeof tool.output === "string" ? tool.output : undefined,
         truncated: tool.outputTruncated === true,
+        ...(tool.deferredDetail === true ? { deferredDetail: true } : {}),
       })
     } else if (type === "error")
       parts.push({
@@ -453,6 +491,7 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
         : undefined,
     id: str(m.id),
     role: m.role,
+    ...(m.role === "assistant" && typeof m.deferredSteps === "number" && m.deferredSteps > 0 ? { deferredSteps: m.deferredSteps } : {}),
     queueMessageId: str(m.queueMessageId) || undefined,
     parts,
     // 气泡正文混有文件名，展示用的引用也不是原始选段。重发只能从这条插话的快照还原。
@@ -492,18 +531,20 @@ export async function readJoinedHistory(
   ch: DeviceChannel,
   id: string,
   known: ReadonlySet<string> | undefined,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onPreview?: (lines: OpeningLine[]) => void
 ) {
-  const latest = await readHistory(ch, id)
+  // 刷新/重连需要和旧窗口相交，不能只取最近两轮；真正断层仍按游标补齐。
+  const latest = await readHistory(ch, id, undefined, signal, onPreview, !!known)
   let page = latest
   const pages = [latest.messages],
     seen = new Set<string>()
-  while (known && page.older && !page.messages.some((m) => known.has(m.id))) {
+  while (known?.size && page.older && !page.messages.some((m) => known.has(m.id))) {
     if (signal.aborted) throw new DOMException("读取已取消", "AbortError")
     if (seen.has(page.older))
       throw new Error("设备重复返回同一个历史游标，未能补齐消息。")
     seen.add(page.older)
-    page = await readHistory(ch, id, page.older)
+    page = await readHistory(ch, id, page.older, signal)
     pages.push(page.messages)
   }
   const messages =
@@ -549,8 +590,8 @@ export function conversationFrame({
     live,
     syncing,
     queueSource: watching === channel ? channel : undefined,
-    // 首发立即可见；缓存可先读。只有无预览的首屏需要等输入区完成排版。
-    ready: !!(localPreview || preview || error || (synced && queueRead)),
+    // 队列仍约束输入区，不阻塞已经到达的历史正文。
+    ready: !!(localPreview || preview || error || synced),
     messages: !synced && !error && preview ? preview.messages : received,
     replyHeight: syncing ? preview?.replyHeight : undefined,
     awaiting: interaction?.kind ?? reported,
@@ -583,7 +624,15 @@ export function queueOnlyNotice(params: Record<string, unknown>) {
   return !!(params.queue || params.queueChanged) && !params.finish && !params.stateDeferred && !Object.keys(params.state ?? {}).length
 }
 export function needsHistoryForState(params: Record<string, unknown>) {
-  return !!params.finish || !!params.stateDeferred || !record(params.state) || !Number.isSafeInteger(params.eventSeq)
+  return !!params.finish || !record(params.state) || !Number.isSafeInteger(params.eventSeq) || Number(params.eventSeq) < 0
+}
+
+// 延迟的文件、资源等不参与会话正文展示。任务摘要保留即时状态，详情另补。
+export function needsStateDetails(params: Record<string, unknown>) {
+  if (needsHistoryForState(params) || !Array.isArray(params.stateDeferred)) return false
+  const summary = params.taskSummary
+  return params.stateDeferred.includes("plan") || (params.stateDeferred.includes("tasks") &&
+    !(record(summary) && summary.agentsRunning === false && summary.processesRunning === false))
 }
 
 export function inlineSessionFields(params: Record<string, unknown>) {
@@ -932,6 +981,85 @@ export async function queueReceipt(
     return r.state
   throw new Error("设备返回了无效的提交状态。")
 }
+// 超限通知只有修订号。等短暂空闲再补，连续到达也不能无限推迟；结束通知优先。
+const gapQuietMs = 1000, maxGapWaitMs = 5000
+const revisionRetryMs = [1000, 2000]
+export function revisionReader<T extends { eventSeq?: number }>(
+  read: () => Promise<T>, apply: (value: T) => void, error: (e: unknown) => void
+) {
+  let active = true, loading = false, forced = false, urgent = false
+  let covered = -1, wanted = -1, attempts = 0
+  let gapDeadline = 0, retryAt = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function plan() {
+    if (!active || loading || (!forced && wanted <= covered)) return
+    if (timer !== undefined && (urgent || retryAt)) return
+    const now = Date.now()
+    if (!gapDeadline) gapDeadline = now + maxGapWaitMs
+    clearTimeout(timer)
+    const delay = retryAt ? retryAt - now : urgent ? 300 : Math.min(gapQuietMs, gapDeadline - now)
+    timer = setTimeout(run, Math.max(0, delay))
+  }
+  function cover(seq?: number) {
+    if (seq !== undefined && Number.isSafeInteger(seq)) covered = Math.max(covered, seq)
+    if (wanted <= covered && !forced) {
+      clearTimeout(timer)
+      timer = undefined
+      urgent = false
+      attempts = gapDeadline = retryAt = 0
+    }
+  }
+  async function run() {
+    if (!active || loading) return
+    clearTimeout(timer)
+    timer = undefined
+    loading = true
+    const minimum = wanted
+    gapDeadline = retryAt = 0
+    forced = urgent = false
+    wanted = -1
+    try {
+      const value = await read()
+      if (!active) return
+      if (value.eventSeq !== undefined && value.eventSeq < Math.max(covered, minimum)) {
+        if (covered < minimum) throw new Error("设备返回的会话版本较旧，请重试同步。")
+        return
+      }
+      attempts = 0
+      apply(value)
+      cover(value.eventSeq)
+    } catch (e) {
+      if (!active || (minimum >= 0 && covered >= minimum)) return
+      // 合并在途通知并保留最低修订。首读、取消、明确拒绝和已退避过的 429 不再叠加重试。
+      if (minimum >= 0 && attempts < revisionRetryMs.length && !(e instanceof Error && e.name === "AbortError") &&
+        !(e && typeof e === "object" && "retryable" in e && e.retryable === false)) {
+        wanted = Math.max(wanted, minimum)
+        retryAt = Date.now() + revisionRetryMs[attempts++]
+      } else {
+        attempts = 0
+        error(e)
+      }
+    } finally {
+      loading = false
+      plan()
+    }
+  }
+  function schedule(seq?: unknown, gap = false) {
+    if (typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0) {
+      if (seq <= covered || (gap && seq <= wanted)) return
+      wanted = Math.max(wanted, seq)
+    } else forced = true
+    if (!gap && (!urgent || retryAt)) {
+      urgent = true
+      retryAt = 0
+      clearTimeout(timer)
+      timer = undefined
+    }
+    plan()
+  }
+  return { schedule, run, cover, stop() { active = false; clearTimeout(timer) } }
+}
+
 // 一批连续通知只触发一次读取；读取中又有变化时，完成后再取最新快照。
 export function refreshedRead<T>(
   read: () => Promise<T>,
