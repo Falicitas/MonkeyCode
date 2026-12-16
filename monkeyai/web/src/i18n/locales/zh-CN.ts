@@ -3153,8 +3153,8 @@ export const zhCN = {
       ldap: {
         plaintextHint: "关闭 StartTLS 时，服务账号密码和成员登录密码均以明文传输。仅在受信任的隔离网络中使用。",
         title: "企业目录认证（LDAP）",
-        description: "允许成员使用企业目录账号登录。",
-        account: "企业目录账号",
+        description: "允许成员使用域账号登录。",
+        account: "域账号",
         login: "目录登录名",
         configHint: "使用只读服务账号查找样例用户；测试连接不会创建成员。",
         template: "目录模板",

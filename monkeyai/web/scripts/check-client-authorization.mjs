@@ -17,6 +17,7 @@ try {
     "expired",
     "branding-empty",
     "branding-error",
+    "broken-logo",
     "avatar",
     "broken-avatar",
     "blank-avatar",
@@ -50,6 +51,8 @@ try {
           ? "http://localhost:54323/oauth/callback"
           : "http://127.0.0.1:54321/oauth/callback"
     const loggedOut = scenario.startsWith("logged-out")
+    const customLogo =
+      loggedOut || scenario.endsWith("avatar") ? "/logo-light.png" : ""
     const providers =
       scenario.startsWith("logged-out-sso") || switching
         ? [
@@ -123,6 +126,8 @@ try {
           if (scenario === "branding-error")
             return json({ error: { message: "模拟品牌配置加载失败" } }, 503)
           return json({
+            logo_url:
+              scenario === "broken-logo" ? "/logo-missing.png" : customLogo,
             product_name:
               scenario === "branding-empty" ? " \t " : " 团队 AI 办公 ",
             workspace_name:
@@ -166,6 +171,7 @@ try {
         if (p.endsWith("/methods"))
           return json({
             password_enabled: scenario !== "logged-out-sso-only",
+            ldap_enabled: scenario === "logged-out",
             email_code_enabled: false,
             email_code_auto_registration_enabled: false,
           })
@@ -219,7 +225,7 @@ try {
           contentType: "image/webp",
           body: await readFile(path.join(dist, "monkeyai-logo.webp")),
         })
-      if (p === "/avatar-missing.webp")
+      if (p === "/avatar-missing.webp" || p === "/logo-missing.png")
         return route.fulfill({ status: 404, body: "" })
       const requested = path.resolve(dist, `.${p}`)
       const exists =
@@ -257,7 +263,7 @@ try {
     const expectedImage =
       scenario === "avatar"
         ? "http://auth.test/avatar-valid.webp"
-        : "/monkeyai-logo.webp"
+        : customLogo || "/monkeyai-logo.webp"
     await page.waitForFunction((src) => {
       const image = document.querySelector('[data-slot="card-header"] img')
       return (
@@ -448,7 +454,10 @@ try {
           () => document.documentElement.scrollWidth <= innerWidth
         )
       )
-      if (providers.length > 0) {
+      if (scenario === "logged-out") {
+        await page.getByRole("tab", { name: "域账号", exact: true }).click()
+        await page.getByLabel("目录登录名").waitFor()
+      } else if (providers.length > 0) {
         const layout = await page.evaluate(() => {
           const button = document.querySelector('button[title="企业统一登录"]')
           const form = document.querySelector("form")
@@ -519,6 +528,10 @@ try {
           )
         )
         assert.ok((await page.textContent("body")).includes(user.email))
+        assert.equal(
+          await page.locator('[data-slot="card-header"] img').getAttribute("src"),
+          customLogo
+        )
         assert.equal(completions, 0, "logging in must still require approval")
       }
     } else {

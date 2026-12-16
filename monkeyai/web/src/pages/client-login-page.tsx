@@ -9,6 +9,7 @@ import { Trans, useTranslation } from "react-i18next"
 import { LocalizedError, translateMessage, uiError, type UiMessage } from "@/lib/ui-message"
 import { useSearchParams } from "react-router-dom"
 
+import { BrandLogo } from "@/components/brand-logo"
 import { EmailAuthForm } from "@/components/email-auth-form"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -32,6 +33,7 @@ import {
 import { Field, FieldGroup } from "@/components/ui/field"
 import { Marker, MarkerContent } from "@/components/ui/marker"
 import { useAuth } from "@/hooks/use-auth"
+import { useBranding } from "@/hooks/use-branding"
 import { api } from "@/lib/api"
 import type { AuthUser } from "@/lib/auth-context"
 import { isLocalRedirect, isSafeClientLaunchURL } from "@/lib/client-callback"
@@ -65,6 +67,8 @@ const callbackErrorMessages: Record<string, string> = {
 export function ClientLoginPage() {
   const { t, i18n } = useTranslation()
   const { logout } = useAuth()
+  const { branding } = useBranding()
+  const { product_name: productName, workspace_name: workspaceName } = branding
   const errorMessages: Record<string, string> = {
     ...callbackErrorMessages,
     seats_exceeded: "login.seatsExceeded",
@@ -74,8 +78,6 @@ export function ClientLoginPage() {
   const requestId = search.get("request_id") ?? ""
   const callbackError = search.get("error") ?? ""
   const [request, setRequest] = useState<ClientRequest | null>(null)
-  const [productName, setProductName] = useState("MonkeyAI")
-  const [workspaceName, setWorkspaceName] = useState("Monkey AI")
   const [hasEmailLogin, setHasEmailLogin] = useState(false)
   const [oauthSubmitting, setOauthSubmitting] = useState("")
   const [failedAvatarURL, setFailedAvatarURL] = useState("")
@@ -96,21 +98,6 @@ export function ClientLoginPage() {
     : callbackError
       ? t(errorMessages[callbackError] ?? "authUi.loginFailed")
       : translateMessage(t, error)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    api<{ product_name: string; workspace_name: string }>(
-      "/api/auth/v1/branding",
-      { signal: controller.signal }
-    )
-      .then(({ product_name, workspace_name }) => {
-        if (controller.signal.aborted) return
-        setProductName(product_name.trim() || "MonkeyAI")
-        setWorkspaceName(workspace_name.trim() || "Monkey AI")
-      })
-      .catch(() => undefined)
-    return () => controller.abort()
-  }, [])
 
   useEffect(() => {
     if (!requestId) return
@@ -212,17 +199,24 @@ export function ClientLoginPage() {
       <Card className="relative w-full max-w-md gap-6 border-border/80 bg-card/95 py-6 shadow-2xl shadow-black/5 backdrop-blur">
         <CardHeader className="items-center px-8 text-center">
           <div className="mx-auto mb-5 flex max-w-full items-center justify-center gap-3">
-            <img
-              key={avatarURL}
-              src={avatarSrc || "/monkeyai-logo.webp"}
-              alt={avatarSrc ? request?.user?.name || t("authUi.userAvatar") : productName}
-              width={48}
-              height={48}
-              className="size-12 shrink-0 rounded-md object-cover"
-              onError={
-                avatarSrc ? () => setFailedAvatarURL(avatarSrc) : undefined
-              }
-            />
+            {avatarSrc ? (
+              <img
+                key={avatarSrc}
+                src={avatarSrc}
+                alt={request?.user?.name || t("authUi.userAvatar")}
+                width={48}
+                height={48}
+                className="size-12 shrink-0 rounded-md object-cover"
+                onError={() => setFailedAvatarURL(avatarSrc)}
+              />
+            ) : (
+              <BrandLogo
+                alt={productName}
+                width={48}
+                height={48}
+                className="size-12 shrink-0 rounded-md object-contain"
+              />
+            )}
           </div>
           <CardDescription className="text-base text-foreground">
             {launchURL ? (
