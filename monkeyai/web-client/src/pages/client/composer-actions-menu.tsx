@@ -31,12 +31,14 @@ export function ComposerActionsMenu({
   onGoal,
   skillPanel,
   skillCount,
+  onActionsOpen,
   fileHint,
 }: {
   pickFiles?: () => void
   onGoal?: () => void
   skillPanel?: (close: () => void) => ReactNode
   skillCount?: number
+  onActionsOpen: (open: boolean) => void
   fileHint?: string
 }) {
   const markdown = useUserMarkdown()
@@ -44,9 +46,9 @@ export function ComposerActionsMenu({
   const [open, setOpen] = useState(false), [skills, setSkills] = useState(false)
   const compact = useIsMobile(), trigger = useRef<HTMLDivElement>(null)
   const handoff = useRef(false)
-  function close() { handoff.current = true; setSkills(false); setOpen(false) }
+  function close() { handoff.current = true; setSkills(false); setOpen(false); onActionsOpen(false) }
   return (
-    <DropdownMenu modal={false} open={open} onOpenChange={v => { setOpen(v); if (v) handoff.current = false; else setSkills(false) }}>
+    <DropdownMenu modal={false} open={open} onOpenChange={v => { setOpen(v); onActionsOpen(v); if (v) handoff.current = false; else setSkills(false) }}>
       <Tooltip>
         <TooltipTrigger
           render={

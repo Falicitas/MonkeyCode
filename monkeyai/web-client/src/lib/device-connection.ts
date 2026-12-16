@@ -20,6 +20,24 @@ export class DeviceConnectionError extends Error {
 }
 
 export type ConnectionPhase = "connecting" | "connected" | "failed"
+
+class BusyRead extends Error {
+  readonly retryable = false // 已在会话请求层处理退避。
+  readonly retryAfter: number
+  constructor(message: string, delay: number) { super(message); this.retryAfter = delay }
+}
+
+function retryAfter(signal: AbortSignal, delay: number) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel)
+      resolve()
+    }, delay)
+    function cancel() { clearTimeout(timer); reject(signal.reason) }
+    signal.addEventListener("abort", cancel, { once: true })
+  })
+}
 export type ConnectionStatus = {
   phase: ConnectionPhase
   detail: string
@@ -169,12 +187,18 @@ export interface DeviceChannel {
     file: File,
     progress: (offset: number) => void
   ): Promise<UploadedFile>
-  queue(sessionId: string): Promise<unknown>
+  queue(sessionId: string, signal?: AbortSignal): Promise<unknown>
+  stateDetails(sessionId: string, signal: AbortSignal): Promise<{ eventSeq: number; state: Record<string, unknown> }>
   canBrowseFolders: boolean
   download?(sessionId: string, path: string, maxBytes?: number): Promise<Blob>
   canCreateFolders: boolean
   request(method: string, params?: Record<string, unknown>, readSignal?: AbortSignal): Promise<unknown>
-  history(sessionId: string, cursor?: string): Promise<unknown>
+  history(sessionId: string, cursor?: string, options?: {
+    reading?: "open" | "tail" | "page"
+    messageId?: string
+    signal?: AbortSignal
+  }): Promise<unknown>
+  toolDetail(sessionId: string, toolCallId: string, signal: AbortSignal): Promise<{ input?: unknown; output?: string }>
   listen(listener: SessionListener): () => void
 }
 
@@ -289,6 +313,20 @@ export function connectWorkspaceDevice(
       }
     )
     const body = await response.json().catch(() => null)
+    readSignal.throwIfAborted()
+    if (route === "session") {
+      const subject = method === "_monkeyai/session/queue" ? "待发送队列" : "会话内容"
+      if (response.status === 429 || body?.error?.data?.reason === "session_read_busy") {
+        const seconds = Number(response.headers.get("Retry-After"))
+        throw new BusyRead("设备繁忙，暂时无法同步" + subject + "，请稍后重试。", Number.isFinite(seconds) ? seconds * 1000 : 0)
+      }
+      if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+        const message = response.status === 403 ? "会话读取未获许可。请检查设备授权，以及服务端是否允许当前工作台来源。"
+          : response.status === 413 ? subject + "过大，设备无法一次返回。"
+          : "设备无法读取" + subject + "，请刷新后重试。"
+        throw Object.assign(new Error(message), { retryable: false })
+      }
+    }
     if (response.status === 403)
       throw new Error(route === "config" ? "未获准读取设备技能，请检查设备资源管理授权。" : "会话读取未获许可。请检查设备授权，以及服务端是否允许当前工作台来源。")
     if (route === "interaction" && ["interaction_not_found", "already_resolved"].includes(body?.error?.code))
@@ -296,10 +334,33 @@ export function connectWorkspaceDevice(
     if (!response.ok || body?.error)
       throw new Error(body?.error?.message || (route === "config" ? "无法读取设备技能目录，请刷新后重试。" : route === "interaction" ? "未能读取交互请求。" : "无法读取会话消息。"))
     if (body?.target?.machineId !== machine || body.target.userId !== user)
-      throw new Error("设备返回的会话与当前目标不符。")
+      throw Object.assign(new Error("设备返回的会话与当前目标不符。"), { retryable: false })
     if (route === "session" && channel.historyFiles && typeof body.target.serverId === "string")
       channel.historyFiles.serverId = body.target.serverId
     return body.result
+  }
+  // 读取只属于当前视图：切换会话和底层通道关闭都应终止传输。
+  async function readSession(method: string, params: Record<string, unknown>, caller?: AbortSignal) {
+    signal.throwIfAborted()
+    caller?.throwIfAborted()
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    signal.addEventListener("abort", abort, { once: true })
+    caller?.addEventListener("abort", abort, { once: true })
+    try {
+      // 仅限只读请求。发送、编辑等操作不能因回执丢失而重放。
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await readDevice("session", method, params, controller.signal)
+        } catch (err) {
+          if (!(err instanceof BusyRead) || attempt >= 3 || err.retryAfter > 30_000) throw err
+          await retryAfter(controller.signal, Math.max(err.retryAfter, 1000 * 2 ** attempt))
+        }
+      }
+    } finally {
+      signal.removeEventListener("abort", abort)
+      caller?.removeEventListener("abort", abort)
+    }
   }
   const interactions = createDeviceInteractions({
     read: (reference, readSignal) => readDevice("interaction", "_monkeyai/session/interaction/get", reference, readSignal),
@@ -445,20 +506,35 @@ export function connectWorkspaceDevice(
         listeners.delete(fn)
       }
     },
-    queue(sessionId) {
-      return readDevice("session", "_monkeyai/session/queue", {
+    async stateDetails(sessionId, readSignal) {
+      const result = await readSession("_monkeyai/session/state/get", { sessionId }, readSignal)
+      if (result?.sessionId !== sessionId || !Number.isSafeInteger(result.eventSeq) || !isRecord(result.state))
+        throw new Error("设备返回的会话状态无效。")
+      return { eventSeq: result.eventSeq as number, state: result.state }
+    },
+    queue(sessionId, readSignal) {
+      return readSession("_monkeyai/session/queue", {
         sessionId,
         action: "get",
-      })
+      }, readSignal)
     },
-    async history(sessionId, cursor) {
-      const page = await readDevice("session", "_monkeyai/session/messages", {
+    async toolDetail(sessionId, toolCallId, readSignal) {
+      const detail = await readSession("_monkeyai/session/tool_output", {
+        sessionId, toolCallId, _meta: { reading: "detail" },
+      }, readSignal)
+      if (typeof detail?.output !== "string") throw new Error("工具详情无效。")
+      return { input: detail.input, output: detail.hasOutput === false ? undefined : detail.output }
+    },
+    async history(sessionId, cursor, options = {}) {
+      const { messageId, reading = cursor ? "page" : "tail" } = options
+      const page = await readSession("_monkeyai/session/messages", {
         sessionId,
-        limit: 30,
-        ...(cursor ? { cursor, direction: "older" } : {}),
-      })
+        limit: messageId ? 2 : 20,
+        _meta: { reading: messageId ? "steps" : reading },
+        ...(messageId ? { messageId } : cursor ? { cursor, direction: "older" } : {}),
+      }, options.signal)
       if (page?.session?.id !== sessionId)
-        throw new Error("设备返回的会话与当前目标不符。")
+        throw Object.assign(new Error("设备返回的会话与当前目标不符。"), { retryable: false })
       return page
     },
   }

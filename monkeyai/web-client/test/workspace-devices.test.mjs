@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import test from "node:test"
 import { connectWorkspaceDevice } from "../src/lib/device-connection.ts"
+import { readHistory, readJoinedHistory, readSteps, traceToolState, revisionReader, transcriptFeed,
+  dispatchHistoryNotice, needsStateDetails, mergeLatest, appendTranscriptChunk } from "../src/lib/device-workspace.ts"
 import { isSafeClientLaunchURL } from "../src/lib/client-callback.ts"
 import {
   beginDeviceAuthorization,
@@ -182,13 +184,277 @@ async function connectedDevice(t, responses, lifetime = 900) {
     return Response.json({ machine_id: machine, connection_id: machine, ticket: "fixture", scopes: body.scopes,
       protocol: { acp: 1, runtime_api: 1 }, http_base: origin + "/api/v1/endpoints/" + machine + "/proxy/", expires_in: lifetime })
   })
-  const stop = connectWorkspaceDevice("alice", machine, grant, state => states.push(state))
+  let channel
+  const stop = connectWorkspaceDevice("alice", machine, grant, (state, ch) => {
+    states.push(state)
+    if (ch) channel = ch
+  })
   t.after(stop)
   async function advance(ms) { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
   await advance(0)
   assert.equal(states.at(-1).phase, "connected")
-  return { advance, sockets, states, requests, stop, machine }
+  return { advance, sockets, states, requests, stop, machine, channel }
 }
+
+async function sessionReader(t, respond) {
+  const { channel, machine, stop } = await connectedDevice(t, [200])
+  const calls = []
+  fetch.mock.mockImplementation(async (url, init) => {
+    assert.equal(url, "/api/v1/endpoints/" + machine + "/proxy/read/session")
+    const body = JSON.parse(init.body)
+    calls.push(body)
+    const result = await respond(body.params, init.signal)
+    return Response.json({ target: { userId: "alice", machineId: machine }, result })
+  })
+  return { channel, calls, stop }
+}
+
+test("超限补读遇连续通知最多合并 5 秒，空闲 1 秒就补，结束通知不等冷却", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 })
+  const applied = []
+  let seq = 0
+  const reader = revisionReader(async () => ({ eventSeq: seq }), page => applied.push(page.eventSeq), assert.fail)
+  const tick = async ms => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
+  for (let i = 0; i < 10; i++) { reader.schedule(++seq, true); await tick(500) }
+  assert.deepEqual(applied, [10])
+  reader.schedule(++seq, true); await tick(1000)
+  assert.deepEqual(applied, [10, 11])
+  reader.schedule(++seq, true); reader.schedule(++seq); await tick(300)
+  assert.deepEqual(applied, [10, 11, 13])
+  reader.stop()
+})
+
+test("最后一条通知补读失败后自动追赶，旧快照不能满足修订下限", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 })
+  const applied = [], errors = []
+  let count = 0
+  const reader = revisionReader(async () => {
+    if (++count === 1) throw new TypeError("网络中断")
+    return { eventSeq: count === 2 ? 19 : 20 }
+  }, page => applied.push(page.eventSeq), e => errors.push(e))
+  const tick = async ms => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
+  reader.schedule(20); await tick(300); await tick(999)
+  assert.equal(count, 1)
+  await tick(1); await tick(1999)
+  assert.equal(count, 2); assert.deepEqual(applied, [])
+  await tick(1); await tick(30000)
+  assert.deepEqual(applied, [20]); assert.deepEqual(errors, [])
+  assert.equal(count, 3)
+  reader.stop()
+})
+
+test("补读退避可取消、被新快照覆盖或耗尽；明确拒绝不叠加重试", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100000 })
+  const tick = async ms => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
+  for (const mode of ["stop", "cover", "exhaust", "denied"]) {
+    let count = 0, errors = 0
+    const reader = revisionReader(async () => {
+      count++
+      throw Object.assign(new Error("读取失败"), { retryable: mode !== "denied" })
+    }, assert.fail, () => errors++)
+    reader.schedule(20); await tick(300)
+    if (mode === "stop") reader.stop()
+    if (mode === "cover") reader.cover(20)
+    for (const ms of [1000, 2000, 10000]) await tick(ms)
+    assert.equal(count, mode === "exhaust" ? 3 : 1, mode)
+    assert.equal(errors, ["stop", "cover"].includes(mode) ? 0 : 1, mode)
+    reader.stop()
+  }
+})
+
+test("长短轮次回放：10 次工具调用，首读后按增量渲染，超限缺口合并且结束校准", async t => {
+  let seq = 0, tools = [], pending = false
+  const { channel, calls } = await sessionReader(t, () => ({ session: { id: "s" }, eventSeq: seq,
+    messages: [{ id: "a", role: "assistant", parts: tools.map(toolCallId => ({ type: "tool_call", toolCallId })) }],
+    toolCalls: Object.fromEntries(tools.map(id => [id, { status: "completed", deferredDetail: true }])) }))
+  const advance = async ms => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
+  for (const large of [false, true]) {
+    const feed = transcriptFeed(), signal = new AbortController().signal
+    let known, view = { messages: [], older: null }
+    tools = []; calls.length = 0
+    const reader = revisionReader(() => {
+      feed.reading()
+      return readJoinedHistory(channel, "s", known, signal, () => assert.fail())
+    }, page => {
+      known = page.tailIds
+      view = feed.snapshot(page.eventSeq).reduce(appendTranscriptChunk, mergeLatest(view, page))
+    }, err => { pending = err })
+    function emit(method, fields) {
+      const p = { sessionId: "s", ...fields }
+      if (dispatchHistoryNotice(method, p, "s", feed, c => { view = appendTranscriptChunk(view, c) }, () => {}, false))
+        reader.schedule(p.eventSeq, method === "_monkeyai/session/history_changed")
+    }
+    await reader.run()
+    for (let i = 0; i < 10; i++) {
+      const id = "t" + i
+      const update = status => emit("session/update", { _meta: { messageId: "a", eventSeq: ++seq, updateIndex: 0 },
+        update: { sessionUpdate: "tool_call_update", status, toolCallId: id } })
+      update("in_progress")
+      assert.equal(view.messages[0].parts.at(-1).status, "in_progress")
+      tools.push(id)
+      if (large) {
+        emit("_monkeyai/session/history_changed", { eventSeq: ++seq })
+        const state = { eventSeq: ++seq, state: {}, stateDeferred: ["files", "taskSubjects"] }
+        assert.equal(needsStateDetails(state), false)
+        emit("_monkeyai/session/state", state)
+      } else {
+        update("completed")
+        assert.equal(view.messages[0].parts.at(-1).status, "completed")
+      }
+      await advance(800)
+    }
+    emit("_monkeyai/session/state", { eventSeq: ++seq, state: { status: "idle" }, finish: true })
+    await advance(300)
+    emit("_monkeyai/session/history_changed", { eventSeq: seq })
+    await advance(15000)
+    assert.equal(pending, false)
+    assert.deepEqual(calls.map(c => c.params._meta.reading), large ? ["open", "page", "page"] : ["open", "page"])
+    assert.deepEqual(view.messages[0].parts.map(p => [p.id, p.status]), tools.map(id => [id, "completed"]))
+    reader.stop()
+  }
+})
+
+test("断线重连只追到旧页交集，补页期间到达的 ACP 工具进度保留，旧快照不回滚", async t => {
+  const feed = transcriptFeed(), signal = new AbortController().signal
+  const message = id => ({ id, role: "assistant", parts: [{ type: "text", text: id }] })
+  let view = { messages: [message("m1"), message("m2")], older: "before" }
+  const { channel, calls } = await sessionReader(t, ({ cursor }) => {
+    if (!cursor) return { session: { id: "s", status: "running" }, eventSeq: 43, messages: [message("m5")], olderCursor: "gap" }
+    assert.equal(cursor, "gap")
+    feed.update({ _meta: { eventSeq: 44, messageId: "m5", updateIndex: 0 },
+      update: { sessionUpdate: "tool_call", toolCallId: "t", status: "in_progress" } }, c => { view = appendTranscriptChunk(view, c) })
+    return { session: { id: "s", status: "idle" }, eventSeq: 44, messages: [message("m2"), message("m3"), message("m4")], olderCursor: "unused" }
+  })
+  feed.reading()
+  const fresh = await readJoinedHistory(channel, "s", new Set(["m2"]), signal)
+  view = feed.snapshot(fresh.eventSeq).reduce(appendTranscriptChunk, mergeLatest(view, fresh))
+  assert.deepEqual(calls.map(c => [c.params._meta.reading, c.params.cursor]), [["page", undefined], ["page", "gap"]])
+  assert.deepEqual(view.messages.map(m => m.id), ["m1", "m2", "m3", "m4", "m5"])
+  assert.equal(view.messages.at(-1).parts.at(-1).status, "in_progress")
+  assert.equal(fresh.status, "running")
+  assert.equal(view.older, "before")
+})
+
+test("状态详情只补任务和计划；在途读取覆盖的新修订不重复请求", async t => {
+  let resolve
+  const { channel, calls } = await sessionReader(t, () => new Promise(done => { resolve = done }))
+  const state = { eventSeq: 10, state: {}, stateDeferred: ["tasks"] }
+  assert.equal(needsStateDetails(state), true)
+  assert.equal(needsStateDetails({ ...state, taskSummary: { agentsRunning: false, processesRunning: false } }), false)
+  assert.equal(needsStateDetails({ ...state, stateDeferred: ["plan"] }), true)
+  const applied = []
+  const reader = revisionReader(() => channel.stateDetails("s", new AbortController().signal), p => applied.push(p), assert.fail)
+  const loading = reader.run()
+  reader.schedule(10, true)
+  resolve({ sessionId: "s", eventSeq: 11, state: { tasks: [] } })
+  await loading
+  t.mock.timers.tick(20000)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].method, "_monkeyai/session/state/get")
+  assert.deepEqual(applied[0].state.tasks, [])
+  reader.schedule(12, true); reader.stop(); t.mock.timers.tick(20000)
+  assert.equal(calls.length, 1)
+})
+
+test("首屏一次轻量读取；上翻、展开步骤和工具详情各自按需读取", async t => {
+  const session = { id: "s", status: "idle" }
+  const answer = { id: "a", role: "assistant", parts: [{ type: "text", text: "结束" }] }
+  const { channel, calls } = await sessionReader(t, ({ _meta }) => {
+    switch (_meta.reading) {
+      case "open": return { session, readingPage: true, olderCursor: "prev", messages: [{ ...answer, deferredSteps: 1 }] }
+      case "page": return { session, readingPage: true, messages: [{ id: "q", role: "user", parts: [] }] }
+      case "steps": return { session, messages: [{ ...answer, parts: [{ type: "tool_call", toolCallId: "t" }, ...answer.parts] }],
+        toolCalls: { t: { name: "Read", status: "completed", deferredDetail: true } } }
+      case "detail": return { input: { line: 1 }, output: "完整日志", hasOutput: true }
+      default: assert.fail("不应额外请求")
+    }
+  })
+  const signal = new AbortController().signal
+  const first = await readJoinedHistory(channel, "s", undefined, signal, () => assert.fail("无预览"))
+  assert.equal(first.messages[0].deferredSteps, 1)
+  assert.equal(first.messages[0].text, "结束")
+  assert.deepEqual(calls, [{ method: "_monkeyai/session/messages", params: { sessionId: "s", limit: 20, _meta: { reading: "open" } } }])
+  const older = await readHistory(channel, "s", first.older, signal)
+  assert.equal(older.older, null)
+  assert.equal(older.messages[0].id, "q")
+  assert.deepEqual(calls[1].params, { sessionId: "s", cursor: "prev", direction: "older", limit: 20, _meta: { reading: "page" } })
+  const [tool] = await readSteps(channel, "s", "a", signal)
+  assert.deepEqual(calls[2].params, { sessionId: "s", limit: 2, messageId: "a", _meta: { reading: "steps" } })
+  assert.equal(traceToolState(tool, [], true, false).expandable, true)
+  assert.equal(tool.output, undefined)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(await channel.toolDetail("s", tool.id, signal), { input: { line: 1 }, output: "完整日志" })
+  assert.deepEqual(calls[3], { method: "_monkeyai/session/tool_output", params: { sessionId: "s", toolCallId: "t", _meta: { reading: "detail" } } })
+})
+
+test("超长首屏先交付只读预览，仅用 tail 正文和游标建立快照", async t => {
+  const session = { id: "s" }, shown = []
+  const { channel, calls } = await sessionReader(t, ({ _meta }) => {
+    if (_meta.reading === "open") return { session, readingPreview: [{ id: "a", role: "assistant", text: "片段" }] }
+    assert.deepEqual(shown, [{ role: "assistant", text: "片段" }])
+    return { session, olderCursor: "c", eventSeq: 23, messages: [{ id: "a", role: "assistant", parts: [{ type: "text", text: "完整消息" }] }] }
+  })
+  const first = await readJoinedHistory(channel, "s", undefined, new AbortController().signal, lines => shown.push(...lines))
+  assert.deepEqual(calls.map(c => c.params._meta.reading), ["open", "tail"])
+  assert.deepEqual(first.messages.map(m => m.text), ["完整消息"])
+  assert.equal(first.eventSeq, 23)
+  assert.equal(first.older, "c")
+  assert.deepEqual([...first.tailIds], ["a"])
+})
+
+test("旧设备可返回普通页，错会话的预览和错消息的详情不显示", async t => {
+  const { channel } = await sessionReader(t, ({ sessionId, messageId }) => {
+    if (sessionId === "wrong") return { session: { id: "other" }, readingPreview: [] }
+    return { session: { id: sessionId }, messages: [{ id: messageId ? "other" : "a", role: "assistant", parts: [] }] }
+  })
+  const signal = new AbortController().signal
+  const first = await readJoinedHistory(channel, "s", undefined, signal, () => assert.fail())
+  assert.equal(first.messages[0].id, "a")
+  await assert.rejects(readJoinedHistory(channel, "wrong", undefined, signal, () => assert.fail()), /不符/)
+  await assert.rejects(readSteps(channel, "s", "a", signal), /不可用/)
+})
+
+test("切换会话取消旧历史与队列，断开通道取消工具详情，不再追读", async t => {
+  const { channel, calls, stop } = await sessionReader(t, (_, signal) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+  }))
+  const view = new AbortController()
+  const history = readJoinedHistory(channel, "s", undefined, view.signal, () => assert.fail())
+  const queue = channel.queue("s", view.signal)
+  view.abort()
+  await Promise.all([history, queue].map(p => assert.rejects(p, { name: "AbortError" })))
+  const detail = channel.toolDetail("s", "t", new AbortController().signal)
+  stop()
+  await assert.rejects(detail, { name: "AbortError" })
+  assert.equal(calls.length, 3)
+})
+
+test("队列 429 遵守 Retry-After 自动恢复，切换页面取消退避，不重复发送消息", async t => {
+  const { channel } = await connectedDevice(t, [200])
+  const calls = []
+  fetch.mock.mockImplementation(async (_, init) => {
+    const { method, params } = JSON.parse(init.body)
+    calls.push([method, params.action])
+    if (calls.length === 2) return Response.json({ target: { userId: "alice", machineId: "12345678-1234-1234-1234-123456789012" }, result: { sessionId: "s" } })
+    return Response.json({ error: { message: "Invalid request", data: { reason: "session_read_busy" } } }, { status: 429, headers: { "Retry-After": "2" } })
+  })
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  const result = channel.queue("s")
+  await flush(); t.mock.timers.tick(1999); await flush()
+  assert.equal(calls.length, 1)
+  t.mock.timers.tick(1)
+  assert.equal((await result).sessionId, "s")
+  const view = new AbortController(), pending = channel.queue("s", view.signal)
+  await flush(); view.abort()
+  await assert.rejects(pending, { name: "AbortError" })
+  t.mock.timers.tick(10000); await flush()
+  assert.equal(calls.length, 3)
+  const exhausted = assert.rejects(channel.queue("s"), /设备繁忙.*待发送队列/)
+  for (const ms of [2000, 2000, 4000]) { await flush(); t.mock.timers.tick(ms) }
+  await exhausted
+  assert.equal(calls.length, 7)
+  assert.ok(calls.every(([method, action]) => method === "_monkeyai/session/queue" && action === "get"))
+})
 
 test("设备续期：弱网、503、429 退避后原通道续期，成功重排定时器，停止取消重试", async t => {
   const { advance, sockets, states, requests, stop, machine } = await connectedDevice(t, [200, 0, 503, 429, 200, 0])

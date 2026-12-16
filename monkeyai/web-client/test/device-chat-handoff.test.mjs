@@ -36,13 +36,14 @@ test("新建页首发到路由接管始终是同一聊天流，切到别处不�
   assert.notEqual(chatEntry("other", "another", created).key, routed.key)
 })
 
-test("无缓存首屏等历史和队列，首发、错误不等；重连不用旧通道的队列", () => {
+test("无缓存首屏历史先展示，队列同步前仍锁定输入；重连不用旧通道的队列", () => {
   const channel = {}
   const frame = changes => conversationFrame({ channel, received: [], queueRead: false, localPreview: false, error: "", ...changes })
   assert.equal(frame().queueSource, undefined)
   const watching = { watching: channel }
   assert.equal(frame(watching).queueSource, channel)
-  assert.equal(frame({ ...watching, synced: channel }).ready, false)
+  assert.equal(frame({ ...watching, synced: channel }).ready, true)
+  assert.equal(frame({ ...watching, synced: channel }).syncing, true)
   assert.equal(frame({ ...watching, queueRead: true }).ready, false)
   const ready = { ...watching, synced: channel, queueRead: true }
   assert.equal(frame(ready).ready, true)

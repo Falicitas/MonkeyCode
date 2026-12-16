@@ -10,6 +10,8 @@ import {
   pendingQueuePreviews,
   readDeviceQueue,
   readQueueRow,
+  queueEditFields,
+  queueAccess,
 } from "../src/pages/client/device-queue-row.ts"
 
 const message = (id, extra = {}) => ({ id, text: "同一段文字", ...extra })
@@ -123,7 +125,7 @@ test("无正文的队列行保留引用、文件和独立画布节点，不重�
   assert.equal(row.parts[2].title, "网页草稿")
 })
 
-test("带附件、引用或画布节点的条目只在结果待确认时开放手动处理", () => {
+test("附图、引用和画布条目允许编辑；提交、插话和待确认状态仍受保护", () => {
   const queue = { paused: true }
   for (const content of [
     { attachments: [{ name: "说明.txt" }] },
@@ -132,7 +134,7 @@ test("带附件、引用或画布节点的条目只在结果待确认时开放�
     { canvasNodes: [{ id: "node" }] },
   ]) {
     const message = { id: "original", text: "", ...content }
-    assert.equal(readQueueRow(message, queue).actions, "hidden")
+    assert.equal(readQueueRow(message, queue).actions, "ready")
     const dispatch = { ...queue, dispatchingId: message.id }
     const row = readQueueRow(message, dispatch)
     assert.equal(row.id, message.id)
@@ -144,7 +146,7 @@ test("带附件、引用或画布节点的条目只在结果待确认时开放�
     )
     assert.equal(
       readQueueRow(message, { ...dispatch, submittingId: message.id }).actions,
-      "hidden"
+      "locked"
     )
     assert.equal(
       readQueueRow(message, { ...dispatch, editingIds: [message.id] }).actions,
@@ -152,9 +154,38 @@ test("带附件、引用或画布节点的条目只在结果待确认时开放�
     )
     assert.equal(
       readQueueRow({ ...message, steer: { state: "pending" } }, queue).actions,
-      "hidden"
+      "locked"
     )
   }
+})
+
+test("队列刷新中或读取失败，仍可释放自己的编辑锁，但不可保存或绕过写保护", () => {
+  const lease = { id: "m", editId: "mine", text: "原文" }
+  const edit = { ...lease, text: "草稿" }
+  assert.deepEqual(queueAccess(true, false, false, true, edit, lease), { disabled: true, canCancelEdit: true })
+  for (const other of [undefined, { ...lease, editId: "other" }, { ...lease, id: "other" }])
+    assert.equal(queueAccess(true, false, false, true, edit, other).canCancelEdit, false)
+  for (const flags of [[false, false, false], [true, true, false], [true, false, true]])
+    assert.equal(queueAccess(...flags, true, edit, lease).canCancelEdit, false)
+})
+
+test("修改附图消息保留原图和引用，显式删除才传原路径，禁止失效编辑和空消息", () => {
+  const files = [{ name: "图.png", path: "a" }, { name: "图.png", path: "b" }]
+  const row = readQueueRow(message("m", { attachments: files }), { editingIds: ["m"] })
+  const edit = { id: "m", editId: "lease", text: " 修改 ", original: row, removed: [], files: [] }
+  const base = { id: "m", editId: "lease", text: "修改" }
+  assert.deepEqual(queueEditFields(row, edit), base)
+  assert.deepEqual(queueEditFields(row, { ...edit, removed: ["a"] }), { ...base, keepAttachments: ["b"] })
+  assert.deepEqual(queueEditFields(row, { ...edit, removed: ["a", "b"] }), { ...base, keepAttachments: [] })
+  const only = { ...edit, text: "", removed: ["a", "b"] }
+  assert.equal(queueEditFields(row, only), undefined)
+  assert.ok(queueEditFields(row, { ...only, files: [{ file: new File(["x"], "图.png") }] }))
+  assert.equal(queueEditFields(row, { ...edit, removed: ["unknown"] }), undefined)
+  for (const change of [{ editing: false }, { submitting: true }, { uncertain: true }, { paths: ["x", "y"] }, { text: "已变更" }])
+    assert.equal(queueEditFields({ ...row, ...change }, edit), undefined)
+  const quoted = { ...row, quoted: true }
+  assert.equal(queueEditFields(quoted, { ...edit, text: "" }), undefined)
+  assert.deepEqual(queueEditFields(quoted, edit), base)
 })
 
 test("普通文本保留正常操作，提交期间不能按待确认消息重发", () => {
