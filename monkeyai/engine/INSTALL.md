@@ -100,13 +100,19 @@ history 按环境 ID 从本机 systemd journal 读取接单、执行/巡检、�
 
 ### 用 docker logs 查看环境与 runtime 输出
 
-主进程输出已经进入容器的 stdout/stderr。要将 runtime serve 的原文也写入**同一容器**，在宿主 `/etc/monkeyai-engine/config.json` 的顶层配置 `"raw_log_environments": ["目标环境ID"]`。精确匹配环境 ID，不是实例 ID；默认不启用。配置在下一次启动该环境的 runtime serve 时生效，已有运行进程不会因为配置变更被重启。可在维护窗口从平台停止并启动目标环境，不用重启 Docker。
+Docker/gVisor 云环境默认将 `runtime serve` 的 stdout 和 stderr 分别原样写入同一容器的对应日志流。Engine 不过滤或截断内容，敏感信息由 runtime 在输出前脱敏。新建容器沿用 `json-file` 轮转（`max-size=10m`、`max-file=1`），主进程和 runtime 共享限额。旧容器若使用 `none` 日志驱动则不启用转发，不能用 `docker logs` 回看。Firecracker 不适用此配置。
+
+宿主 `/etc/monkeyai-engine/config.json` 顶层的 `runtime_container_logs` 统一控制所有 Docker 云环境。省略或设为 `true` 时开启，设为 `false` 时关闭。旧版按环境 ID 设置的日志白名单不再生效；如果不希望扩大日志采集范围，请在升级前显式设置 `"runtime_container_logs": false`。
+
+配置在**下一次启动该环境的 serve** 时生效。升级不改变已有进程的日志方式。需要立即切换时，在维护窗口通过平台停止并启动目标环境，无须重启 Docker。关闭不会删除历史日志，也不能补采此前未记录的输出。
 
 ~~~bash
 sudo docker logs --timestamps --tail 100 -f <容器名或ID>
 ~~~
 
-输出保留 stdout 和 stderr 的区分，沿用容器日志轮转策略；旧容器若使用 none 日志驱动，不能用 docker logs 回看。原文不复制到宿主 service journal。排队、容器创建失败、设备授权等诊断仍用 environment history 或 journalctl 查看；设备码、login/status 协议输出不做重定向。原文可能含用户数据或凭据，请限制 Docker 访问权限；移除 ID 后需重新启动对应环境才能停止重定向，不会抹除历史日志。
+启动时可在宿主日志的 `runtime.serve.start` 事件查看环境 ID、代次和 `container_logs` 开关。请确认所用 runtime 版本已做好脱敏，并限制 Docker 日志访问权限。
+
+serve 输出不会复制到宿主 service journal，设备码、login/status 协议输出不做重定向。排队、容器创建失败、设备授权等诊断仍用 `environment history` 或 `journalctl` 查看。
 
 ## 失败恢复与撤销
 

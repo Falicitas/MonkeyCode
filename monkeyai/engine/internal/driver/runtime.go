@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -248,6 +249,7 @@ func serveCommand(files standalone.Files, logs bool) []string {
 	}
 	return append([]string{"/bin/sh", "-c", `exec "$@" >>/proc/1/fd/1 2>>/proc/1/fd/2`, "monkeyai-serve"}, command...)
 }
+
 func (d *Driver) Serve(ctx context.Context, s lifecycle.Spec, observe bool) error {
 	c, err := d.runtimeContainer(ctx, s)
 	if err != nil {
@@ -283,7 +285,7 @@ func (d *Driver) Serve(ctx context.Context, s lifecycle.Spec, observe bool) erro
 	if observe {
 		return errors.New("运行时进程记录消失，不自动重新执行")
 	}
-	logs := slices.Contains(d.rawLogEnvironments, s.EnvironmentID)
+	logs := d.runtimeLogs && c.HostConfig.LogConfig.Type != "none"
 	id, err := d.execCreate(ctx, c, s, files.Binary, serveCommand(files, logs))
 	if err != nil {
 		return err
@@ -292,5 +294,6 @@ func (d *Driver) Serve(ctx context.Context, s lifecycle.Spec, observe bool) erro
 	if err = control.Write(path, raw, 0600); err != nil {
 		return err
 	}
+	slog.InfoContext(ctx, "启动运行时进程", "event", "runtime.serve.start", "environment_id", s.EnvironmentID, "generation", s.Generation, "container_logs", logs)
 	return d.client.Do(ctx, "POST", "/exec/"+id+"/start", map[string]any{"Detach": true, "Tty": false}, nil)
 }

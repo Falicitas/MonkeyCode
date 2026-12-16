@@ -25,16 +25,20 @@ type Config struct {
 	Firecracker   json.RawMessage `json:"firecracker,omitempty"`
 	DefaultDriver string          `json:"default_driver,omitempty"`
 	NetworkConfig
-	RawLogEnvironments []string `json:"raw_log_environments,omitempty"`
-	OperationWorkers   int      `json:"operation_workers,omitempty"`
-	InspectionWorkers  int      `json:"inspection_workers,omitempty"`
-	Insecure           bool     `json:"insecure,omitempty"`
-	Server             string   `json:"server"`
-	ServerURL          string   `json:"server_url,omitempty"`
-	HostID             string   `json:"host_id"`
-	Architecture       string   `json:"architecture"`
-	Version            string   `json:"version"`
-	DataDir            string   `json:"data_dir"`
+	RuntimeContainerLogs *bool  `json:"runtime_container_logs,omitempty"`
+	OperationWorkers     int    `json:"operation_workers,omitempty"`
+	InspectionWorkers    int    `json:"inspection_workers,omitempty"`
+	Insecure             bool   `json:"insecure,omitempty"`
+	Server               string `json:"server"`
+	ServerURL            string `json:"server_url,omitempty"`
+	HostID               string `json:"host_id"`
+	Architecture         string `json:"architecture"`
+	Version              string `json:"version"`
+	DataDir              string `json:"data_dir"`
+}
+
+func (c Config) RuntimeLogsEnabled() bool {
+	return c.RuntimeContainerLogs == nil || *c.RuntimeContainerLogs
 }
 
 func (c Config) ValidateDriver() error {

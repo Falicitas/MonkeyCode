@@ -79,7 +79,7 @@ func open(name string) (execution, error) {
 	if err != nil {
 		return nil, err
 	}
-	d.WithNetwork(cfg.NetworkConfig).WithRawLogs(cfg.RawLogEnvironments)
+	d.WithNetwork(cfg.NetworkConfig).WithRuntimeLogs(cfg.RuntimeLogsEnabled())
 	manager := func(ctx context.Context, spec lifecycle.Spec) (*runtimeupdate.Manager, error) {
 		mounts, err := volumes.Ensure(ctx, spec)
 		if err != nil {

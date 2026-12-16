@@ -27,7 +27,7 @@ runtime 卷挂载在 `/var/lib/monkeyai`，实际传入 `--state-dir /var/lib/mo
 2. engine 创建并启动受限容器，在同一实例内调用固定 runtime 的 `status`。仅解析公开 machine ID、公钥和账号状态，不读取私钥文件。
 3. 首次初始化或凭据不可用时，运行 `login --device-code --state-dir … --server … --server-id … --user …`；收到 authorize 事件后再次调用 status 取公开身份。
 4. 设备申请通过既有签名 exchange 的 runtime 数组提交，绑定宿主、环境、实例、代次、公钥及用户操作。后台只批准现有固定 scopes，拒绝身份变化、旧实例、已停用用户、已撤销设备和已结束操作。首次绑定必须有设备申请；之后允许复用同一持久身份。
-5. runtime 自行轮询、保存凭据。engine 核对登录后的账号与身份，再使用固定 exec ID 启动 `serve --state-dir … --engine-bin …`。进程由 Docker 管理，stdio 使用 NullIO，engine 重启不终止它。
+5. runtime 自行轮询、保存凭据。engine 核对登录后的账号与身份，再使用固定 exec ID 启动 `serve --state-dir … --engine-bin …`。进程由 Docker 管理，engine 重启不终止它。runtime 负责输出前脱敏，engine 默认将 serve 的标准输出与错误输出分别原样重定向到[容器日志](INSTALL.md#用-docker-logs-查看环境与-runtime-输出)。
 6. engine 仅认领仍运行的 serve，不自动重新执行已退出进程。观察阶段不重新登录。启动失败锁定本代次，用户需要停止清理后显式启动新实例。
 
 登录和 status 的输出只进入有界内存，设备码不写入控制日志或用户界面。状态查询最长 15 秒，登录最长 11 分钟，整个编排最长 12 分钟。临时 exec 完成或取消后回收；退出不能确认时报告失败。
