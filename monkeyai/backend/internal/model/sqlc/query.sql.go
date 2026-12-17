@@ -718,7 +718,7 @@ func (q *Queries) RecordModelCall(ctx context.Context, arg RecordModelCallParams
 	)
 }
 
-const resolveModel = `-- name: ResolveModel :one
+const resolveModelByID = `-- name: ResolveModelByID :many
 WITH RECURSIVE user_groups(group_id) AS (
     SELECT id
     FROM groups
@@ -737,9 +737,7 @@ WITH RECURSIVE user_groups(group_id) AS (
 SELECT m.id, m.ownership_type, m.owner_user_id, m.model_id, m.display_name, m.protocol, m.base_url, m.api_key, m.advanced_config, m.credit_multiplier, m.enabled, m.created_at, m.updated_at, m.deleted_at, m.kind, m.provider, m.provider_options, m.image_config, m.image_pricing, m.video_config, m.video_pricing, m.proxy_id, m.embedding_config
 FROM models m
 JOIN users u ON u.id = $1
-WHERE (m.model_id || '@' || m.id::text = $2::text
-        OR m.id::text = $2::text
-        OR m.model_id = $2::text)
+WHERE m.id = $2::uuid
     AND m.enabled AND m.deleted_at IS NULL
     AND (m.ownership_type = 'user' OR $3::boolean)
     AND (
@@ -751,46 +749,141 @@ WHERE (m.model_id || '@' || m.id::text = $2::text
                     OR rag.user_id = $1 OR rag.group_id IN (SELECT group_id FROM user_groups))
         )
     )
-ORDER BY (m.model_id || '@' || m.id::text = $2::text) DESC,
-    (m.id::text = $2::text) DESC, m.created_at, m.id
-LIMIT 1
+ORDER BY m.created_at, m.id
 `
 
-type ResolveModelParams struct {
+type ResolveModelByIDParams struct {
+	UserID       string
+	ModelID      string
+	SystemAccess bool
+}
+
+func (q *Queries) ResolveModelByID(ctx context.Context, arg ResolveModelByIDParams) ([]Model, error) {
+	rows, err := q.db.Query(ctx, resolveModelByID, arg.UserID, arg.ModelID, arg.SystemAccess)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Model{}
+	for rows.Next() {
+		var i Model
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnershipType,
+			&i.OwnerUserID,
+			&i.ModelID,
+			&i.DisplayName,
+			&i.Protocol,
+			&i.BaseUrl,
+			&i.ApiKey,
+			&i.AdvancedConfig,
+			&i.CreditMultiplier,
+			&i.Enabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.Kind,
+			&i.Provider,
+			&i.ProviderOptions,
+			&i.ImageConfig,
+			&i.ImagePricing,
+			&i.VideoConfig,
+			&i.VideoPricing,
+			&i.ProxyID,
+			&i.EmbeddingConfig,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const resolveModelByName = `-- name: ResolveModelByName :many
+WITH RECURSIVE user_groups(group_id) AS (
+    SELECT id
+    FROM groups
+    WHERE deleted_at IS NULL
+        AND id IN (
+            SELECT group_id FROM group_users
+            WHERE user_id = $1 AND removed_at IS NULL
+        )
+    UNION
+    SELECT parent.id
+    FROM groups g
+    JOIN user_groups ug ON ug.group_id = g.id
+    JOIN groups parent ON parent.id = g.parent_id
+    WHERE parent.deleted_at IS NULL AND g.deleted_at IS NULL
+)
+SELECT m.id, m.ownership_type, m.owner_user_id, m.model_id, m.display_name, m.protocol, m.base_url, m.api_key, m.advanced_config, m.credit_multiplier, m.enabled, m.created_at, m.updated_at, m.deleted_at, m.kind, m.provider, m.provider_options, m.image_config, m.image_pricing, m.video_config, m.video_pricing, m.proxy_id, m.embedding_config
+FROM models m
+JOIN users u ON u.id = $1
+WHERE m.model_id = $2::text
+    AND m.enabled AND m.deleted_at IS NULL
+    AND (m.ownership_type = 'user' OR $3::boolean)
+    AND (
+        (m.ownership_type = 'user' AND m.owner_user_id = $1)
+        OR EXISTS (
+            SELECT 1 FROM resource_access_grants rag
+            WHERE rag.resource_type = 'model' AND rag.resource_id = m.id
+                AND ((rag.all_users AND u.status = 'active' AND u.deleted_at IS NULL)
+                    OR rag.user_id = $1 OR rag.group_id IN (SELECT group_id FROM user_groups))
+        )
+    )
+ORDER BY m.created_at, m.id
+`
+
+type ResolveModelByNameParams struct {
 	UserID         string
 	RequestedModel string
 	SystemAccess   bool
 }
 
-func (q *Queries) ResolveModel(ctx context.Context, arg ResolveModelParams) (Model, error) {
-	row := q.db.QueryRow(ctx, resolveModel, arg.UserID, arg.RequestedModel, arg.SystemAccess)
-	var i Model
-	err := row.Scan(
-		&i.ID,
-		&i.OwnershipType,
-		&i.OwnerUserID,
-		&i.ModelID,
-		&i.DisplayName,
-		&i.Protocol,
-		&i.BaseUrl,
-		&i.ApiKey,
-		&i.AdvancedConfig,
-		&i.CreditMultiplier,
-		&i.Enabled,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
-		&i.Kind,
-		&i.Provider,
-		&i.ProviderOptions,
-		&i.ImageConfig,
-		&i.ImagePricing,
-		&i.VideoConfig,
-		&i.VideoPricing,
-		&i.ProxyID,
-		&i.EmbeddingConfig,
-	)
-	return i, err
+func (q *Queries) ResolveModelByName(ctx context.Context, arg ResolveModelByNameParams) ([]Model, error) {
+	rows, err := q.db.Query(ctx, resolveModelByName, arg.UserID, arg.RequestedModel, arg.SystemAccess)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Model{}
+	for rows.Next() {
+		var i Model
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnershipType,
+			&i.OwnerUserID,
+			&i.ModelID,
+			&i.DisplayName,
+			&i.Protocol,
+			&i.BaseUrl,
+			&i.ApiKey,
+			&i.AdvancedConfig,
+			&i.CreditMultiplier,
+			&i.Enabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.Kind,
+			&i.Provider,
+			&i.ProviderOptions,
+			&i.ImageConfig,
+			&i.ImagePricing,
+			&i.VideoConfig,
+			&i.VideoPricing,
+			&i.ProxyID,
+			&i.EmbeddingConfig,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setEnabled = `-- name: SetEnabled :one

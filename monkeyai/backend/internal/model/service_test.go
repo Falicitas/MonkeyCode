@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/rootgroup"
 )
@@ -51,8 +52,8 @@ func (r *repositoryStub) Delete(context.Context, string) error { return nil }
 func (r *repositoryStub) ListAvailable(context.Context, string) ([]Model, error) {
 	return r.models, nil
 }
-func (r *repositoryStub) Resolve(ctx context.Context, userID, id string) (Model, error) {
-	return r.Get(ctx, id)
+func (r *repositoryStub) ResolveCandidates(context.Context, string, modelReference) ([]Model, error) {
+	return r.models, nil
 }
 func (r *repositoryStub) Subjects(context.Context) (Subjects, error) { return Subjects{}, nil }
 
@@ -165,6 +166,59 @@ func TestResolveUsesAPIKeyIdentity(t *testing.T) {
 	service.WithKeyAuthenticator(keyAuthenticatorStub{err: errors.New("invalid")})
 	if _, err := service.Resolve(t.Context(), "bad", "model-1"); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestParseModelReference(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	cases := []struct {
+		name, requested, wantID string
+	}{
+		{name: "主键", requested: id, wantID: id},
+		{name: "下发标识", requested: "model-name@" + id, wantID: id},
+		{name: "旧模型名标识", requested: "old-name@" + id, wantID: id},
+		{name: "含分隔符模型名", requested: "provider/model@version", wantID: ""},
+		{name: "非标准 UUID", requested: "model-name@11111111-1111-4111-8111-11111111111Z", wantID: ""},
+		{name: "空标识", requested: "", wantID: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ref := parseModelReference(tc.requested)
+			if ref.raw != tc.requested || ref.id != tc.wantID {
+				t.Fatalf("引用解析错误: %+v", ref)
+			}
+		})
+	}
+}
+
+func TestSelectModelReference(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	const otherID = "22222222-2222-4222-8222-222222222222"
+	earlier := time.Unix(100, 0)
+	later := time.Unix(200, 0)
+	created := Model{ID: id, ModelID: "current-model", CreatedAt: earlier}
+	collision := Model{ID: otherID, ModelID: "current-model@" + id, CreatedAt: earlier}
+	duplicate := Model{ID: otherID, ModelID: "current-model", CreatedAt: later}
+	tests := []struct {
+		name       string
+		requested  string
+		candidates []Model
+		wantID     string
+		wantOK     bool
+	}{
+		{name: "精确下发标识优先于同名冲突", requested: "current-model@" + id, candidates: []Model{collision, created}, wantID: id, wantOK: true},
+		{name: "旧名称按内部主键解析", requested: "old-model@" + id, candidates: []Model{collision, created}, wantID: id, wantOK: true},
+		{name: "字面模型名优先于旧名称兜底", requested: "old-model@" + id, candidates: []Model{created, {ID: otherID, ModelID: "old-model@" + id, CreatedAt: earlier}}, wantID: otherID, wantOK: true},
+		{name: "重复模型名选择最早创建", requested: "current-model", candidates: []Model{duplicate, created}, wantID: id, wantOK: true},
+		{name: "未知标识拒绝", requested: "missing", candidates: []Model{created}, wantOK: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			item, ok := selectModelReference(tc.candidates, parseModelReference(tc.requested))
+			if ok != tc.wantOK || (ok && item.ID != tc.wantID) {
+				t.Fatalf("模型选择错误: %+v, %v", item, ok)
+			}
+		})
 	}
 }
 

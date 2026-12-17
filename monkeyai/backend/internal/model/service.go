@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/google/uuid"
 )
 
 var (
@@ -29,8 +30,73 @@ type Repository interface {
 	UpdateUser(context.Context, Model) (Model, error)
 	DeleteUser(context.Context, string, string) error
 	ListAvailable(context.Context, string) ([]Model, error)
-	Resolve(context.Context, string, string) (Model, error)
+	ResolveCandidates(context.Context, string, modelReference) ([]Model, error)
 	Subjects(context.Context) (Subjects, error)
+}
+
+type modelReference struct {
+	raw string
+	id  string
+}
+
+func parseModelReference(requested string) modelReference {
+	ref := modelReference{raw: requested}
+	if id, ok := canonicalUUID(requested); ok {
+		ref.id = id
+		return ref
+	}
+	if at := strings.LastIndexByte(requested, '@'); at >= 0 {
+		if id, ok := canonicalUUID(requested[at+1:]); ok {
+			ref.id = id
+		}
+	}
+	return ref
+}
+
+func canonicalUUID(value string) (string, bool) {
+	id, err := uuid.Parse(value)
+	if err != nil || id.String() != value {
+		return "", false
+	}
+	return value, true
+}
+
+func selectModelReference(candidates []Model, ref modelReference) (Model, bool) {
+	var selected Model
+	bestRank := 0
+	for _, item := range candidates {
+		rank := modelMatchRank(item, ref)
+		if rank == 0 {
+			continue
+		}
+		if bestRank == 0 || rank > bestRank || (rank == bestRank && modelBefore(item, selected)) {
+			selected = item
+			bestRank = rank
+		}
+	}
+	return selected, bestRank > 0
+}
+
+func modelMatchRank(item Model, ref modelReference) int {
+	switch {
+	case item.ModelID+"@"+item.ID == ref.raw:
+		return 4
+	case item.ID == ref.raw:
+		return 3
+	case item.ModelID == ref.raw:
+		return 2
+	case ref.id != "" && item.ID == ref.id:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func modelBefore(a, b Model) bool {
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.Before(b.CreatedAt)
+	}
+	return a.ID < b.ID
 }
 
 type KeyAuthenticator interface {
@@ -346,9 +412,14 @@ func (s *Service) Resolve(ctx context.Context, credential, requestedModel string
 		slog.With("error", err, "module", "model").WarnContext(ctx, "解析模型失败")
 		return Target{}, ErrUnauthorized
 	}
-	item, err := s.repository.Resolve(ctx, userID, requestedModel)
+	ref := parseModelReference(requestedModel)
+	candidates, err := s.repository.ResolveCandidates(ctx, userID, ref)
 	if err != nil {
 		return Target{}, err
+	}
+	item, ok := selectModelReference(candidates, ref)
+	if !ok {
+		return Target{}, ErrUnauthorized
 	}
 	proxyURL := ""
 	if item.ProxyID != "" {

@@ -161,7 +161,7 @@ func TestResolveModelName(t *testing.T) {
 		{"下发标识优先于模型名", owner, shared.ModelID + "@" + shared.ID, shared.ID},
 		{"含分隔符的模型名", owner, atName.ModelID, atName.ID},
 		{"含分隔符的下发标识", owner, atName.ModelID + "@" + atName.ID, atName.ID},
-		{"下发标识名称不匹配", owner, "wrong-name@" + shared.ID, ""},
+		{"下发标识旧名称按主键解析", owner, "wrong-name@" + shared.ID, shared.ID},
 		{"下发标识未授权", user, private.ModelID + "@" + private.ID, ""},
 		{"下发标识已停用", admin, disabled.ModelID + "@" + disabled.ID, ""},
 		{"下发标识已删除", admin, deleted.ModelID + "@" + deleted.ID, ""},

@@ -160,7 +160,7 @@ WHERE
         m.display_name,
         m.id;
 
--- name: ResolveModel :one
+-- name: ResolveModelByID :many
 WITH RECURSIVE user_groups(group_id) AS (
     SELECT id
     FROM groups
@@ -179,9 +179,7 @@ WITH RECURSIVE user_groups(group_id) AS (
 SELECT m.*
 FROM models m
 JOIN users u ON u.id = sqlc.arg(user_id)
-WHERE (m.model_id || '@' || m.id::text = sqlc.arg(requested_model)::text
-        OR m.id::text = sqlc.arg(requested_model)::text
-        OR m.model_id = sqlc.arg(requested_model)::text)
+WHERE m.id = sqlc.arg(model_id)::uuid
     AND m.enabled AND m.deleted_at IS NULL
     AND (m.ownership_type = 'user' OR sqlc.arg(system_access)::boolean)
     AND (
@@ -193,9 +191,40 @@ WHERE (m.model_id || '@' || m.id::text = sqlc.arg(requested_model)::text
                     OR rag.user_id = sqlc.arg(user_id) OR rag.group_id IN (SELECT group_id FROM user_groups))
         )
     )
-ORDER BY (m.model_id || '@' || m.id::text = sqlc.arg(requested_model)::text) DESC,
-    (m.id::text = sqlc.arg(requested_model)::text) DESC, m.created_at, m.id
-LIMIT 1;
+ORDER BY m.created_at, m.id;
+
+-- name: ResolveModelByName :many
+WITH RECURSIVE user_groups(group_id) AS (
+    SELECT id
+    FROM groups
+    WHERE deleted_at IS NULL
+        AND id IN (
+            SELECT group_id FROM group_users
+            WHERE user_id = sqlc.arg(user_id) AND removed_at IS NULL
+        )
+    UNION
+    SELECT parent.id
+    FROM groups g
+    JOIN user_groups ug ON ug.group_id = g.id
+    JOIN groups parent ON parent.id = g.parent_id
+    WHERE parent.deleted_at IS NULL AND g.deleted_at IS NULL
+)
+SELECT m.*
+FROM models m
+JOIN users u ON u.id = sqlc.arg(user_id)
+WHERE m.model_id = sqlc.arg(requested_model)::text
+    AND m.enabled AND m.deleted_at IS NULL
+    AND (m.ownership_type = 'user' OR sqlc.arg(system_access)::boolean)
+    AND (
+        (m.ownership_type = 'user' AND m.owner_user_id = sqlc.arg(user_id))
+        OR EXISTS (
+            SELECT 1 FROM resource_access_grants rag
+            WHERE rag.resource_type = 'model' AND rag.resource_id = m.id
+                AND ((rag.all_users AND u.status = 'active' AND u.deleted_at IS NULL)
+                    OR rag.user_id = sqlc.arg(user_id) OR rag.group_id IN (SELECT group_id FROM user_groups))
+        )
+    )
+ORDER BY m.created_at, m.id;
 
 -- name: ListGroups :many
 SELECT
