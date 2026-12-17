@@ -170,7 +170,7 @@ export interface DeviceChannel {
     "current" | "subscribe" | "reported" | "pendingKind" | "change" | "revision" | "applyList" | "watchSession">
   models(): Promise<ChatModel[]>
   readonly connectionSignal?: AbortSignal
-  skillConfig?(sync?: boolean, readSignal?: AbortSignal): Promise<unknown>
+  skillConfig?(sync?: boolean, readSignal?: AbortSignal, kind?: "skill" | "expert" | "rule" | "connector"): Promise<unknown>
   watchConfig?(listener: () => void): () => void
   skillContent?(id: string, readSignal: AbortSignal): Promise<string>
   canWrite: boolean
@@ -384,7 +384,7 @@ export function connectWorkspaceDevice(
         if (!isRecord(result) || typeof result.content !== "string") throw new Error("未能读取技能正文。")
         return result.content
       },
-      async skillConfig(sync = false, readSignal = signal) {
+      async skillConfig(sync = false, readSignal = signal, kind: "skill" | "expert" | "rule" | "connector" = "skill") {
         const readView = async (minimum: number) => {
           const view = await readDevice("config", "_monkeyai/config/get", {}, readSignal)
           if (!isRecord(view) || typeof view.viewRevision !== "number" || !Number.isSafeInteger(view.viewRevision) || view.viewRevision < minimum)
@@ -393,7 +393,7 @@ export function connectWorkspaceDevice(
         }
         // 已协商的数据通道可直接读当前配置；普通浏览不必先在控制通道排队取回执。
         if (!sync && configHTTP) return readView(0)
-        const result = sync ? await request("_monkeyai/config/sync", { kind: "skill" }, readSignal) : await request("_monkeyai/config/get", {}, readSignal)
+        const result = sync ? await request("_monkeyai/config/sync", { kind }, readSignal) : await request("_monkeyai/config/get", {}, readSignal)
         if (isRecord(result) && isRecord(result._meta) && isRecord(result._meta.configRead)) {
           const revision = result._meta.configRead.viewRevision
           if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) throw new Error("设备未确认配置版本。")

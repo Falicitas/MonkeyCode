@@ -12,7 +12,7 @@ export type MarkdownBlock =
 
 // 让 Marked 处理列表、引用和跨段引用链接。交互块只在原位置留索引，
 // 不把源码、按钮或事件写入待净化的 HTML。
-class ChatRenderer extends Renderer {
+export class ChatRenderer extends Renderer {
   blocks: MarkdownBlock[] = []
 
   private slot(block: MarkdownBlock) {

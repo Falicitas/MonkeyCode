@@ -1,0 +1,56 @@
+.dc-menu.dc-knowledge-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 360px;
+  min-width: 0;
+  max-width: calc(min(var(--available-width, 100vw), 100vw - 24px) / var(--workspace-scale, 1));
+  max-height: min(460px, calc(var(--available-height, 100dvh) / var(--workspace-scale, 1)));
+  padding: 8px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.dc-knowledge-menu [role="menuitem"] {
+  flex-shrink: 0;
+  padding-inline: 8px;
+}
+.dc-knowledge-list {
+  min-width: 0;
+  min-height: min-content;
+  max-height: 280px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+}
+.dc-knowledge-list:not(:empty) {
+  min-height: 64px;
+}
+.dc-knowledge-list [role="menuitemcheckbox"] {
+  align-items: flex-start;
+  padding-block: 8px;
+  padding-inline: 8px 28px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.dc-knowledge-list [role="menuitemcheckbox"]:is(:hover, :focus-visible, [data-highlighted]) {
+  color: var(--foreground);
+  background: var(--muted);
+}
+.dc-knowledge-list [role="menuitemcheckbox"][aria-disabled="true"] {
+  cursor: default;
+  opacity: .7;
+}
+.dc-knowledge-list [data-slot="dropdown-menu-checkbox-item-indicator"] {
+  top: 12px;
+}
+.dc-knowledge-detail {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+}

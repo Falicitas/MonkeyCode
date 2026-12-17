@@ -161,7 +161,7 @@ export async function saveSkillContent(token: string, id: string, before: Awaite
   return "技能已更新。"
 }
 
-function invalidateSkillCatalog() {
+export function invalidateSkillCatalog() {
   catalogRevision++
   try { sessionStorage.setItem(catalogRevisionKey, String(catalogRevision)) } catch { /* 仅使用内存。 */ }
   for (const notify of subscribers) notify()

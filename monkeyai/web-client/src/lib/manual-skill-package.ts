@@ -9,13 +9,13 @@ export function manualSkillPackage(name: string, description: string, instructio
   return archive(name, [{ path: "SKILL.md", file: new Blob([data]), crc: checksum(data) }])
 }
 
-function checksum(data: Uint8Array) {
+export function checksum(data: Uint8Array) {
   let crc = -1
   for (const octet of data) { crc ^= octet; for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (-(crc & 1) & 0xedb88320) }
   return ~crc
 }
 
-function archive(name: string, entries: { path: string; file: Blob; crc: number }[]) {
+export function archive(name: string, entries: { path: string; file: Blob; crc: number }[]) {
   const parts: BlobPart[] = [], headers: Blob[] = []
   let offset = 0, directorySize = 0
   for (const { path, file, crc } of entries) {

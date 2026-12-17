@@ -14,7 +14,11 @@ import { deferredInput } from "@/lib/device-steer"
 import { changeGoal, goalCommand, goalInputIssue, type GoalAction, type GoalReceipt } from "@/lib/device-goal"
 import { QueueRecovery } from "./queue-recovery"
 import { bindComposerSkill, leadingCommand } from "@/lib/device-skills"
+import { connectorClient } from "@/lib/workspace-connectors"
+import type { ConnectorChange } from "@/lib/device-connectors"
 import { deviceSkillLibrary } from "@/lib/device-skill-library"
+import { bindDraftKnowledge, knowledgeSendIssue } from "@/lib/composer-knowledge"
+import { sameKnowledge, sameKnowledgeIds, selectKnowledge, type KnowledgeEdit, type KnowledgeScope } from "@/lib/device-knowledge"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Folder01Icon, SidebarLeftIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
@@ -159,6 +163,10 @@ export function DeviceConnectionPage({
   const inbox = channel?.interactions
   const interactionChange = useSyncExternalStore(inbox?.subscribe ?? noSidebarEvents, () => inbox?.change ?? 0)
   const current = useRef<DeviceChannel | undefined>(undefined)
+  const interruptedKnowledge = useMemo(() => new Set<string>(), [user, machine])
+  const knowledgeSource = session && channel?.skillConfig && channel.canWrite ? deviceSkillLibrary(channel) : undefined
+  const checkKnowledge = () => knowledgeSendIssue(knowledgeSource, session, interruptedKnowledge)
+  const knowledgeIssue = useSyncExternalStore(knowledgeSource?.subscribe ?? noSidebarEvents, checkKnowledge)
   const [queueDispatch, setQueueDispatch] = useState<QueueDispatch>()
   const [arrivals, setArrivals] = useState<(ChatArrival & { channel: DeviceChannel; session: string })[]>([])
   const localArrivals = useMemo(() => arrivals.filter(a => a.channel === channel && a.session === session), [arrivals, channel, session])
@@ -268,9 +276,13 @@ export function DeviceConnectionPage({
   const [, redraw] = useState(0)
   const {
     text: draft,
+    expertId: draftExpert = "",
     goalArmed = false,
     skill,
     skillChoices,
+    ruleChoices,
+    connectorChoices,
+    knowledgeIds,
     quotes = [],
     files = [],
     pending,
@@ -380,18 +392,17 @@ export function DeviceConnectionPage({
       }
     }
   }
-  const [feedback, setFeedback] = useState<{ key: string; text: string }>()
+  const [feedback, setFeedback] = useState<{ key: string; text: string; knowledge?: boolean }>()
   const notice = feedback?.key === key ? feedback.text : ""
-  function setNotice(text: string, forKey = key) {
-    setFeedback({ key: forKey, text })
+  function setNotice(text: string, forKey = key, knowledge = false) {
+    setFeedback({ key: forKey, text, knowledge })
   }
   const selectedProject = index?.projects.find((p) => p.id === destination)
   const [newOptions, setNewOptions] = useState<{
     key: string
     value: ComposerChoice
   }>()
-  const newChoice =
-    newOptions?.key === key ? newOptions.value : { mode: "auto", expertId: "" }
+  const newChoice = { mode: newOptions?.key === key ? newOptions.value.mode : "auto", expertId: draftExpert }
   const [configuring, setConfiguring] = useState(false)
   const configRequest = useRef<symbol | null>(null)
   // 等路由或通道实际切换再清理，避免旧卡片还在显示时先撤掉会话设置。
@@ -489,39 +500,105 @@ export function DeviceConnectionPage({
     (selectedSession?.revision === 0
       ? 0
       : undefined)
-  async function changeOption(change: { mode: string } | { expertId: string }, fromApproval = false) {
+  const connectorApi = useMemo(() => connectorClient(() => restoreDeviceGrant(user)?.token), [user])
+  async function changeOption(
+    change: { mode: string } | { expertId: string } | { ruleId: string; enabled: boolean } |
+      { connector: ConnectorChange; requiredTool?: string; current?: () => boolean } | "recover",
+    propagate = false
+  ) {
     if (
       lock.current ||
       configRequest.current ||
       !channel?.canWrite ||
       current.current !== channel
     ) {
-      if (fromApproval) throw new Error("当前无法更改会话设置。")
+      if (propagate) throw new Error("当前无法更改会话设置。")
       return
     }
+    if (!session && change === "recover") return
+    if (!session && change !== "recover" && !("connector" in change)) {
+      if ("ruleId" in change) {
+        const view = deviceSkillLibrary(channel).rules("", draftExpert)
+        if (view.loading || view.error || !view.items.some(item => item.id === change.ruleId && !item.required)) return
+        update({ ruleChoices: { ...drafts.read(key).ruleChoices, [change.ruleId]: change.enabled } })
+        setNotice("")
+      } else if ("expertId" in change) update({expertId: change.expertId || undefined})
+      else setNewOptions({ key, value: { ...newChoice, ...change } })
+      return
+    }
+    if (session && (!liveReady || (change !== "recover" && revisionSeen === undefined) || !!config?.pendingExpertSwitch !== (change === "recover"))) {
+      if (propagate) throw new Error("尚未同步会话设置。")
+      return
+    }
+    return applySessionConfig(channel, async isCurrent => {
+      // 只让设备核对已记录的切换意图；不能重发上一次 expert/set。
+      if (change === "recover") await channel.request("session/load", { sessionId: session, cwd: "", mcpServers: [] })
+      else if ("connector" in change) {
+        const valid = () => isCurrent() && (change.current?.() ?? true) &&
+          (!!session || (drafts.read(key).expertId ?? "") === draftExpert)
+        const next = await deviceSkillLibrary(channel).changeConnector(
+          session, session ? config?.expertId ?? "" : draftExpert, connectorChoices ?? [], revisionSeen ?? 0,
+          change.connector, connectorApi, valid, change.requiredTool
+        )
+        if (!valid()) throw new Error("会话已切换。")
+        if (!session && next) update({ connectorChoices: next })
+      } else if (revisionSeen !== undefined) {
+        if ("ruleId" in change) await deviceSkillLibrary(channel).changeRule(session, change.ruleId, change.enabled, revisionSeen)
+        else await configureComposer(channel, session, revisionSeen, change)
+      }
+    }, propagate, change === "recover" || "expertId" in change)
+  }
+  async function changeKnowledge(base: KnowledgeScope, edit: KnowledgeEdit) {
+    if (!channel?.skillConfig || !channel.canWrite || current.current !== channel || activePage.current.route !== route ||
+      lock.current || configRequest.current || goalRunning || config?.pendingExpertSwitch || pending !== undefined || awaitingChoice(channel, session))
+      throw new Error("当前不能更改知识库，请稍后再试。")
+    const library = deviceSkillLibrary(channel)
     if (!session) {
-      setNewOptions({ key, value: { ...newChoice, ...change } })
+      const { knowledgeIds: choices, expertId = "" } = drafts.read(key)
+      const view = library.knowledge("", expertId, choices)
+      if (expertId !== draftExpert || view.loading || !sameKnowledge(view.scope, base) || (!Array.isArray(edit) && !choices))
+        throw new Error("草稿或专家已变化，请重新核对知识库。")
+      if (edit === "inherit" && !library.knowledge("", expertId).scope)
+        throw new Error("未能确认设备默认知识库，请刷新后重试。")
+      update({ knowledgeIds: edit === "inherit" ? edit : selectKnowledge(base, edit).ids })
+      setFeedback(previous => previous?.key === key && previous.knowledge ? undefined : previous)
       return
     }
-    if (!liveReady || revisionSeen === undefined) {
-      if (fromApproval) throw new Error("尚未同步会话设置。")
-      return
-    }
+    if (!Array.isArray(edit) || !liveReady || revisionSeen === undefined || base.revision === undefined || base.revision < revisionSeen)
+      throw new Error("尚未同步会话的知识库选择，请刷新后重试。")
+    await applySessionConfig(channel, async () => {
+      const revision = await library.changeKnowledge(session, base, edit)
+      // 只对可确认的单步升版沿用原模式和模型；其他并发变化由下方历史快照确认。
+      if (revision === revisionSeen + 1) setReady(prior => {
+        if (prior?.ch !== channel || prior.id !== session || (prior.config.revision ?? 0) !== revisionSeen) return prior
+        const model = prior.turn.modelState
+        return { ...prior, config: { ...prior.config, revision }, turn: model?.revision === revisionSeen
+          ? { ...prior.turn, modelState: { ...model, revision } } : prior.turn }
+      })
+    }, true)
+  }
+  async function applySessionConfig(
+    channel: DeviceChannel,
+    apply: (isCurrent: () => boolean) => Promise<void>,
+    propagate: boolean,
+    refreshExpert = false
+  ) {
     const request = Symbol()
     configRequest.current = request
     const isCurrent = () =>
-      configRequest.current === request && current.current === channel
+      configRequest.current === request && current.current === channel && activePage.current.session === session && activePage.current.project === project
     setConfiguring(true)
     setNotice("")
     try {
-      await configureComposer(channel, session, revisionSeen, change)
+      await apply(isCurrent)
     } catch (e) {
-      if (fromApproval) throw e
+      if (propagate) throw e
       if (isCurrent()) setNotice(reason(e))
     } finally {
       try {
-        if (isCurrent()) {
+        if (session && isCurrent()) {
           const page = await readHistory(channel, session)
+          if (isCurrent() && refreshExpert) refresh(n => n + 1)
           if (isCurrent())
             setReady((prior) =>
               prior?.ch === channel &&
@@ -598,6 +675,7 @@ export function DeviceConnectionPage({
           try { sessionStorage.removeItem(sidebarCacheKey) } catch { /* 存储不可用。 */ }
         }
         if (current.current !== ch) setArrivals([])
+        if (ch?.skillConfig && ch.canWrite) deviceSkillLibrary(ch).resumeKnowledgeReviews(interruptedKnowledge)
         current.current = ch
         setChannel(ch)
         setStatus(s)
@@ -616,7 +694,7 @@ export function DeviceConnectionPage({
       current.current = undefined
       stop?.()
     }
-  }, [user, machine, attempt])
+  }, [user, machine, attempt, interruptedKnowledge])
   useEffect(() => {
     if (!channel) return
     const listing = refreshedRead(
@@ -726,6 +804,9 @@ export function DeviceConnectionPage({
   const validInput =
     (draft.trim() || (files.length && !quotes.length)) &&
     (!files.length || (!attachmentIssue && files.every((f) => f.file)))
+  // 允许停止、清除目标和压缩等已有控制；新目标和普通提问都要等选库确认。
+  const goalAction = knowledgeIssue ? goalCommand(draft, goalArmed)?.action : undefined
+  const holdPrompt = !!knowledgeIssue && (goalAction ? goalAction === "create" : !!files.length || draft.trim() !== "/compact")
   function awaitingChoice(ch: DeviceChannel, id: string) {
     return id && (ch.interactions.current(id) || ch.interactions.reported(id))
   }
@@ -772,9 +853,29 @@ export function DeviceConnectionPage({
     setArrivals(prev => prev.map(a => a.id === operationId ? { ...a, receiptSeq } : a))
     refresh(n => n + 1)
   }
+  async function resumeConnector(onStart: () => void) {
+    const issue = checkKnowledge()
+    if (issue) throw new Error(issue)
+    if (!channel?.canWrite || !usable || current.current !== channel || !session || activePage.current.session !== session ||
+      lock.current || configRequest.current || pending !== undefined || awaitingChoice(channel, session) ||
+      queueDispatch?.hasMessages || queueDispatch?.submitting || queueDispatch?.needsReview)
+      throw new Error("请先核对当前会话与待发送队列。")
+    const text = "连接器已重新验证。请继续本会话原任务。先查询上次操作的结果；不要重发结果未知的写入、生成或扣费请求。"
+    const operationId = crypto.randomUUID()
+    lock.current = true
+    setSubmission({ key, session, phase: "submitting" })
+    try {
+      onStart()
+      startArrival(channel, session, readQueueRow({ id: operationId, text }, {}))
+      await submitArrival(channel, session, operationId, { text, quotes: [], attachments: [] })
+    } catch {
+      settleArrivals(channel, session, [operationId])
+      throw new Error("续办消息结果未确认，请核对会话，勿重复发送。")
+    } finally { lock.current = false; setSubmission(undefined) }
+  }
   async function resend(message: Message) {
     if (!channel || !usable || current.current !== channel || activePage.current.session !== session ||
-        lock.current || configRequest.current || pending !== undefined || awaitingChoice(channel, session)) return
+        lock.current || configRequest.current || pending !== undefined || awaitingChoice(channel, session) || checkKnowledge()) return
     const input = deferredInput(channel, session, message)
     if (!input) { setNotice(steerText("unavailable")); return }
     const operationId = crypto.randomUUID()
@@ -827,8 +928,14 @@ export function DeviceConnectionPage({
       else await compact(true)
       return
     }
+    if (checkKnowledge()) return
     lock.current = true
-    let preparingSkill = !!enabling || (!objective && (!!skill || !!leadingCommand(draft))) || !!Object.keys(skillChoices ?? {}).length
+    const needsSkills = !!enabling || (!objective && (!!skill || !!leadingCommand(draft))) || !!Object.keys(skillChoices ?? {}).length
+    const needsRules = !session && !!ruleChoices && !!Object.keys(ruleChoices).length
+    const needsConnectors = !session && (!!connectorChoices?.length || !!(channel.skillConfig &&
+      deviceSkillLibrary(channel).connectors("", draftExpert).connections.some(c => c.selected && c.authIssue)))
+    let preparingResources = needsSkills || needsRules || needsConnectors
+    let checkingKnowledge = false
     setSubmission({ key, session, phase: session ? "submitting" : "creating", goal: objective })
     setNotice("")
     let id = session
@@ -843,20 +950,51 @@ export function DeviceConnectionPage({
       if (!session) setStart({ from: route, session, arrival, goal: objective })
       const isCurrent = () => current.current === channel && activePage.current.session === session && activePage.current.project === project && drafts.read(key).text === draft
       if (enabling) { await enabling; if (!isCurrent()) throw new Error("草稿或会话已变化。") }
-      const changes = preparingSkill ? await bindComposerSkill(channel, session, (session ? config : newChoice)?.expertId ?? "", objective ? undefined : skill, objective ? "" : draft, session ? undefined : drafts.read(key).skillChoices, isCurrent, channel.skillConfig ? deviceSkillLibrary(channel) : undefined) : undefined
-      if (preparingSkill && !isCurrent()) throw new Error("草稿或会话已变化。")
-      preparingSkill = false
+      const chosenSkills = session ? undefined : drafts.read(key).skillChoices
+      const changes = needsSkills ? await bindComposerSkill(channel, session, (session ? config : newChoice)?.expertId ?? "", objective ? undefined : skill, objective ? "" : draft, chosenSkills, isCurrent, channel.skillConfig ? deviceSkillLibrary(channel) : undefined) : undefined
+      if (needsRules && !channel.skillConfig) throw new Error("请在「＋ → 规则」中授权或清除草稿规则选择。")
+      const ruleChanges = needsRules ? await deviceSkillLibrary(channel).draftRules(ruleChoices) : []
+      if (needsConnectors && !channel.skillConfig) throw new Error("请在「＋ → 连接器」中授权或清除草稿选择。")
+      const connectorChanges = needsConnectors
+        ? await deviceSkillLibrary(channel).draftConnectors(draftExpert, connectorChoices ?? [], connectorApi) : []
+      if (needsConnectors && ((drafts.read(key).expertId ?? "") !== draftExpert ||
+        JSON.stringify(drafts.read(key).connectorChoices) !== JSON.stringify(connectorChoices)))
+        throw new Error("连接器选择已变化，请重新核对。")
+      if (preparingResources && (!isCurrent() || (needsRules && JSON.stringify(drafts.read(key).ruleChoices) !== JSON.stringify(ruleChoices)))) throw new Error("草稿或会话已变化。")
+      preparingResources = false
       let initial: Pick<SessionSnapshot, "goal" | "goalModeAvailable"> | undefined = liveReady
       if (!id) {
-        const created = await createSession(channel, selectedProject, newChoice, selection, folder, changes, meta => { initial = meta })
+        checkingKnowledge = true
+        // 选库核对可能跨页；等待期间任一资源被改选，都不能按之前的草稿创建会话。
+        const resourcesCurrent = needsRules || needsConnectors || changes?.length
+          ? deviceSkillLibrary(channel).draftResourcesGuard() : undefined
+        const currentDraft = () => {
+          const latest = drafts.read(key)
+          return isCurrent() && activePage.current.route === route && (!resourcesCurrent || resourcesCurrent()) &&
+            (latest.expertId ?? "") === draftExpert &&
+            JSON.stringify(latest.skillChoices) === JSON.stringify(chosenSkills) &&
+            JSON.stringify(latest.ruleChoices) === JSON.stringify(ruleChoices) &&
+            JSON.stringify(latest.connectorChoices) === JSON.stringify(connectorChoices) &&
+            (latest.knowledgeIds === undefined || knowledgeIds === undefined
+              ? latest.knowledgeIds === knowledgeIds : sameKnowledgeIds(latest.knowledgeIds, knowledgeIds))
+        }
+        const knowledge = await bindDraftKnowledge(channel, user, draftExpert, knowledgeIds, currentDraft)
+        if (!currentDraft()) throw new Error("草稿或会话已变化。")
+        checkingKnowledge = false
+        const resources = [...(changes ?? []), ...ruleChanges, ...connectorChanges, ...(knowledge ? [knowledge] : [])]
+        const created = await createSession(channel, selectedProject, newChoice, selection, folder, resources, meta => { initial = meta })
         if (current.current !== channel) throw new Error("连接已变更。")
         id = created
         target = draftKey(user, machine, id, "")
         drafts.update(target, { text: draft, files, skill, goalArmed })
         drafts.update(key, {
           text: "",
+          expertId: undefined,
           goalArmed: undefined,
           skillChoices: undefined,
+          ruleChoices: undefined,
+          connectorChoices: undefined,
+          knowledgeIds: undefined,
           files: undefined,
           destination: undefined,
           folder: undefined,
@@ -915,17 +1053,17 @@ export function DeviceConnectionPage({
           void channel
             .request("_monkeyai/uploads/cancel", { sessionId: id, uploadId })
             .catch(() => {})
-      if (objective && id && !preparingSkill) {
+      if (objective && id && !preparingResources) {
         setNotice(friendlyError(reason(e)), target)
         return
       }
       setNotice(
         reason(e) +
-          (preparingSkill ? " 消息未发送，草稿已保留。" : files.length && id && !queueAttempted
+          (preparingResources || checkingKnowledge ? " 消息未发送，草稿已保留。" : files.length && id && !queueAttempted
             ? " 消息未发送，附件和草稿已保留。"
             : id
               ? " 请核对会话记录；不会自动重发。"
-              : " 未确认会话是否创建，原文已保留。"), target
+              : " 未确认会话是否创建，原文已保留。"), target, checkingKnowledge
       )
     } finally {
       lock.current = false
@@ -1096,13 +1234,7 @@ export function DeviceConnectionPage({
       />}
       controlsChannel={session ? liveReady?.ch : channel}
       choice={session ? config : newChoice}
-      knownExperts={Array.from(
-        new Set(
-          (index?.sessions ?? [])
-            .map((s) => s.expertId)
-            .filter((id) => id && id !== "monkeyai-design")
-        )
-      )}
+      onRecoverExpert={() => void changeOption("recover")}
       optionsDisabled={
         !channel?.canWrite || !!config?.pendingExpertSwitch ||
         sending ||
@@ -1152,6 +1284,13 @@ export function DeviceConnectionPage({
       onDraft={(text) => update({ text })}
       onPickSkill={(text, selected) => update({ text, skill: selected })}
       skillChoices={skillChoices}
+      ruleChoices={ruleChoices}
+      connectorApi={connectorApi} connectorChoices={connectorChoices}
+      onResumeConnector={resumeConnector}
+      onConnector={(connector,requiredTool,current) => changeOption({connector,requiredTool,current},true)}
+      onClearConnectors={()=>{if(!session&&!lock.current&&!configRequest.current){update({connectorChoices:undefined});setNotice("")}}}
+      onClearRules={() => { if (!session && !lock.current) { update({ ruleChoices: undefined }); setNotice("") } }}
+      knowledge={{ user, choices: knowledgeIds, onChange: changeKnowledge, sendIssue: holdPrompt ? knowledgeIssue : "" }}
       onSkillChoice={(id, enabled) => update({ skillChoices: { ...drafts.read(key).skillChoices, [id]: enabled } })}
       onAuthorizeSkills={() => void authorize()}
       onSend={(selection, enabling) => void send(selection, enabling)}
@@ -1342,7 +1481,7 @@ export function DeviceConnectionPage({
                   goalReceipt.session === session && !goalReceipt.previous?.is_current && goalReceipt.goal?.is_current
                   ? goalReceipt.goal.objective : undefined)}
                 compacting={localAction?.phase === "compacting"}
-                onResend={usable && !sending && !configuring && pending === undefined ? resend : undefined}
+                onResend={usable && !sending && !configuring && !knowledgeIssue && pending === undefined ? resend : undefined}
                 onReuse={
                   channel?.canWrite && !sending && pending === undefined
                     ? (text) => {

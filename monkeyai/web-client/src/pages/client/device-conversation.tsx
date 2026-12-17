@@ -29,6 +29,7 @@ import { chatTimeline, type ChatArrival } from "./device-queue-row"
 import { composerTaskFeed, inputStageLabels, type ComposerTasks } from "@/lib/device-composer-state"
 import { atChatBottom, chatBottomAnchor, revealChatHistory } from "./device-chat-scroll"
 import type { DeviceChannel } from "@/lib/device-connection"
+import { failedConnectorAccess } from "@/lib/device-connectors"
 import type { GoalReceipt } from "@/lib/device-goal"
 import type { MessageQuote } from "@/lib/device-message-quotes"
 import {
@@ -161,6 +162,11 @@ export function DeviceConversation({
   const [revealed, setRevealed] = useState(localPreview)
   const opening = !!channel && !revealed
   const composerPending = opening || (syncing && !localPreview)
+  const connectorRecovery = useMemo(
+    () => live && channel?.canWrite && !error && !awaiting && (status === "idle" || status === "error")
+      ? failedConnectorAccess(received) : undefined,
+    [live, channel, error, awaiting, status, received]
+  )
   const reply = useRef<HTMLDivElement>(null)
   const [revision, retry] = useState(0),
     [away, setAway] = useState(false),
@@ -220,7 +226,8 @@ export function DeviceConversation({
   const lastSteer = rows.findLastIndex(row => row.preview?.pendingSteer)
   const revealInteraction = card ? () => {
     const selector = card.kind === "permission" ? '[data-interaction="approval"]' : '[data-interaction="question"]'
-    timeline.current?.querySelector(selector)?.scrollIntoView({
+    const container = card.kind === "question" && card.connectorAccess ? reply : timeline
+    container.current?.querySelector(selector)?.scrollIntoView({
       block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
     })
   } : undefined
@@ -575,7 +582,7 @@ export function DeviceConversation({
           {card?.kind === "permission" && (
             <DevicePermissionCard key={card.key} ask={card} cwd={cwd} onTrust={onTrust} />
           )}
-          {card?.kind === "question" && (
+          {card?.kind === "question" && !card.connectorAccess && (
             <DeviceQuestionCard key={card.key} ask={card} atBottom={!away} />
           )}
           {!card && (activity || (inputStage && !submittingInChat) || pendingNotice) && (
@@ -633,6 +640,8 @@ export function DeviceConversation({
           inputHistory: live && !error && !loadingOlder ? history : undefined,
           replyActive: !!activity,
           hasInputStage: !!queue?.inputStage && !error,
+          connectorRequest: card?.kind === "question" && card.connectorAccess ? card : undefined,
+          connectorRecovery,
           submittingInChat: submittingInChat || (!!pendingGoal && !rows.length),
           toolProgress: live && !error && progress?.channel === channel && status === "running" ? progress?.summary : undefined,
           awaiting,
