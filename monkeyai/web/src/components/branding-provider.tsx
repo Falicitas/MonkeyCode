@@ -9,6 +9,7 @@ import {
 
 export function BrandingProvider({ children }: { children: ReactNode }) {
   const [branding, setBranding] = useState(DEFAULT_BRANDING)
+  const [loaded, setLoaded] = useState(false)
   const [failedURL, setFailedURL] = useState("")
   const generation = useRef(0)
   const refreshBranding = useCallback(async (signal?: AbortSignal) => {
@@ -27,9 +28,12 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
         logo_url: value.logo_url?.trim() || "",
         has_commercial_license: value.has_commercial_license === true,
       })
+      setLoaded(true)
     } catch {
-      if (!signal?.aborted && current === generation.current)
+      if (!signal?.aborted && current === generation.current) {
         setBranding(DEFAULT_BRANDING)
+        setLoaded(true)
+      }
     }
   }, [])
   useEffect(() => {
@@ -83,7 +87,7 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
   }, [logoURL])
   return (
     <BrandingContext.Provider
-      value={{ branding, logoURL, refreshBranding, failLogo }}
+      value={{ branding, logoURL, loaded, refreshBranding, failLogo }}
     >
       {children}
     </BrandingContext.Provider>
