@@ -17,11 +17,13 @@ export const DEFAULT_BRANDING: Branding = {
 export const BrandingContext = createContext<{
   branding: Branding
   logoURL: string
+  loaded: boolean
   refreshBranding: () => Promise<void>
   failLogo: () => void
 }>({
   branding: DEFAULT_BRANDING,
   logoURL: "",
+  loaded: false,
   refreshBranding: async () => {},
   failLogo: () => {},
 })
