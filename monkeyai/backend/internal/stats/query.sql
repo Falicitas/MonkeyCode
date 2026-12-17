@@ -564,7 +564,7 @@ cohort AS NOT MATERIALIZED (
         AND (p.f->>'platform' IS NULL OR EXISTS (SELECT 1 FROM endpoints ep WHERE ep.user_id = s.owner_user_id AND ep.machine_id::text = s.device_id AND ep.platform = p.f->>'platform'))
 ), turns AS MATERIALIZED (
     -- Exact turn filters imply the corresponding session-level existence checks.
-    SELECT t.session_id,t.turn_index,t.resources_snapshot_id,t.started_at,t.received_at,s.owner_user_id AS user_id
+    SELECT t.session_id,t.turn_index,t.resources_snapshot_id,t.started_at,t.received_at,t.stop_reason,s.owner_user_id AS user_id
     FROM session_turns t JOIN cohort s ON s.id = t.session_id CROSS JOIN opts p
     WHERE t.started_at >= sqlc.arg(from_time)::text::timestamptz AND t.started_at < sqlc.arg(until_time)::text::timestamptz
         AND (p.f->>'model_id' IS NULL OR t.model_id = (p.f->>'model_id')::uuid)
@@ -603,6 +603,17 @@ cohort AS NOT MATERIALIZED (
         AND (p.f->>'kind' IS NULL OR p.f->>'kind' = 'skill')
         AND (p.f->>'resource_id' IS NULL OR e.skill_id = p.f->>'resource_id')
         AND (p.f->>'resource_version' IS NULL OR e.version = p.f->>'resource_version')
+    UNION ALL
+    -- Experts have no tool or event rows; each turn whose snapshot has the
+    -- expert enabled is one execution of that expert.
+    SELECT t.user_id,t.session_id,'expert',i.resource_id,i.version,
+        false,false,true,1::bigint,CASE WHEN t.stop_reason IN ('error','max_turns','output_limit') THEN 1 ELSE 0 END::bigint
+    FROM turns t JOIN session_resource_snapshot_items i ON i.session_id = t.session_id
+        AND i.snapshot_id = t.resources_snapshot_id AND i.kind = 'expert' AND i.enabled
+    CROSS JOIN opts p
+    WHERE (p.f->>'kind' IS NULL OR p.f->>'kind' = 'expert')
+        AND (p.f->>'resource_id' IS NULL OR i.resource_id = p.f->>'resource_id')
+        AND (p.f->>'resource_version' IS NULL OR i.version = p.f->>'resource_version')
     UNION ALL
     SELECT s.owner_user_id,c.session_id,'connector',c.connector_id::text,NULL::text,
         false,false,true,1::bigint,CASE WHEN c.status = 'failed' THEN 1 ELSE 0 END::bigint

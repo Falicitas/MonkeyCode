@@ -198,3 +198,37 @@ func TestResourceUsageUsers(t *testing.T) {
 	}
 	number(t, local["items"].([]any)[0].(map[string]any), "calls", 3)
 }
+
+func TestResourceUsageExpertTurns(t *testing.T) {
+	s, user, _ := fixture(t)
+	expert := resource.ID()
+	exec(t, s, `INSERT INTO experts(id,owner_user_id,created_by_user_id,name,description,prompt)
+		VALUES($1,$2,$2,'投标专家','','提示词')`, expert, user)
+	id := resource.ID()
+	conversationSession(t, s, user, id, "专家会话", s.now().Add(-30*24*time.Hour))
+	namedSnapshot(t, s, id, "snapshot", "expert", expert, "v1", "投标专家")
+	for turn, outcome := range []string{"complete", "error", "interrupted"} {
+		at := s.now().Add(-time.Duration(3-turn) * time.Hour)
+		conversationTurn(t, s, id, turn+1, at, outcome, "正文", 1, 1)
+	}
+	disabled := resource.ID()
+	conversationSession(t, s, user, disabled, "未启用专家", s.now().Add(-30*24*time.Hour))
+	conversationTurn(t, s, disabled, 1, s.now().Add(-time.Hour), "complete", "正文", 1, 1)
+	exec(t, s, `INSERT INTO session_resource_snapshot_items(session_id,snapshot_id,resource_id,kind,version,enabled,available)
+		VALUES($1,'snapshot',$2,'expert','v1',false,true)`, disabled, expert)
+	out := request(t, s, resourceUsagePath+"?kind=expert&resource_id="+expert, 200)
+	rows := out["items"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("专家应有一行统计: %v", out)
+	}
+	item := rows[0].(map[string]any)
+	if item["resource_name"] != "投标专家" {
+		t.Fatalf("专家名称错误: %v", item)
+	}
+	number(t, item, "enabled_sessions", 1)
+	number(t, item, "available_sessions", 1)
+	number(t, item, "used_sessions", 1)
+	number(t, item, "calls", 3)
+	number(t, item, "failed", 1)
+	number(t, item, "failure_rate", 100.0/3)
+}
