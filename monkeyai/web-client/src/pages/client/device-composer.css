@@ -352,15 +352,22 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   border: 1px solid transparent;
   line-height: 20px;
   padding-left: 2px;
-  max-width: 12em;
+  max-width: 8em;
+  gap: 4px;
+}
+.dc-role-name {
+  min-width: 0;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dc-avatar {
   width: 20px;
   height: 20px;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  background: var(--muted);
+  border-radius: 4px;
+  overflow: hidden;
   color: var(--foreground);
   flex: none;
 }
@@ -387,6 +394,7 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
 }
 .dc-expert-list {
   min-height: 0;
+  overflow-anchor: none;
   max-height: 280px;
   overflow: auto;
   overscroll-behavior: contain;
@@ -429,6 +437,12 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   margin-top: 2px;
   min-height: 16px;
   line-height: 16px;
+  color: var(--muted-foreground);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .dc-expert-label,
 .dc-expert-empty {

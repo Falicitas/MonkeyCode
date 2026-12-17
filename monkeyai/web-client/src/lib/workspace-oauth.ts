@@ -1,6 +1,7 @@
 import { rememberBalance } from "./workspace-balance.ts"
 import { rememberDeviceDirectory } from "./workspace-devices.ts"
 import { clearSkillFirstPages } from "./skill-first-pages.ts"
+import { clearResourceFirstPages } from "./resource-first-pages.ts"
 
 export const WEB_CLIENT_ID = "monkeyai-web"
 export const CALLBACK_PATH = "/client/oauth/callback"
@@ -45,6 +46,7 @@ let renewal: Renewal | undefined
 export function clearDeviceGrant() {
   renewal = undefined
   clearSkillFirstPages()
+  clearResourceFirstPages()
   rememberBalance(null)
   rememberDeviceDirectory(null)
   try {
@@ -71,6 +73,7 @@ export function saveDeviceGrant(user: string, grant: DeviceGrant) {
   issued.delete(grant)
   renewal = refresh ? { user, access: token, refresh } : undefined
   clearSkillFirstPages()
+  clearResourceFirstPages()
   try {
     sessionStorage.removeItem(CREDIT_HISTORY_CACHE_KEY)
     sessionStorage.setItem(

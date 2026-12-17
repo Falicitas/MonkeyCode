@@ -1,5 +1,9 @@
 import type { DeviceChannel } from "./device-connection"
+import { expertDirectory, expertRole } from "./device-experts.ts"
+import { connectorDirectory, connectorState } from "./device-connectors.ts"
+import { ruleChoices, ruleDirectory, ruleIssues, ruleRefs } from "./device-rules.ts"
 import { getSkillCatalogRevision } from "./workspace-skills.ts"
+import { knowledgeDirectory, sessionKnowledge } from "./device-knowledge.ts"
 
 type Row = Record<string, unknown>
 const row = (v: unknown): v is Row => !!v && typeof v === "object" && !Array.isArray(v)
@@ -35,9 +39,17 @@ export function skillState(value: unknown, session: string) {
     throw new Error("无法确认当前会话的技能选择。")
   }
   const expert = row(value.expert) ? { id: value.expert.id, skills: rows(value.expert.skills) } : undefined
+  // 旧设备的技能仍可浏览；没有可靠的实例和偏好版本时不能据此确认选库。
+  const knowledge = typeof value.instance === "number" && Number.isSafeInteger(value.instance) && value.instance >= 0 &&
+    typeof value.preferencesRevision === "number" && Number.isSafeInteger(value.preferencesRevision) && value.preferencesRevision >= 0
+    ? sessionKnowledge(value.preferences, session, value.configurationRevision, value.instance) : undefined
   const runtime = new Map(rows(row(value.snapshot) ? value.snapshot.items : undefined).filter(s => s.kind === "skill" && typeof s.id === "string").map(s => [str(s.id), { source: str(s.source), reason: str(s.reason), enabled: s.enabled === true }]))
-  return { expert, enabled: draftChoices(value.preferences.enabled), revision: value.configurationRevision, review: value.skillSelectionNeedsReview === true,
+  return { expert, role: expertRole(value.expert), missingExpertKnowledge: value.preferences.missing_expert_knowledge === true,
+    connectors: connectorState(value),
+    ruleEnabled: ruleChoices(value.preferences.enabled), ruleRefs: ruleRefs(value.expert), ruleIssues: ruleIssues(value.snapshot),
+    enabled: draftChoices(value.preferences.enabled), revision: value.configurationRevision, review: value.skillSelectionNeedsReview === true,
     runtime, error: str(value.error),
+    knowledge,
     snapshotRevision: row(value.snapshot) && typeof value.snapshot.revision === "number" ? value.snapshot.revision : -1,
     snapshotVersion: row(value.snapshot) && typeof value.snapshot.state_version === "number" ? value.snapshot.state_version : -1,
     instance: typeof value.instance === "number" ? value.instance : 0,
@@ -132,19 +144,33 @@ async function withinSkillRead<T>(connection: AbortSignal | undefined, caller: A
   }
 }
 
-function catalogFields(config: unknown) {
+export function catalogFields(config: unknown, knowledge?: ReturnType<typeof knowledgeDirectory>) {
   if (!row(config) || !row(config.server) || !Array.isArray(config.server.skills) || !Array.isArray(config.resourceSkills))
     throw new Error("设备未返回技能目录，请检查设备版本并刷新。")
   const skills = row(config.resourceSyncStatus) ? config.resourceSyncStatus.skills : undefined
-  if (row(skills) && skills.state === "error") throw new Error("设备未能同步账号技能，请刷新后重试。")
+  // 技能和规则分开同步。只把技能错误交给技能投影，不能丢弃有效的规则和专家目录。
+  const skillError = row(skills) && skills.state === "error" ? "设备未能同步账号技能，请刷新后重试。" : ""
   return { viewRevision: typeof config.viewRevision === "number" ? config.viewRevision : 0,
+    skillError, resourceSyncStatus: { skills },
+    roles: expertDirectory(config),
+    connectors: connectorDirectory(config),
+    rules: ruleDirectory(config),
+    knowledge: knowledge ?? knowledgeDirectory(config),
     resourceSkills: rows(config.resourceSkills), server: { skills: rows(config.server.skills) },
     resourcePreferences: { enabled: draftChoices(row(config.resourcePreferences) ? config.resourcePreferences.enabled : undefined) },
     expertSummaries: rows(config.expertSummaries).map(e => ({ id: e.id, skills: rows(e.skills) })) }
 }
 export type SkillDirectory = ReturnType<typeof catalogFields>
 
-export async function readSkillDirectory(ch: DeviceChannel, force = false, caller?: AbortSignal, onCurrent?: (config: SkillDirectory) => void) {
+export function readResourceConfig(ch: DeviceChannel, sync: boolean, kind: "rule" | "connector") {
+  return withinSkillRead(ch.connectionSignal, undefined, async signal => {
+    if (!ch.skillConfig) throw new Error("未授权读取设备资源。")
+    return catalogFields(await ch.skillConfig(sync, signal, kind))
+  })
+}
+
+export async function readSkillDirectory(ch: DeviceChannel, force = false, caller?: AbortSignal,
+  onCurrent?: (config: SkillDirectory) => void, onKnowledge?: (value: ReturnType<typeof knowledgeDirectory>) => void) {
   const readConfig = ch.skillConfig
   if (!readConfig) throw new Error("请先在「+ → 技能」中授权使用设备技能。")
   const revision = getSkillCatalogRevision()
@@ -152,23 +178,27 @@ export async function readSkillDirectory(ch: DeviceChannel, force = false, calle
     const load = async (sync: boolean) => {
       const config = await readConfig(sync, signal)
       if (signal.aborted) throw new DOMException("已取消读取设备技能。", "AbortError")
-      return config
+      // 同一份设备配置里，技能同步失败不代表知识库偏好和专家摘要失效。
+      const knowledge = row(config) ? knowledgeDirectory(config) : undefined
+      if (knowledge) onKnowledge?.(knowledge)
+      return { config, knowledge }
     }
     const dirty = revision > (synchronized.get(ch) ?? 0)
     if (!force && (!dirty || onCurrent)) {
-      const config = await load(false)
+      const { config, knowledge } = await load(false)
       const status = row(config) && row(config.resourceSyncStatus) && config.resourceSyncStatus.skills
       const initial = !synchronized.has(ch) && row(status) && (status.state === "idle" || status.state === "syncing")
       // 新连接不等于目录已过期；有本机快照就先用。仅导入、未初始化或显式刷新需要同步。
       if (!dirty && !initial) {
-        const result = catalogFields(config)
+        const result = catalogFields(config, knowledge)
         synchronized.set(ch, Math.max(revision, synchronized.get(ch) ?? 0))
         return result
       }
-      if (onCurrent && !(row(status) && status.state === "error")) onCurrent(catalogFields(config))
+      if (onCurrent && !(row(status) && status.state === "error")) onCurrent(catalogFields(config, knowledge))
     }
     if (signal.aborted) throw new DOMException("已取消读取设备技能。", "AbortError")
-    const result = catalogFields(await load(true))
+    const { config, knowledge } = await load(true)
+    const result = catalogFields(config, knowledge)
     synchronized.set(ch, Math.max(revision, synchronized.get(ch) ?? 0))
     return result
   })

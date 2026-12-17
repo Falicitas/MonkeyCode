@@ -1,4 +1,5 @@
 import { readPermission, type DevicePermission } from "./device-permissions.ts"
+import { readConnectorAccess, type ConnectorAccess } from "./device-connectors.ts"
 
 export type DeviceQuestion = {
   header: string
@@ -53,6 +54,7 @@ interface PendingDelivery {
 }
 export interface PendingQuestion extends PendingDelivery {
   kind: "question"
+  connectorAccess?: ConnectorAccess
   questions?: DeviceQuestion[]
   answer: (response: Response) => Promise<void>
 }
@@ -179,11 +181,13 @@ export function createDeviceInteractions(io: {
     receive(id: RpcId, method: string, p: unknown) {
       const referenced = method === "_monkeyai/session/interaction/request"
       if (!record(p)) return false
+      // 仅设备专用请求能打开连接器接入卡，普通提问中的同名元数据不可信。
+      const access = method === "_monkeyai/session/connector_access" ? readConnectorAccess(p.connectorAccess) : undefined
       const kind = referenced
         ? p.kind
         : method === "session/request_permission"
           ? "permission"
-          : method === "_monkeyai/session/question"
+          : method === "_monkeyai/session/question" || access
             ? "question"
             : undefined
       if (kind !== "permission" && kind !== "question") return false
@@ -210,7 +214,7 @@ export function createDeviceInteractions(io: {
       if (
         referenced
           ? !uuid(version) || !uuid(p.deliveryId)
-          : (kind === "permission" ? !permission : !questions(p.questions)) ||
+          : (kind === "permission" ? !permission : !access && !questions(p.questions)) ||
             ((version !== undefined || meta?.answerMethod !== undefined) &&
               (!uuid(version) ||
                 !record(meta) ||
@@ -219,6 +223,7 @@ export function createDeviceInteractions(io: {
       )
         return false
       if (entries.has(id)) return true
+      if (access?.repair && access.repair !== "credential") { io.reply(id, { cancelled: true }); return true }
       if (version && withdrawn.has(JSON.stringify([sessionId, version]))) {
         io.reply(id, release(kind))
         return true
@@ -319,6 +324,7 @@ export function createDeviceInteractions(io: {
             : {
                 key,
                 kind,
+                ...(access && { connectorAccess: access }),
                 questions:
                   !referenced && questions(p.questions)
                     ? p.questions

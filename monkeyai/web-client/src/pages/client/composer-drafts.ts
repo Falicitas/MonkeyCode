@@ -3,7 +3,10 @@ import {
   type MessageQuote,
 } from "../../lib/device-message-quotes.ts"
 import type { DraftFile } from "../../lib/device-uploads.ts"
+import { ruleChoices, type RuleChoices } from "../../lib/device-rules.ts"
+import { cleanConnectorChanges, type ConnectorChange } from "../../lib/device-connectors.ts"
 import type { QueueState } from "../../lib/device-workspace.ts"
+import { restoreDraftKnowledge } from "../../lib/device-knowledge.ts"
 import { draftChoices, validDraftSkill, type DraftSkill, type SkillChoices } from "../../lib/device-skills.ts"
 
 export function draftKey(
@@ -25,9 +28,13 @@ export function draftKey(
 
 type Draft = {
   text: string
+  expertId?: string
   goalArmed?: boolean
   skill?: DraftSkill
   skillChoices?: SkillChoices
+  ruleChoices?: RuleChoices
+  connectorChoices?: ConnectorChange[]
+  knowledgeIds?: string[]
   pendingSkill?: DraftSkill
   files?: DraftFile[]
   pendingFiles?: DraftFile[]
@@ -39,6 +46,9 @@ type Draft = {
   destination?: string
   folder?: string
 }
+// 仅在本地更新时区分用户主动恢复继承与会话创建后的清理，不持久化操作标记。
+type DraftChange = Omit<Partial<Draft>, "knowledgeIds"> & { knowledgeIds?: string[] | "inherit" }
+
 // 二进制内容只留在当前页。刷新后保留文件占位，要求重选，不能无附件误发。
 function metadata(value: unknown): DraftFile[] | undefined {
   if (!Array.isArray(value)) return
@@ -67,8 +77,12 @@ export function composerDrafts() {
         const session = kind === "session" ? id : ""
         return {
           text: value.text,
+          ...(kind === "new" && typeof value.expertId === "string" && value.expertId && { expertId: value.expertId }),
           goalArmed: value.goalArmed === true,
           skillChoices: kind === "new" ? draftChoices(value.skillChoices) : undefined,
+          ...(kind === "new" && value.ruleChoices && {ruleChoices: ruleChoices(value.ruleChoices)}),
+          ...(kind === "new" && value.connectorChoices && { connectorChoices: cleanConnectorChanges(value.connectorChoices) }),
+          knowledgeIds: kind === "new" ? restoreDraftKnowledge(value.knowledgeIds) : undefined,
           ...(validDraftSkill(value.skill, value.text) ? { skill: value.skill } : {}),
           ...(typeof value.pending === "string" && validDraftSkill(value.pendingSkill, value.pending) ? { pendingSkill: value.pendingSkill } : {}),
           destination: typeof value.destination === "string" ? value.destination : undefined,
@@ -93,13 +107,23 @@ export function composerDrafts() {
       return { text: "" }
     }
   }
-  function update(key: string, change: Partial<Draft>, durable = false) {
-    const next = { ...read(key), ...change }
+  function update(key: string, change: DraftChange, durable = false) {
+    const { knowledgeIds, ...rest } = change
+    const next = { ...read(key), ...rest }
+    if (next.connectorChoices) next.connectorChoices = cleanConnectorChanges(next.connectorChoices)
+    if (Object.hasOwn(change, "knowledgeIds")) {
+      const [, , kind] = JSON.parse(key.slice("monkeyai.web.draft:".length))
+      next.knowledgeIds = kind === "new" && knowledgeIds !== "inherit" ? restoreDraftKnowledge(knowledgeIds) : undefined
+    }
     if (!validDraftSkill(next.skill, next.text)) delete next.skill
     try {
       if (
         next.text ||
+        next.expertId ||
         Object.keys(next.skillChoices ?? {}).length ||
+        Object.keys(next.ruleChoices ?? {}).length ||
+        next.connectorChoices?.length ||
+        next.knowledgeIds !== undefined ||
         next.quotes?.length ||
         next.files?.length ||
         next.pending !== undefined ||
@@ -116,6 +140,9 @@ export function composerDrafts() {
       else localStorage.removeItem(key)
     } catch {
       if (durable) throw new Error("无法保存发送记录，消息未发送。")
+      // 选库（含明确清空）不能只在内存中生效，否则刷新后会悄悄恢复旧范围。
+      if (knowledgeIds === "inherit" || (knowledgeIds !== undefined && next.knowledgeIds !== undefined))
+        throw new Error("无法保存知识库选择，仍使用原范围。请检查浏览器存储后重新选择。")
       /* 当前页面的内存副本仍然可用。 */
     }
     memory.set(key, next)

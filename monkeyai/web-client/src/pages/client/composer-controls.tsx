@@ -1,18 +1,18 @@
-import { useRef, useState, type ReactNode } from "react"
+import type { ReactNode } from "react"
 import {
   Tooltip,
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
-import assistantAvatar from "@/assets/composer-assistant.png"
+import { ComposerExpertPanel, ExpertChip, type PickerProps } from "./composer-experts"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowDown01Icon,
   FlashIcon,
   ShieldPlusIcon,
 } from "@hugeicons/core-free-icons"
-import { ChevronDown, Folder, Plus, Sparkles } from "lucide-react"
+import { ChevronDown, Folder, Plus } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,13 +24,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import type { DeviceChannel } from "@/lib/device-connection"
-import { ComposerActionsMenu } from "./composer-actions-menu"
-import type { ComposerChoice } from "@/lib/device-composer-options"
+import { ComposerActionsMenu, type KnowledgeMenu } from "./composer-actions-menu"
 import type { Project } from "@/lib/device-workspace"
 
-const row = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === "object" && !Array.isArray(v)
 const modes: Record<string, string> = {
   auto: "按需确认",
   bypassPermissions: "完全信任",
@@ -272,255 +268,29 @@ export function PermissionControl({
   )
 }
 
-type Named = { id: string; name: string; description?: string }
-async function readExperts(
-  ch: DeviceChannel,
-  session: string
-): Promise<Named[]> {
-  const value = await ch.request("_monkeyai/session/resources", {
-    sessionId: session,
-  })
-  if (!row(value) || value.sessionId !== session)
-    throw new Error("无法确认当前会话的专家。")
-  const items =
-    row(value.snapshot) && Array.isArray(value.snapshot.items)
-      ? value.snapshot.items.filter(row)
-      : []
-  const experts = items
-    .filter(
-      (x) =>
-        x.kind === "expert" &&
-        x.available === true &&
-        typeof x.id === "string" &&
-        typeof x.name === "string"
-    )
-    .map((x) => ({
-      id: String(x.id),
-      name: String(x.name),
-      description:
-        typeof x.description === "string" ? x.description : undefined,
-    }))
-  const expert = value.expert
-  if (
-    row(expert) &&
-    typeof expert.id === "string" &&
-    typeof expert.name === "string"
-  )
-    experts.push({
-      id: expert.id,
-      name: expert.name,
-      description:
-        typeof expert.description === "string" ? expert.description : undefined,
-    })
-  return experts
-}
-function ExpertPanel({
-  items,
-  value,
-  disabled,
-  onSelect,
-}: {
-  items: Named[]
-  value?: string
-  disabled: boolean
-  onSelect: (id: string) => void
-}) {
-  const [query, setQuery] = useState("")
-  const list = useRef<HTMLDivElement>(null)
-  const [height, setHeight] = useState<number>()
-  const visible = items.filter((e) =>
-    (e.name + " " + (e.description ?? ""))
-      .toLocaleLowerCase()
-      .includes(query.trim().toLocaleLowerCase())
-  )
-  return (
-    <>
-      <input
-        className="dc-expert-search"
-        aria-label="搜索专家名称或擅长领域"
-        placeholder="搜索专家名称或擅长领域"
-        value={query}
-        onChange={(e) => {
-          if (!query) setHeight(list.current?.clientHeight)
-          setQuery(e.target.value)
-          if (list.current) list.current.scrollTop = 0
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault()
-            list.current
-              ?.querySelector<HTMLElement>(
-                '[role="menuitemradio"]:not([aria-disabled="true"])'
-              )
-              ?.focus()
-          }
-          if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation()
-        }}
-      />
-      <div
-        className="dc-expert-list"
-        ref={list}
-        style={{ height: query ? height : undefined }}
-      >
-        {visible.length > 1 && visible[0].id === "" && (
-          <p className="dc-expert-label">置顶</p>
-        )}
-        <DropdownMenuRadioGroup
-          value={value}
-          onValueChange={onSelect}
-          aria-label="专家"
-        >
-          {visible.map((e) => (
-            <DropdownMenuRadioItem
-              key={e.id}
-              value={e.id}
-              label={e.name}
-              title={e.description}
-              disabled={disabled}
-              closeOnClick
-            >
-              <span className="dc-expert-icon">
-                {e.id ? (
-                  <Sparkles size={16} />
-                ) : (
-                  <img src={assistantAvatar} alt="" />
-                )}
-              </span>
-              <span className="dc-expert-copy">
-                <span>{e.name}</span>
-                <small>{e.description}</small>
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        {!visible.length && <p className="dc-expert-empty">没有匹配的专家</p>}
-      </div>
-      <div className="dc-expert-footer">
-        <DropdownMenuItem disabled>管理专家</DropdownMenuItem>
-      </div>
-    </>
-  )
-}
 type Options = {
-  session: string
-  channel?: DeviceChannel
-  choice?: ComposerChoice
-  knownExperts: string[]
-  disabled: boolean
-  configuring: boolean
-  running: boolean
-  onExpert: (v: string) => void
+  expertPicker: PickerProps
   pickFiles?: () => void
   onGoal?: () => void
   goalChip?: ReactNode
   skillPanel?: (close: () => void) => ReactNode
   skillCount?: number
+  onActionsOpen: (open: boolean) => void
+  knowledgeMenu?: KnowledgeMenu
+  rulePanel?: (close: () => void) => ReactNode
+  ruleCount?: number
+  connectorPanel?: (close: () => void) => ReactNode
+  connectorCount?: number
   fileHint?: string
 }
-export function ComposerTools({
-  session,
-  channel,
-  choice,
-  knownExperts,
-  disabled,
-  configuring,
-  running,
-  onExpert,
-  pickFiles,
-  onGoal,
-  goalChip,
-  skillPanel,
-  skillCount,
-  fileHint,
-}: Options) {
-  const [result, setResult] = useState<{
-    ch: DeviceChannel
-    session: string
-    data?: Named[]
-    error?: string
-  }>()
-  const seq = useRef(0)
-  const current =
-    result?.ch === channel && result?.session === session ? result : undefined
-  const load = (open: boolean) => {
-    if (!open || !channel || !session) return
-    const n = ++seq.current
-    void readExperts(channel, session).then(
-      (data) => {
-        if (n === seq.current) setResult({ ch: channel, session, data })
-      },
-      (e) => {
-        if (n === seq.current)
-          setResult({
-            ch: channel,
-            session,
-            error: e instanceof Error ? e.message : "设备未返回资源清单。",
-          })
-      }
-    )
-  }
-  const experts = new Map(
-    knownExperts.map((id): [string, Named] => [id, { id, name: id }])
-  )
-  for (const x of current?.data ?? []) experts.set(x.id, x)
-  const id = choice?.expertId
-  const roleName = id
-    ? (experts.get(id)?.name ?? id)
-    : choice
-      ? "通用助理"
-      : "角色未确认"
-  const roles = (
-    <ExpertPanel
-      items={[
-        {
-          id: "",
-          name: "通用助理",
-          description: "解答问题、撰写内容、分析资料和编写代码。",
-        },
-        ...Array.from(experts.values()).filter(
-          (e) => e.id && e.id !== "monkeyai-design"
-        ),
-      ]}
-      value={id}
-      disabled={disabled || running || configuring}
-      onSelect={onExpert}
-    />
-  )
+export function ComposerTools({expertPicker,goalChip,...actions}: Options) {
   return (
     <div className="dc-tools-left">
       <ComposerActionsMenu
-        pickFiles={pickFiles}
-        onGoal={onGoal}
-        skillPanel={skillPanel}
-        skillCount={skillCount}
-        fileHint={fileHint}
+        {...actions}
+        expertPanel={close => <ComposerExpertPanel {...expertPicker} close={close} />}
       />
-      <DropdownMenu modal={false} onOpenChange={load}>
-        <DropdownMenuTrigger
-          type="button"
-          className="dc-chip dc-role"
-          disabled={disabled || running}
-          aria-label={"执行角色：" + roleName}
-          title={"执行角色：" + roleName}
-        >
-          <span className="dc-avatar">
-            {id ? (
-              <Sparkles size={16} />
-            ) : (
-              <img src={assistantAvatar} alt="" width={20} height={20} />
-            )}
-          </span>
-          <span className="dc-role-name">{roleName}</span>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          side="top"
-          sideOffset={8}
-          className="dc-menu dc-expert-menu"
-        >
-          {roles}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <ExpertChip {...expertPicker} />
       {goalChip}
     </div>
   )

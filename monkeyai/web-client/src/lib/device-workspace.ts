@@ -1,6 +1,8 @@
 import type { DeviceChannel } from "./device-connection"
+import type { ConnectorChange } from "./device-connectors"
 import type { PendingInteraction } from "./device-interactions"
 import type { UploadedFile } from "./device-uploads"
+import type { KnowledgeChange } from "./device-knowledge"
 import { deliveredFiles, type ChatFile } from "./device-chat-files.ts"
 import {
   canvasParts,
@@ -808,7 +810,7 @@ export async function createSession(
   choice?: ComposerChoice,
   selection?: Selection,
   folder = "",
-  resourceChanges?: { kind: string; id: string; enabled: boolean }[],
+  resourceChanges?: (ConnectorChange | KnowledgeChange | { kind: string; id: string; enabled: boolean })[],
   onCreated?: (meta: Pick<SessionSnapshot, "goal" | "goalModeAvailable">) => void
 ) {
   if (!ch.canWrite) throw new Error("需要会话控制授权。")

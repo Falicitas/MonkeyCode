@@ -2,11 +2,15 @@ import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
   BookOpen01Icon,
+  LibraryIcon,
   Coins01Icon,
   Globe02Icon,
+  GraduationCapIcon,
   PaintBoardIcon,
+  McpServerIcon,
   RefreshIcon,
   Settings02Icon,
+  Shield01Icon,
   Target01Icon,
   UserIcon,
 } from "@hugeicons/core-free-icons"
@@ -27,6 +31,10 @@ import { AppearancePanel } from "./workspace-appearance"
 import { DeviceSettingsPanel } from "./workspace-device-settings"
 import { ChangePasswordDialog } from "./change-password-dialog"
 import { SkillSettingsPanel } from "./workspace-skill-settings"
+import { RuleSettingsPanel } from "./workspace-rule-settings"
+import { ExpertSettingsPanel } from "./workspace-expert-settings"
+import { ConnectorSettingsPanel } from "./workspace-connector-settings"
+import { KnowledgeSettingsPanel } from "../knowledge/catalog"
 import { GoalSettingsPanel } from "./workspace-goal-settings"
 import { Button } from "@/components/ui/button"
 import {
@@ -41,6 +49,8 @@ import {
 import { useAuth } from "@/hooks/use-auth"
 import { restoreDeviceGrant } from "@/lib/workspace-oauth"
 import { skillFirstPages } from "@/lib/skill-first-pages"
+import { knowledgeFirstPages } from "@/lib/knowledge-first-pages"
+import { useSettingPages } from "./use-setting-pages"
 import {
   lastBalance,
   readBalance,
@@ -268,18 +278,31 @@ const sections = [
   { id: "account", label: "账号", icon: UserIcon, Panel: AccountPanel },
   { id: "devices", label: "设备", icon: Globe02Icon, Panel: DeviceSettingsPanel },
   { id: "goals", icon: Target01Icon, Panel: GoalSettingsPanel },
+  { id: "experts", label: "专家库", icon: GraduationCapIcon, Panel: ExpertSettingsPanel },
   { id: "skills", label: "技能库", icon: BookOpen01Icon, Panel: SkillSettingsPanel },
+  { id: "rules", label: "规则", icon: Shield01Icon, Panel: RuleSettingsPanel },
+  { id: "connectors", label: "连接器", icon: McpServerIcon, Panel: ConnectorSettingsPanel },
+  { id: "knowledge", label: "知识库", icon: LibraryIcon, Panel: KnowledgeSettingsPanel },
   { id: "billing", label: "积分", icon: Coins01Icon, Panel: BillingPanel },
   { id: "appearance", label: "外观", icon: PaintBoardIcon, Panel: AppearancePanel },
 ] as const
 
 export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerClassName }: {
-  iconOnly?: boolean; startAt?: "skills" | "devices"; onClose?: () => void; triggerClassName?: string
+  iconOnly?: boolean; startAt?: "skills" | "devices" | "connectors" | "experts" | "rules" | "knowledge"; onClose?: () => void; triggerClassName?: string
 }) {
   const { user, logout } = useAuth()
   const { t } = useTranslation("goal")
   const grant = user && restoreDeviceGrant(user.id)
   const overview = user && grant ? skillFirstPages(user.id, grant) : null
+  const pages = useSettingPages(user?.id)
+  useEffect(() => {
+    if (pages) for (const kind of ["connector", "expert", "rule"] as const) void pages[kind].preload().catch(() => {})
+  }, [pages])
+  const knowledge = knowledgeFirstPages(user?.id ?? "", grant ?? null)
+  useEffect(() => {
+    if (!knowledge) return
+    for (const source of ["all", "team", "mine", "shared"] as const) void knowledge.read(source).catch(() => {})
+  }, [knowledge])
   useEffect(() => {
     // 设置入口挂载后先准备三类目录首页，直接从输入框打开技能库也复用同一请求。
     if (overview) for (const source of ["team", "mine", "shared"] as const) void overview.read(source).catch(() => {})
@@ -361,7 +384,7 @@ export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerC
               ? busy
                 ? "请稍候，正在结束当前网页登录会话。"
                 : "退出后，需要重新登录才能使用当前网页工作台。"
-              : "管理当前账号、设备、目标预算和个人技能，查看积分余额与周期额度，调整工作台外观。"}
+              : "管理当前账号、设备、目标预算、专家、技能、规则、连接器和知识库，查看积分余额与周期额度，调整工作台外观。"}
           </DialogDescription>
         </DialogHeader>
         {confirm ? (
