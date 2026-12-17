@@ -28,10 +28,14 @@ func TestNetworkRejectsForeignOwnership(t *testing.T) {
 		}
 	}
 	r := rules(n, "spec")
-	for _, want := range []string{"fib daddr type local drop", "169.254.0.0/16", "100.100.100.200/32", "tcp dport { 22, 80, 443 } accept", "meta nfproto != ipv4 drop"} {
+	for _, want := range []string{"fib daddr type local drop", "169.254.0.0/16", "100.100.100.200/32", "ip daddr 1.1.1.1 tcp dport 53 accept", "meta nfproto != ipv4 drop"} {
 		if !strings.Contains(r, want) {
 			t.Fatal(want)
 		}
+	}
+	_, public, ok := strings.Cut(r, "ip daddr { "+denied+" } counter drop")
+	if !ok || !strings.HasPrefix(strings.TrimSpace(public), "tcp dport != 53 accept") {
+		t.Fatal("应先拒绝受保护地址，再允许除 DNS 外的公网 TCP", r)
 	}
 }
 func TestNetworkContainerNames(t *testing.T) {

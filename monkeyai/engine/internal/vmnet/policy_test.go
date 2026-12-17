@@ -11,7 +11,7 @@ func TestIsolatedNetworkDoesNotGainPublicOrCenterAccess(t *testing.T) {
 	manager.config.Policy = "isolated"
 	manager.config.Exceptions = []Exception{{IP: netip.MustParseAddr("10.1.2.3"), Port: 8888}}
 	rules := manager.rules(record{ID: strings.Repeat("a", 64), Slot: 1})
-	if strings.Contains(rules, "udp dport 53 accept") || strings.Contains(rules, "tcp dport { 22, 80, 443 }") || strings.Contains(rules, "tcp dport 8888 accept") {
+	if strings.Contains(rules, "udp dport 53 accept") || strings.Contains(rules, "tcp dport != 53 accept") || strings.Contains(rules, "tcp dport 8888 accept") {
 		t.Fatal("隔离环境获准外部网络", rules)
 	}
 }

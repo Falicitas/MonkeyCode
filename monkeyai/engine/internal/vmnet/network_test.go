@@ -37,6 +37,10 @@ func TestNetworkPlanAndRules(t *testing.T) {
 			t.Fatalf("缺少隔离规则: %s", expected)
 		}
 	}
+	_, public, ok := strings.Cut(rules, "ip daddr { "+denied+" } drop;")
+	if !ok || !strings.HasPrefix(strings.TrimSpace(public), "tcp dport != 53 accept; drop;") {
+		t.Fatal("应先拒绝受保护地址，再允许除 DNS 外的公网 TCP", rules)
+	}
 }
 func TestNetworkConfigRejectsUnsafeValues(t *testing.T) {
 	for _, change := range []func(*Config){

@@ -185,7 +185,7 @@ table inet %s {
  ct state invalid drop
  fib daddr type local drop
  %s%s ip daddr { %s } counter drop
- tcp dport { 22, 80, 443 } accept
+ tcp dport != 53 accept
  drop
  }
 }

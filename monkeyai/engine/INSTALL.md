@@ -18,7 +18,7 @@ sudo bash -c "$(curl -kfsSL 'https://server.example/api/host/v1/install.sh?token
 
 - `--proxy http://proxy.example:443`：无凭据的 HTTP(S) 代理，应用于安装器下载与注册、宿主引擎请求、Docker 拉镜像、云电脑 Runtime 的 HTTP(S) 请求。代理要能转发所需的 WebSocket 连接。配置 Docker 代理需要重启 Docker，如有运行中或暂停的容器，安装器会拒绝重启。
 - `--no-proxy 10.2.98.116,localhost`：逗号分隔的直连目标；须与 `--proxy` 一起使用。
-- `--allow-private-cidrs 10.2.98.116/32`：放行容器到指定远端内网地址。若代理本身位于私网，也须显式放行代理地址；公网代理端口仍须符合公网规则。详见[网络说明](NETWORK.md)。
+- `--allow-private-cidrs 10.2.98.116/32`：放行容器到指定远端内网地址。若代理本身位于私网，也须显式放行代理地址；公网代理可使用除 DNS 专用端口 53 外的任意 TCP 端口。详见[网络说明](NETWORK.md)。
 
 从后台复制一键命令时，可把 `sudo bash -c` 替换为 `sudo MONKEYAI_ENGINE_PROXY=http://proxy.example:443 MONKEYAI_ENGINE_NO_PROXY=10.2.98.116 MONKEYAI_ENGINE_ALLOW_PRIVATE_CIDRS=10.2.98.116/32 bash -c`。首次下载引导脚本的外层 `curl` 在 sudo 之前执行；如也需要代理，请在调用终端设置 `http_proxy`、`https_proxy`、`no_proxy`。
 

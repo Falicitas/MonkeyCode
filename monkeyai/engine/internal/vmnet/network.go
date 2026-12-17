@@ -325,7 +325,7 @@ func (m *Manager) rules(r record) string {
 	}
 	public := ""
 	if m.config.Policy == "public-only" {
-		public = "tcp dport { 22, 80, 443 } accept;"
+		public = "tcp dport != 53 accept;"
 	}
 	return fmt.Sprintf(`create table inet %s { comment "monkeyai-firecracker-%s"; }
 table inet %s {
