@@ -1,4 +1,10 @@
 {
+  "Web 端": "Web",
+  "网页客户端": "Cliente web",
+  "点击体验": "Probar ahora",
+  "全部平台": "Todas las plataformas",
+  "如何选择版本？": "¿Qué versión elijo?",
+  "Windows 按系统版本选择；Mac 在“关于本机”中查看芯片；Linux 运行 uname -m，x86_64 选 x64，aarch64 选 arm64。": "Elige tu versión de Windows. En Mac, revisa el chip en «Acerca de esta Mac». En Linux, ejecuta uname -m: elige x64 para x86_64 o arm64 para aarch64.",
   "博客": "Blog",
   "返回博客列表": "Volver al blog",
   "团队使用 AI 的实战经验与产品比较。": "Guías prácticas y comparaciones de productos para equipos que trabajan con IA.",
@@ -279,5 +285,13 @@
   "登录或下载": "Ingresar o descargar",
   "轻量部署规格：{spec}。": "Para una instalación ligera, puedes empezar con {spec}.",
   "Discord 服务器邀请二维码": "Código QR de invitación al servidor de Discord",
-  "扫码加入 Discord。": "Escanea el código para unirte a nuestro Discord."
+  "扫码加入 Discord。": "Escanea el código para unirte a nuestro Discord.",
+  "Apple 芯片": "Chip de Apple",
+  "Win10/11": "Windows 10/11",
+  "APK 安装包": "Paquete APK",
+  "华为应用市场": "Huawei AppGallery",
+  "当前设备": "Este dispositivo",
+  "桌面端": "Escritorio",
+  "手机端": "Móvil",
+  "银河麒麟、统信 UOS 已上架官方应用商店，可在商店中搜索下载，也可以从上面的 Linux 链接下载 DEB 安装包 或 AppImage 独立版本。": "En Kylin y UnionTech UOS, busca la aplicación en la tienda oficial para descargarla. También puedes descargar el paquete DEB o la versión independiente AppImage desde los enlaces de Linux de arriba."
 }

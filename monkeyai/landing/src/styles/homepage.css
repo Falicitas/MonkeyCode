@@ -12,6 +12,10 @@
 .studio-hero-tagline { margin-top: 16px; color: var(--green); font-size: var(--type-section); line-height: var(--leading-title); text-wrap: balance; }
 .studio-hero-description { margin-top: 24px; color: var(--studio-subtle); font-size: var(--type-body); line-height: var(--leading-body); }
 .studio-actions { display: flex; flex-wrap: wrap; gap: 16px; max-width: 100%; margin-top: 30px; }
+@container (max-width: 510px) {
+  .studio-hero-copy .studio-actions { gap: 12px; }
+  .studio-hero-copy .studio-actions [data-slot='button'] { padding-inline: 16px; }
+}
 body.site-theme .studio-actions [data-slot='button'][data-variant='outline']:not(:disabled):is(:hover, :focus-visible) { border-color: color-mix(in srgb, var(--green) 35%, transparent); color: var(--green); background: transparent; box-shadow: none; }
 /* The community card is portalled outside the clipped hero content. */
 .studio-community-card { z-index: 60; display: grid; justify-items: center; gap: 12px; width: 248px; max-width: calc(100vw - 32px); padding: 20px; border: 1px solid var(--studio-line); border-radius: 12px; color: var(--studio-text); background: var(--studio-surface); box-shadow: 0 12px 40px rgb(23 43 39 / 14%); }
