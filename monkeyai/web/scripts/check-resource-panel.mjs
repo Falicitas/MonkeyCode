@@ -23,14 +23,13 @@ try {
       if (u.searchParams.has("scope_group_id")) groupQueries.push(u.searchParams)
       const kind = u.searchParams.get("kind")
       const skill = kind === "skill"
-      const observed = kind !== "knowledge_base" && kind !== "expert"
       return route.fulfill({
         json: {
           enabled: true,
-          summary_observed: observed,
+          summary_observed: skill,
           summary: skill
             ? { resources: 1, users: 1, tasks: 9, uses: 12 }
-            : { resources: 0, users: 0, tasks: 0, uses: 0 },
+            : { resources: null, users: null, tasks: null, uses: null },
           items: skill
             ? [
                 {
@@ -57,18 +56,10 @@ try {
                     tasks: null,
                     uses: null,
                   },
-                  {
-                    key: "zero",
-                    name: "已覆盖规则",
-                    observed: true,
-                    users: 0,
-                    tasks: 0,
-                    uses: 0,
-                  },
                 ]
               : [],
-          coverage_from: "2026-11-01",
-          usage_from: kind === "rule" ? "2026-11-01" : null,
+          coverage_from: null,
+          usage_from: null,
           trend: skill
             ? [{ day: "2026-11-01", tasks: 9, users: 1, uses: 12 }]
             : [],
@@ -156,20 +147,12 @@ try {
     await page.getByRole("tab", { name: kind, exact: true }).click()
     await page.getByRole("heading", { name: kind + " TOP 10" }).waitFor()
     const metric = page.getByRole("group", { name: "活跃" + kind + "数" })
-    await metric
-      .getByText(kind === "规则" ? "0" : "未采集", { exact: true })
-      .waitFor()
+    await metric.getByText("未采集", { exact: true }).waitFor()
+    assert.equal(await metric.getByText("0", { exact: true }).count(), 0)
   }
   const missing = page.getByRole("row").filter({ hasText: "未覆盖规则" })
   await missing.getByText("未采集", { exact: true }).waitFor()
-  assert.equal(
-    await page
-      .getByRole("row")
-      .filter({ hasText: "已覆盖规则" })
-      .getByText("0", { exact: true })
-      .count(),
-    3
-  )
+  assert.equal(await missing.getByText("0", { exact: true }).count(), 0)
   await missing.getByRole("button").click()
   await page
     .getByRole("heading", { name: "每日使用趋势 · 未覆盖规则" })

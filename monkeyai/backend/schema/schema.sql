@@ -2388,33 +2388,3 @@ ALTER TABLE client_distribution ALTER COLUMN mode SET DEFAULT 'online';
 
 ALTER TABLE client_distribution ADD CONSTRAINT client_distribution_offline_requires_release
     CHECK (mode <> 'offline' OR active IS NOT NULL);
-
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS state_hash_version smallint;
-
-ALTER TABLE session_resource_snapshot_items ADD COLUMN IF NOT EXISTS catalog_resource_id uuid;
-
-ALTER TABLE session_turns
-            ADD COLUMN IF NOT EXISTS expert_id uuid,
-            ADD COLUMN IF NOT EXISTS report_hash_version smallint,
-            ADD COLUMN IF NOT EXISTS snapshot_covered_types text[],
-            ADD COLUMN IF NOT EXISTS usage_covered_types text[];
-
-CREATE TABLE IF NOT EXISTS session_turn_resource_usages (
-    session_id    uuid NOT NULL,
-    turn_index    integer NOT NULL,
-    resource_type text NOT NULL CHECK (resource_type IN ('knowledge_base', 'skill', 'rule')),
-    resource_id   uuid,
-    reported_key  text CHECK (btrim(reported_key) <> ''),
-    use_count     integer NOT NULL CHECK (use_count > 0),
-    failed_count  integer CHECK (failed_count BETWEEN 0 AND use_count),
-    UNIQUE NULLS NOT DISTINCT (session_id, turn_index, resource_type, resource_id, reported_key),
-    CHECK (resource_id IS NOT NULL OR resource_type = 'skill'),
-    CHECK (resource_id IS NULL OR reported_key IS NULL),
-    CHECK (resource_type <> 'skill' OR resource_id IS NOT NULL OR failed_count IS NOT NULL),
-    FOREIGN KEY (session_id, turn_index) REFERENCES session_turns_keys(session_id, turn_index) ON DELETE CASCADE,
-    CHECK (resource_type <> 'rule' OR (use_count = 1 AND failed_count IS NULL))
-);
-
-ALTER TABLE client_releases
-    ADD COLUMN IF NOT EXISTS storage_kind text CHECK (storage_kind IN ('instance', 'oss')),
-    ADD COLUMN IF NOT EXISTS deleted_at timestamptz;

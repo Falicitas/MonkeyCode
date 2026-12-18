@@ -327,17 +327,6 @@ sql:
       sql_package: pgx/v5
       omit_unused_structs: true
 
-- engine: postgresql
-  schema: schema/schema.sql
-  queries: internal/reportcatalog/query.sql
-  gen:
-    go:
-      package: sqlc
-      out: internal/reportcatalog/sqlc
-      sql_package: pgx/v5
-      emit_pointers_for_null_types: true
-      omit_unused_structs: true
-
 overrides:
   go:
     overrides:

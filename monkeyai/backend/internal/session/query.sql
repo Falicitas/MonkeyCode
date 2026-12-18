@@ -1,8 +1,3 @@
--- name: SaveActualUsage :exec
-INSERT INTO session_turn_resource_usages(session_id,turn_index,resource_type,resource_id,use_count)
-SELECT sqlc.arg(session_id)::uuid, u.turn_index, u.type, u.id, u.use_count
-FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS u(turn_index integer, type text, id uuid, use_count integer);
-
 -- name: GetSession :one
 SELECT jsonb_build_object(
  'id',id,'owner_user_id',owner_user_id,'group_id',group_id,'parent_session_id',parent_session_id,
@@ -11,7 +6,6 @@ SELECT jsonb_build_object(
  'last_active_at',last_active_at,'ended_at',ended_at,'deleted_at',deleted_at,'purged_at',purged_at,
  'placeholder',placeholder,'started_provis',started_at_provisional,'clock_suspect',clock_suspect,
  'state_seq',state_seq,'state_hash',encode(state_hash,'base64'),'state_received_at',state_received_at,
- 'state_hash_version',state_hash_version,
  'resources_id',resources_snapshot_id,'acked_turn',acked_turn,'facts_version',facts_version,
  'last_stop_reason',last_stop_reason,'active_seconds',active_seconds,
  'client_deleted_at',client_deleted_at,'reporting_enabled_at',reporting_enabled_at,'host_verified',host_verified
@@ -25,7 +19,6 @@ SELECT jsonb_build_object(
  'last_active_at',last_active_at,'ended_at',ended_at,'deleted_at',deleted_at,'purged_at',purged_at,
  'placeholder',placeholder,'started_provis',started_at_provisional,'clock_suspect',clock_suspect,
  'state_seq',state_seq,'state_hash',encode(state_hash,'base64'),'state_received_at',state_received_at,
- 'state_hash_version',state_hash_version,
  'resources_id',resources_snapshot_id,'acked_turn',acked_turn,'facts_version',facts_version,
  'last_stop_reason',last_stop_reason,'active_seconds',active_seconds,
  'client_deleted_at',client_deleted_at,'reporting_enabled_at',reporting_enabled_at,'host_verified',host_verified
@@ -90,7 +83,7 @@ WHERE id=sqlc.arg(id)::uuid;
 
 -- name: SetState :exec
 UPDATE sessions SET state_seq=(sqlc.arg(payload)::jsonb->>'state_seq')::bigint,
- state_hash=decode(sqlc.arg(payload)::jsonb->>'state_hash','hex'), state_hash_version=2,
+ state_hash=decode(sqlc.arg(payload)::jsonb->>'state_hash','hex'),
  state_received_at=(sqlc.arg(payload)::jsonb->>'received_at')::timestamptz,
  updated_at=(sqlc.arg(payload)::jsonb->>'received_at')::timestamptz
 WHERE id=(sqlc.arg(payload)::jsonb->>'id')::uuid;
@@ -117,7 +110,7 @@ UPDATE sessions SET
 WHERE id=(sqlc.arg(payload)::jsonb->>'id')::uuid;
 
 -- name: GetTurnHash :one
-SELECT report_hash, report_hash_version
+SELECT report_hash
 FROM session_turns WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2) FOR UPDATE;
 
 -- name: LegacyTurnContent :one
@@ -147,30 +140,10 @@ SELECT items FROM session_resource_snapshots WHERE session_id=$1::uuid AND snaps
 -- name: SaveSnapshotItem :exec
 INSERT INTO session_resource_snapshot_items
 SELECT (jsonb_populate_record(NULL::session_resource_snapshot_items,sqlc.arg(payload)::jsonb)).*
-ON CONFLICT (session_id,snapshot_id,resource_id) DO UPDATE
-SET catalog_resource_id=EXCLUDED.catalog_resource_id
-WHERE session_resource_snapshot_items.catalog_resource_id IS NULL
-  AND session_resource_snapshot_items.kind=EXCLUDED.kind AND EXCLUDED.catalog_resource_id IS NOT NULL;
-
--- name: MissingSnapshotResources :many
-SELECT DISTINCT kind, resource_id FROM session_resource_snapshot_items
-WHERE session_id=sqlc.arg(session_id)::uuid AND snapshot_id=ANY(sqlc.arg(snapshots)::text[])
-  AND catalog_resource_id IS NULL AND kind IN ('expert','skill','rule','connector','knowledge_base');
-
--- name: FillSnapshotResources :exec
-UPDATE session_resource_snapshot_items i SET catalog_resource_id=m.id
-FROM jsonb_to_recordset(sqlc.arg(mappings)::jsonb) AS m(kind text, resource_id text, id uuid)
-WHERE i.session_id=sqlc.arg(session_id)::uuid AND i.snapshot_id=ANY(sqlc.arg(snapshots)::text[])
-  AND i.kind=m.kind AND i.resource_id=m.resource_id AND i.catalog_resource_id IS NULL;
+ON CONFLICT (session_id,snapshot_id,resource_id) DO NOTHING;
 
 -- name: HasSnapshot :one
 SELECT EXISTS(SELECT 1 FROM session_resource_snapshots WHERE session_id=$1::uuid AND snapshot_id=$2);
-
--- name: SnapshotSkillIDs :many
-SELECT snapshot_id, resource_id, catalog_resource_id::text AS skill_id
-FROM session_resource_snapshot_items
-WHERE session_id=sqlc.arg(session_id)::uuid AND snapshot_id=ANY(sqlc.arg(snapshots)::text[])
-    AND kind='skill' AND catalog_resource_id IS NOT NULL;
 
 -- name: SaveTurn :exec
 INSERT INTO session_turns

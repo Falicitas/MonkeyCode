@@ -1372,7 +1372,7 @@ paths:
         schema: {type: string, format: uuid}
     post:
       summary: 批量追加已完成的轮次报告
-      description: 接收已完成轮次的统计事实、可选用户正文及封存本轮时的会话标题；仅处理已声明字段，未知字段会被忽略。重放旧服务端已确认且无摘要版本的轮次时，按旧规则忽略 expert_id、snapshot_covered_types、usage_covered_types 和 resource_usage。新增轮次和已有新版轮次仍校验扩展字段。
+      description: 接收已完成轮次的统计事实、可选用户正文及封存本轮时的会话标题。旧版原始摘要的重试忽略 expert_id、snapshot_covered_types、usage_covered_types 和 resource_usage。新轮次校验这些扩展字段并纳入重试摘要，不单独存储它们，也不将其作为已采集的统计事实。
       parameters:
         - name: X-MAI-Machine-ID
           in: header
@@ -1415,17 +1415,17 @@ paths:
                     properties:
                       turn_index: {type: integer, minimum: 1}
                       facts_version: {type: integer, minimum: 1, description: 单轮版本优先。新写入轮次的专家字段均参与摘要校验，版本 2 起支持覆盖类型和实际用量。}
-                      expert_id: {type: [string, 'null'], description: 开轮专家上报键。支持服务端 UUID 和内置标识 monkeyai-design、monkeyai-office。缺省、显式 null、空字符串或无法匹配的标识均按通用专家记录；新轮次重试须保留原始表示。}
+                      expert_id: {type: [string, 'null'], description: 开轮专家上报键。新轮次重试须保留原始表示，不根据缺省、空值或未知标识推断通用助理。}
                       snapshot_covered_types: {type: array, uniqueItems: true, items: {type: string, enum: [skill, expert, rule, knowledge_base, connector]}}
                       usage_covered_types:
                         type: array
-                        description: 版本 2 起，列出本轮已采集实际用量的类型。已覆盖但无使用记录表示用量为零，未覆盖不代表零用量。
+                        description: 版本 2 起，列出客户端采集的实际用量类型。仅用于校验和重试，不作为服务端零用量的依据。
                         uniqueItems: true
                         maxItems: 2
                         items: {type: string, enum: [knowledge_base, rule]}
                       resource_usage:
                         type: array
-                        description: 版本 2 起，同一轮内的资源类型和 ID 组合不得重复。规则和知识库按资源类型及 UUID 归属，无法匹配目录的条目不计入。补传时不按当前授权、启用状态或专家绑定过滤；上报不授予资源访问权。
+                        description: 版本 2 起，同一轮内的资源类型和 ID 组合不得重复。仅用于校验和重试，不记录明细、不授予资源访问权。规则和知识库面板显示未采集。
                         maxItems: 200
                         items:
                           type: object

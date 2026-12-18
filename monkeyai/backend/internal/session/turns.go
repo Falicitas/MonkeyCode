@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/reportcatalog"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/session/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
@@ -52,7 +51,6 @@ var allowedErrorCodes = map[string]struct{}{
 type preparedTurn struct {
 	statsOnly bool
 	report    *reportedTurn
-	expertKey string
 	input     turnInput
 	hash      []byte
 	facts     int32
@@ -169,42 +167,6 @@ func (s *Service) postTurns(w http.ResponseWriter, r *http.Request) {
 		"acked_turn": row.AckedTurn, "accepted": accepted, "duplicates": duplicates,
 		"snapshots_acked": ackedSnapshots,
 	})
-}
-
-func (item normalizedSnapshotItem) catalogKey() reportcatalog.Resource {
-	r := reportcatalog.Resource{Kind: item.Kind, Key: item.ID}
-	// 同一批次可能包含相同名称键的多个历史版本，不能共用一次名称解析。
-	if item.Kind == "skill" && reportcatalog.NamedSkill(item.ID) {
-		r.Digest = strings.TrimPrefix(strings.ToLower(inputString(item.Digest)), "sha256:")
-		r.Version = strings.TrimPrefix(strings.ToLower(inputString(item.Version)), "sha256:")
-	}
-	return r
-}
-
-func batchResources(snapshots []preparedSnapshot, turns []preparedTurn, existing map[int32]bool) []reportcatalog.Resource {
-	var keys []reportcatalog.Resource
-	for _, s := range snapshots {
-		for _, item := range s.items {
-			keys = append(keys, item.catalogKey())
-		}
-	}
-	for _, t := range turns {
-		if existing[t.input.TurnIndex] {
-			continue
-		}
-		for _, u := range t.input.ResourceUsage {
-			keys = append(keys, u.key())
-		}
-		if t.expertKey != "" {
-			keys = append(keys, reportcatalog.Resource{Kind: "expert", Key: t.expertKey})
-		}
-		for _, event := range t.input.SkillEvents {
-			if event.SkillID != nil && !reportcatalog.NamedSkill(*event.SkillID) {
-				keys = append(keys, reportcatalog.Resource{Kind: "skill", Key: *event.SkillID})
-			}
-		}
-	}
-	return keys
 }
 
 func parseAfterTurn(r *http.Request) (int32, error) {
@@ -442,9 +404,9 @@ func (turn *preparedTurn) prepareExtensions() error {
 		if turn.facts < 2 || len(in.ResourceUsage) > 200 {
 			return invalidState("资源用量超限或版本不符")
 		}
-		seen := map[reportcatalog.Resource]bool{}
+		seen := map[[2]string]bool{}
 		for _, r := range in.ResourceUsage {
-			k := r.key()
+			k := [2]string{r.Kind, strings.ToLower(r.ID)}
 			if !validUUID(r.ID) || (r.Kind != "rule" && r.Kind != "knowledge_base") || r.Count < 1 || r.Count > 10000 || (r.Kind == "rule" && r.Count != 1) || seen[k] {
 				return invalidState("逐轮资源用量无效")
 			}
@@ -459,7 +421,6 @@ func (turn *preparedTurn) prepareExtensions() error {
 			return invalidState("实际用量覆盖类型无效")
 		}
 	}
-	turn.expertKey = expertKey
 	return nil
 }
 
@@ -566,7 +527,8 @@ func (s *Service) applyBatch(ctx context.Context, tx pgx.Tx, sessionID string, r
 		if err != nil && !fresh {
 			return 0, 0, err
 		}
-		if !fresh && stored.ReportHashVersion == nil {
+		format, expected := replayDigest(stored, turn.statsOnly && !turn.input.hasContent())
+		if !fresh && format == digestLegacy {
 			turn.input.ExpertID = nil
 			turn.input.CoveredTypes = nil
 			turn.input.UsageCoverage = nil
@@ -586,23 +548,14 @@ func (s *Service) applyBatch(ctx context.Context, tx pgx.Tx, sessionID string, r
 			continue
 		}
 		hash := turn.hash
-		expected := stored.ReportHash
-		var version int16
-		if stored.ReportHashVersion != nil {
-			version = *stored.ReportHashVersion
-		}
-		if version == 4 {
-			// 仅降级后省略了全部隐私字段的重试可使用统计摘要。
-			expected = replayDigest(stored.ReportHash, turn.statsOnly && !turn.input.hasContent())
-		} else if version == 3 || (version == 2 && turn.statsOnly && !bytes.Equal(stored.ReportHash, hash)) {
-			// 版本 2 曾同时用于完整和统计摘要；版本 3 明确只校验统计字段。
+		if format == digestStats {
 			hash, err = turnHash(turn.input.withoutContent(), turn.facts)
 			if err != nil {
 				return 0, 0, err
 			}
 		}
 		matched := bytes.Equal(expected, hash)
-		if !matched && turn.statsOnly && !turn.input.hasContent() && (stored.ReportHashVersion == nil || *stored.ReportHashVersion == 2) {
+		if !matched && turn.statsOnly && !turn.input.hasContent() && format == digestLegacy {
 			matched, err = matchLegacyContent(ctx, tx, sessionID, *turn, expected)
 			if err != nil {
 				return 0, 0, err
@@ -622,20 +575,10 @@ func (s *Service) applyBatch(ctx context.Context, tx pgx.Tx, sessionID string, r
 			}
 		}
 	}
-	ids, err := resolveBatchResources(ctx, tx, sessionID, snapshots, turns, existing)
-	if err != nil {
-		return 0, 0, fmt.Errorf("解析本批上报资源归属: %w", err)
-	}
-	skills := make(reportcatalog.SkillEvents)
-	var usage []usageRow
 	for _, snapshot := range snapshots {
-		if err := persistSnapshot(ctx, tx, sessionID, snapshot, ids); err != nil {
+		if err := persistSnapshot(ctx, tx, sessionID, snapshot); err != nil {
 			return 0, 0, err
 		}
-	}
-	snapshotSkills, err := loadSnapshotSkills(ctx, tx, sessionID, turns, existing)
-	if err != nil {
-		return 0, 0, fmt.Errorf("查询轮次快照技能归属: %w", err)
 	}
 	for _, turn := range turns {
 		if existing[turn.input.TurnIndex] {
@@ -644,103 +587,14 @@ func (s *Service) applyBatch(ctx context.Context, tx pgx.Tx, sessionID string, r
 		if err := ensureSnapshot(ctx, tx, sessionID, turn.input.ResourcesID); err != nil {
 			return 0, 0, err
 		}
-		if err := insertTurn(ctx, tx, sessionID, turn, ids); err != nil {
+		if err := insertTurn(ctx, tx, sessionID, turn); err != nil {
 			return 0, 0, err
 		}
-		for _, event := range turn.input.SkillEvents {
-			skills.Add(ids, snapshotSkills[turn.input.ResourcesID], turn.input.TurnIndex, event.SkillID, event.OK)
-		}
-		// 补传时只核对资源身份，当前授权、启用状态及专家绑定不能证明历史使用情况。
-		for _, u := range turn.input.ResourceUsage {
-			if id := ids[u.key()]; id != "" {
-				u.ID = id
-				usage = append(usage, usageRow{turnResource: u, TurnIndex: turn.input.TurnIndex})
-			}
-		}
-	}
-	if err := saveResourceUsage(ctx, tx, sessionID, usage); err != nil {
-		return 0, 0, fmt.Errorf("保存规则和知识库用量: %w", err)
-	}
-	if err := skills.Save(ctx, tx, sessionID); err != nil {
-		return 0, 0, fmt.Errorf("保存技能用量: %w", err)
 	}
 	if err := s.recompute(ctx, tx, sessionID, row.AckedTurn); err != nil {
 		return 0, 0, err
 	}
 	return len(newIndexes), len(existing), nil
-}
-
-func loadSnapshotSkills(ctx context.Context, tx pgx.Tx, sessionID string, turns []preparedTurn, existing map[int32]bool) (map[string]map[string]string, error) {
-	var snapshots []string
-	for _, turn := range turns {
-		if !existing[turn.input.TurnIndex] && len(turn.input.SkillEvents) > 0 {
-			snapshots = append(snapshots, turn.input.ResourcesID)
-		}
-	}
-	if len(snapshots) == 0 {
-		return nil, nil
-	}
-	items, err := sqlc.New(tx).SnapshotSkillIDs(ctx, sqlc.SnapshotSkillIDsParams{SessionID: sessionID, Snapshots: snapshots})
-	if err != nil {
-		return nil, err
-	}
-	ids := make(map[string]map[string]string)
-	for _, item := range items {
-		if ids[item.SnapshotID] == nil {
-			ids[item.SnapshotID] = make(map[string]string)
-		}
-		ids[item.SnapshotID][item.ResourceID] = item.SkillID
-	}
-	return ids, nil
-}
-
-// 随批次重发的快照由 SaveSnapshotItem 补齐，这里只处理新增轮次复用的旧快照。
-func resolveBatchResources(ctx context.Context, tx pgx.Tx, sessionID string, snapshots []preparedSnapshot, turns []preparedTurn, existing map[int32]bool) (reportcatalog.Catalog, error) {
-	keys := batchResources(snapshots, turns, existing)
-	seen := make(map[string]bool)
-	for _, snapshot := range snapshots {
-		seen[snapshot.input.SnapshotID] = true
-	}
-	var reused []string
-	for _, turn := range turns {
-		id := turn.input.ResourcesID
-		if turn.facts >= 2 && !existing[turn.input.TurnIndex] && !seen[id] {
-			reused = append(reused, id)
-			seen[id] = true
-		}
-	}
-	if len(reused) == 0 {
-		return reportcatalog.Resolve(ctx, tx, keys)
-	}
-	q := sqlc.New(tx)
-	missing, err := q.MissingSnapshotResources(ctx, sqlc.MissingSnapshotResourcesParams{SessionID: sessionID, Snapshots: reused})
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range missing {
-		keys = append(keys, reportcatalog.Resource{Kind: item.Kind, Key: item.ResourceID})
-	}
-	ids, err := reportcatalog.Resolve(ctx, tx, keys)
-	if err != nil {
-		return nil, err
-	}
-	var mappings []resource.Object
-	for _, item := range missing {
-		if item.Kind == "skill" && reportcatalog.NamedSkill(item.ResourceID) {
-			continue
-		}
-		if id := ids.ID(reportcatalog.Resource{Kind: item.Kind, Key: item.ResourceID}); id != nil {
-			mappings = append(mappings, resource.Object{"kind": item.Kind, "resource_id": item.ResourceID, "id": *id})
-		}
-	}
-	if len(mappings) == 0 {
-		return ids, nil
-	}
-	data, err := json.Marshal(mappings)
-	if err != nil {
-		return nil, err
-	}
-	return ids, q.FillSnapshotResources(ctx, sqlc.FillSnapshotResourcesParams{SessionID: sessionID, Snapshots: reused, Mappings: data})
 }
 
 func storedAckedTurn(ctx context.Context, tx pgx.Tx, sessionID string, floor int32) (int32, error) {
@@ -761,7 +615,7 @@ func storedAckedTurn(ctx context.Context, tx pgx.Tx, sessionID string, floor int
 	return acked, nil
 }
 
-func persistSnapshot(ctx context.Context, tx pgx.Tx, sessionID string, snapshot preparedSnapshot, ids reportcatalog.Catalog) error {
+func persistSnapshot(ctx context.Context, tx pgx.Tx, sessionID string, snapshot preparedSnapshot) error {
 	q := sqlc.New(tx)
 	payload, err := json.Marshal(resource.Object{
 		"session_id": sessionID, "snapshot_id": snapshot.input.SnapshotID,
@@ -782,13 +636,12 @@ func persistSnapshot(ctx context.Context, tx pgx.Tx, sessionID string, snapshot 
 	if !sameSnapshotJSON(stored, snapshot.json) {
 		return conflict("unknown_resources_snapshot", "同一资源快照 ID 的内容不一致")
 	}
+	if created == 0 {
+		return nil
+	}
 	for index, item := range snapshot.items {
-		if created == 0 && item.Kind == "skill" && reportcatalog.NamedSkill(item.ID) {
-			continue
-		}
 		payload, err := json.Marshal(resource.Object{
-			"catalog_resource_id": ids.ID(item.catalogKey()),
-			"session_id":          sessionID, "snapshot_id": snapshot.input.SnapshotID, "resource_id": item.ID,
+			"session_id": sessionID, "snapshot_id": snapshot.input.SnapshotID, "resource_id": item.ID,
 			"kind": item.Kind, "name": item.Name, "source": item.Source, "version": item.Version,
 			"digest": item.Digest, "enabled": item.Enabled, "available": item.Available,
 			"status": item.Status, "reason": item.Reason,
@@ -837,12 +690,12 @@ func ensureSnapshot(ctx context.Context, tx pgx.Tx, sessionID, snapshotID string
 	return nil
 }
 
-func insertTurn(ctx context.Context, tx pgx.Tx, sessionID string, prepared preparedTurn, ids reportcatalog.Catalog) error {
+func insertTurn(ctx context.Context, tx pgx.Tx, sessionID string, prepared preparedTurn) error {
 	in := prepared.input
-	hashVersion := 2
+	format := digestFull
 	if prepared.statsOnly {
 		in = in.withoutContent()
-		hashVersion = 3
+		format = digestStats
 		hash, err := turnHash(in, prepared.facts)
 		if err != nil {
 			return err
@@ -854,15 +707,12 @@ func insertTurn(ctx context.Context, tx pgx.Tx, sessionID string, prepared prepa
 			return err
 		}
 		prepared.hash = append(prepared.hash, stats...)
-		hashVersion = 4
+		format = digestDual
 	}
+	prepared.hash = append([]byte{format}, prepared.hash...)
 	q := sqlc.New(tx)
 	payload, err := json.Marshal(resource.Object{
-		"expert_id":              ids.ID(reportcatalog.Resource{Kind: "expert", Key: prepared.expertKey}),
-		"report_hash_version":    hashVersion,
-		"snapshot_covered_types": in.CoveredTypes,
-		"usage_covered_types":    in.UsageCoverage,
-		"session_id":             sessionID, "turn_index": in.TurnIndex, "facts_version": prepared.facts,
+		"session_id": sessionID, "turn_index": in.TurnIndex, "facts_version": prepared.facts,
 		"report_hash": fmt.Sprintf(`\x%x`, prepared.hash), "input_seq": in.InputSeq,
 		"started_at": in.StartedAt.Time, "ended_at": in.EndedAt.Time, "received_at": time.Now().UTC(),
 		"stop_reason": in.StopReason, "error_code": in.ErrorCode, "recovered": in.Recovered,

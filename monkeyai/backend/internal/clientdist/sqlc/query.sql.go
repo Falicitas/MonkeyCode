@@ -13,10 +13,10 @@ const deleteRelease = `-- name: DeleteRelease :execrows
 WITH changed AS (
  UPDATE client_distribution AS d SET previous=nullif(d.previous,$1::uuid),revision=d.revision+1
  WHERE d.singleton AND d.revision=$2 AND d.active IS DISTINCT FROM $1::uuid
- AND EXISTS (SELECT 1 FROM client_releases r WHERE r.id=$1::uuid AND r.deleted_at IS NULL)
+ AND EXISTS (SELECT 1 FROM client_releases r WHERE r.id=$1::uuid AND r.root_url<>'')
  RETURNING d.singleton
 )
-UPDATE client_releases SET deleted_at=now() WHERE id=$1::uuid AND EXISTS(SELECT 1 FROM changed)
+UPDATE client_releases SET root_url='',downloads='{}'::jsonb WHERE id=$1::uuid AND EXISTS(SELECT 1 FROM changed)
 `
 
 type DeleteReleaseParams struct {
@@ -24,6 +24,7 @@ type DeleteReleaseParams struct {
 	Revision int64
 }
 
+// 撤下分发入口，保留导入历史所需的发布身份、摘要、版本和平台。
 func (q *Queries) DeleteRelease(ctx context.Context, arg DeleteReleaseParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteRelease, arg.Target, arg.Revision)
 	if err != nil {
@@ -57,20 +58,19 @@ func (q *Queries) Downloads(ctx context.Context, arg DownloadsParams) ([]byte, e
 }
 
 const insertRelease = `-- name: InsertRelease :exec
-INSERT INTO client_releases(id,publisher,release_id,digest,version,root_url,downloads,targets,actor,storage_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::uuid,$10::text)
+INSERT INTO client_releases(id,publisher,release_id,digest,version,root_url,downloads,targets,actor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::uuid)
 `
 
 type InsertReleaseParams struct {
-	ID          string
-	Publisher   string
-	ReleaseID   string
-	Digest      string
-	Version     string
-	RootUrl     string
-	Downloads   []byte
-	Targets     []byte
-	ActorID     string
-	StorageKind string
+	ID        string
+	Publisher string
+	ReleaseID string
+	Digest    string
+	Version   string
+	RootUrl   string
+	Downloads []byte
+	Targets   []byte
+	ActorID   string
 }
 
 func (q *Queries) InsertRelease(ctx context.Context, arg InsertReleaseParams) error {
@@ -84,16 +84,15 @@ func (q *Queries) InsertRelease(ctx context.Context, arg InsertReleaseParams) er
 		arg.Downloads,
 		arg.Targets,
 		arg.ActorID,
-		arg.StorageKind,
 	)
 	return err
 }
 
 const publishRelease = `-- name: PublishRelease :one
 WITH choice AS (
-    SELECT n.id, d.active IS NULL OR n.storage_kind = $2::text AS activate
+    SELECT n.id, d.active IS NULL OR $2::boolean AS activate
     FROM client_distribution d
-    JOIN client_releases n ON n.id=$3::uuid AND n.deleted_at IS NULL
+    JOIN client_releases n ON n.id=$3::uuid AND n.root_url<>''
     WHERE d.singleton
 )
 UPDATE client_distribution d SET
@@ -105,14 +104,14 @@ RETURNING d.active::text AS active_id
 `
 
 type PublishReleaseParams struct {
-	Revision   int64
-	ActiveKind string
-	Release    string
+	Revision    int64
+	SameStorage bool
+	Release     string
 }
 
 // 跨存储的包只进入历史，切换源时由 SelectRelease 一次更新模式和生效版本。
 func (q *Queries) PublishRelease(ctx context.Context, arg PublishReleaseParams) (string, error) {
-	row := q.db.QueryRow(ctx, publishRelease, arg.Revision, arg.ActiveKind, arg.Release)
+	row := q.db.QueryRow(ctx, publishRelease, arg.Revision, arg.SameStorage, arg.Release)
 	var active_id string
 	err := row.Scan(&active_id)
 	return active_id, err
@@ -124,8 +123,8 @@ SELECT d.mode, d.revision, coalesce(d.active::text,'')::text AS active_id,
  coalesce(o.value->'destination','{"kind":"instance"}'::jsonb)::jsonb AS destination,
  coalesce((SELECT jsonb_agg(jsonb_build_object(
    'id',r.id,'version',r.version,'created_at',r.created_at,'targets',r.targets,
-   'storage_kind',r.storage_kind,'root_url',CASE WHEN r.storage_kind IS NULL THEN r.root_url END
- ) ORDER BY r.created_at DESC, r.id DESC) FROM client_releases r WHERE r.deleted_at IS NULL), '[]'::jsonb)::jsonb AS releases
+   'root_url',r.root_url
+ ) ORDER BY r.created_at DESC, r.id DESC) FROM client_releases r WHERE r.root_url<>''), '[]'::jsonb)::jsonb AS releases
 FROM client_distribution d LEFT JOIN client_releases a ON a.id=d.active
 LEFT JOIN settings o ON o.key='object_storage' WHERE d.singleton
 `
@@ -159,7 +158,7 @@ const readState = `-- name: ReadState :one
 SELECT s.mode, coalesce(o.value->'destination','{"kind":"instance"}'::jsonb)::jsonb AS destination,
  s.revision,coalesce(s.active::text,'')::text AS active_id,coalesce(s.previous::text,'')::text AS previous_id,
  coalesce(r.version,'')::text AS version,decode(o.value->>'secret','base64')::bytea AS secret,
- coalesce(r.root_url,'')::text AS active_root, coalesce(r.storage_kind,'')::text AS active_kind
+ coalesce(r.root_url,'')::text AS active_root
 FROM client_distribution s LEFT JOIN client_releases r ON r.id=s.active
 LEFT JOIN settings o ON o.key='object_storage' WHERE singleton
 `
@@ -173,7 +172,6 @@ type ReadStateRow struct {
 	Version     string
 	Secret      []byte
 	ActiveRoot  string
-	ActiveKind  string
 }
 
 func (q *Queries) ReadState(ctx context.Context) (ReadStateRow, error) {
@@ -188,7 +186,6 @@ func (q *Queries) ReadState(ctx context.Context) (ReadStateRow, error) {
 		&i.Version,
 		&i.Secret,
 		&i.ActiveRoot,
-		&i.ActiveKind,
 	)
 	return i, err
 }
@@ -256,7 +253,7 @@ UPDATE client_distribution AS d SET
  mode=CASE WHEN $1::boolean THEN 'offline' ELSE d.mode END,
  revision=d.revision+1
 FROM client_releases r
-WHERE d.singleton AND d.revision=$2 AND r.deleted_at IS NULL
+WHERE d.singleton AND d.revision=$2 AND r.root_url<>''
  AND r.id=coalesce(nullif($3::text,'')::uuid,d.previous)
  AND ($1::boolean OR d.active IS DISTINCT FROM r.id)
 `

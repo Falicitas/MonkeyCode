@@ -1,3 +1,0 @@
-BEGIN;
-ALTER TABLE client_releases DROP COLUMN IF EXISTS storage_kind, DROP COLUMN IF EXISTS deleted_at;
-COMMIT;

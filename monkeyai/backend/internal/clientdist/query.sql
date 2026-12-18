@@ -2,7 +2,7 @@
 SELECT s.mode, coalesce(o.value->'destination','{"kind":"instance"}'::jsonb)::jsonb AS destination,
  s.revision,coalesce(s.active::text,'')::text AS active_id,coalesce(s.previous::text,'')::text AS previous_id,
  coalesce(r.version,'')::text AS version,decode(o.value->>'secret','base64')::bytea AS secret,
- coalesce(r.root_url,'')::text AS active_root, coalesce(r.storage_kind,'')::text AS active_kind
+ coalesce(r.root_url,'')::text AS active_root
 FROM client_distribution s LEFT JOIN client_releases r ON r.id=s.active
 LEFT JOIN settings o ON o.key='object_storage' WHERE singleton;
 -- name: SaveMode :execrows
@@ -20,8 +20,8 @@ SELECT d.mode, d.revision, coalesce(d.active::text,'')::text AS active_id,
  coalesce(o.value->'destination','{"kind":"instance"}'::jsonb)::jsonb AS destination,
  coalesce((SELECT jsonb_agg(jsonb_build_object(
    'id',r.id,'version',r.version,'created_at',r.created_at,'targets',r.targets,
-   'storage_kind',r.storage_kind,'root_url',CASE WHEN r.storage_kind IS NULL THEN r.root_url END
- ) ORDER BY r.created_at DESC, r.id DESC) FROM client_releases r WHERE r.deleted_at IS NULL), '[]'::jsonb)::jsonb AS releases
+   'root_url',r.root_url
+ ) ORDER BY r.created_at DESC, r.id DESC) FROM client_releases r WHERE r.root_url<>''), '[]'::jsonb)::jsonb AS releases
 FROM client_distribution d LEFT JOIN client_releases a ON a.id=d.active
 LEFT JOIN settings o ON o.key='object_storage' WHERE d.singleton;
 
@@ -31,28 +31,29 @@ UPDATE client_distribution AS d SET
  mode=CASE WHEN sqlc.arg(switch_source)::boolean THEN 'offline' ELSE d.mode END,
  revision=d.revision+1
 FROM client_releases r
-WHERE d.singleton AND d.revision=sqlc.arg(revision) AND r.deleted_at IS NULL
+WHERE d.singleton AND d.revision=sqlc.arg(revision) AND r.root_url<>''
  AND r.id=coalesce(nullif(sqlc.arg(target)::text,'')::uuid,d.previous)
  AND (sqlc.arg(switch_source)::boolean OR d.active IS DISTINCT FROM r.id);
 
 -- name: DeleteRelease :execrows
+-- 撤下分发入口，保留导入历史所需的发布身份、摘要、版本和平台。
 WITH changed AS (
  UPDATE client_distribution AS d SET previous=nullif(d.previous,sqlc.arg(target)::uuid),revision=d.revision+1
  WHERE d.singleton AND d.revision=sqlc.arg(revision) AND d.active IS DISTINCT FROM sqlc.arg(target)::uuid
- AND EXISTS (SELECT 1 FROM client_releases r WHERE r.id=sqlc.arg(target)::uuid AND r.deleted_at IS NULL)
+ AND EXISTS (SELECT 1 FROM client_releases r WHERE r.id=sqlc.arg(target)::uuid AND r.root_url<>'')
  RETURNING d.singleton
 )
-UPDATE client_releases SET deleted_at=now() WHERE id=sqlc.arg(target)::uuid AND EXISTS(SELECT 1 FROM changed);
+UPDATE client_releases SET root_url='',downloads='{}'::jsonb WHERE id=sqlc.arg(target)::uuid AND EXISTS(SELECT 1 FROM changed);
 -- name: ReleaseConflict :one
 SELECT EXISTS(SELECT 1 FROM client_releases WHERE publisher=$1 AND release_id=$2 AND digest<>$3);
 -- name: InsertRelease :exec
-INSERT INTO client_releases(id,publisher,release_id,digest,version,root_url,downloads,targets,actor,storage_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,sqlc.arg(actor_id)::uuid,sqlc.arg(storage_kind)::text);
+INSERT INTO client_releases(id,publisher,release_id,digest,version,root_url,downloads,targets,actor) VALUES($1,$2,$3,$4,$5,$6,$7,$8,sqlc.arg(actor_id)::uuid);
 -- name: PublishRelease :one
 -- 跨存储的包只进入历史，切换源时由 SelectRelease 一次更新模式和生效版本。
 WITH choice AS (
-    SELECT n.id, d.active IS NULL OR n.storage_kind = sqlc.arg(active_kind)::text AS activate
+    SELECT n.id, d.active IS NULL OR sqlc.arg(same_storage)::boolean AS activate
     FROM client_distribution d
-    JOIN client_releases n ON n.id=sqlc.arg(release)::uuid AND n.deleted_at IS NULL
+    JOIN client_releases n ON n.id=sqlc.arg(release)::uuid AND n.root_url<>''
     WHERE d.singleton
 )
 UPDATE client_distribution d SET
