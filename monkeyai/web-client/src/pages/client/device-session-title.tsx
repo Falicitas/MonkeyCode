@@ -4,7 +4,7 @@ import "./device-session-title.css"
 const delayMs = 300
 const pixelsPerSecond = 40
 
-export function DeviceSessionTitle({ title }: { title: string }) {
+export function DeviceSessionTitle({ title, description }: { title: string; description?: string }) {
   const frame = useRef<HTMLSpanElement>(null)
   const label = useRef<HTMLSpanElement>(null)
 
@@ -43,7 +43,8 @@ export function DeviceSessionTitle({ title }: { title: string }) {
       const ramp = Math.min(0.2, distance / (2 * pixelsPerSecond))
       const duration = distance / pixelsPerSecond + ramp
       const edge = (pixelsPerSecond * ramp) / 2
-      const shift = (px: number) => `translateX(${-px}px)`
+      const direction = getComputedStyle(clip).direction === "rtl" ? 1 : -1
+      const shift = (px: number) => `translateX(${direction * px}px)`
       animation = text.animate(
         [
           {
@@ -86,7 +87,8 @@ export function DeviceSessionTitle({ title }: { title: string }) {
         }, delayMs)
     }
     const syncMotion = () => {
-      if (motion.matches) button.title = title
+      if (motion.matches) button.title = description ? title + " · " + description : title
+      else if (description) button.title = description
       else button.removeAttribute("title")
       update()
     }
@@ -105,7 +107,7 @@ export function DeviceSessionTitle({ title }: { title: string }) {
       motion.removeEventListener("change", syncMotion)
       for (const event of events) row.removeEventListener(event, update)
     }
-  }, [title])
+  }, [title, description])
 
   return (
     <span className="dw-session-title" ref={frame}>

@@ -4,10 +4,13 @@
   min-width: 0;
   text-overflow: clip;
   mask-image: linear-gradient(
-    to right,
+    var(--dw-title-direction, to right),
     black calc(100% - var(--dw-title-fade)),
     transparent calc(100% - var(--dw-title-clear))
   );
+}
+[dir="rtl"] .dw-row > .dw-session-title {
+  --dw-title-direction: to left;
 }
 .dw-session-title > span {
   display: block;

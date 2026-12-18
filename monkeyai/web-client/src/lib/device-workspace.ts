@@ -1,6 +1,20 @@
 import type { DeviceChannel } from "./device-connection"
+import { designTask, requireDesign } from "./device-design.ts"
+import { designId } from "./device-experts.ts"
+import { designCanvasId } from "./device-canvas.ts"
+import type { CanvasReference } from "./canvas-selection"
+import type { CanvasCall } from "./canvas-activity"
+import { styleTool, type StyleTool } from "./design-style-prompt.ts"
+import { activityText, builtinAction } from "./device-reply-activity.ts"
+import { readScheduleRunRef, type ScheduleRunRef } from "./schedule-chat.ts"
+import {
+  scheduleToolAction, scheduleToolIdentity, scheduleToolSummary, scheduleToolText, scheduleTraceFields,
+  type ScheduleSubjects, type ScheduleTrace,
+} from "./schedule-tool-trace.ts"
+import type { ConnectorChange } from "./device-connectors"
 import type { PendingInteraction } from "./device-interactions"
 import type { UploadedFile } from "./device-uploads"
+import type { KnowledgeChange } from "./device-knowledge"
 import { deliveredFiles, type ChatFile } from "./device-chat-files.ts"
 import {
   canvasParts,
@@ -19,7 +33,7 @@ import {
 import { modelState, type Selection } from "./device-models.ts"
 import { readTurn, type Turn } from "./device-turn.ts"
 import { readGoal, type GoalReceipt, type SessionGoal } from "./device-goal.ts"
-import { planSteps, runningTasks, type ComposerTasks } from "./device-composer-state.ts"
+import { planSteps, taskSnapshot, type ComposerTasks } from "./device-composer-state.ts"
 
 export type Project = {
   id: string
@@ -30,11 +44,16 @@ export type Project = {
 export type Session = {
   id: string
   title: string
+  untitled?: boolean
   projectId: string
   cwd: string
   updatedAt: string
   archivedAt: string
   pinned: boolean
+  scheduledSession?: boolean
+  previousScheduleSession?: boolean
+  schedulePlanId?: string
+  scheduleRunId?: string
   isDefaultWorkspace: boolean
   status: string
   readAt: string
@@ -45,6 +64,7 @@ export type Session = {
   pendingInteraction?: "permission" | "question"
   revision?: number
   expertId: string
+  canvasId?: string
   userTitle: boolean
 }
 export type ChatPart =
@@ -55,21 +75,24 @@ export type ChatPart =
       raw?: string
     }
   | { type: "file"; text: string; file: ChatFile }
-  | {
+  | (ScheduleTrace & {
       type: "tool_call"
       id: string
       title: string
       name: string
       parentId?: string
+      childCalls?: CanvasCall[]
       status: string
       input?: unknown
       output?: string
       truncated: boolean
       deferredDetail?: boolean
-    }
+    })
 export type Message = {
+  canvasNodeIds?: string[]
   deferredSteps?: number
   queueMessageId?: string
+  executionId?: string
   turnId?: string
   delivered?: ChatFile[]
   text: string
@@ -115,6 +138,9 @@ export type SessionSnapshot = ComposerTasks & {
   goalModeAvailable?: boolean
   eventSeq?: number
   pendingStyleChoice?: boolean
+  canvasId?: string
+  styleGateId?: string
+  styleTools?: StyleTool[]
   turn: Turn
   config: ComposerConfig
 }
@@ -126,74 +152,16 @@ export type HistoryPage = SessionSnapshot & {
   status: string
   sessionError: string
 }
-const actionLabels: Record<string, string> = {
-  Bash: "执行命令",
-  PowerShell: "执行命令",
-  Cmd: "执行命令",
-  Read: "读取文件",
-  Write: "写入文件",
-  Edit: "修改文件",
-  NotebookEdit: "修改笔记本",
-  apply_patch: "应用修改",
-  Glob: "查找文件",
-  Grep: "搜索内容",
-  LSP: "查看代码信息",
-  Agent: "委派任务",
-  TaskUpdate: "更新任务",
-  TaskOutput: "查看任务结果",
-  TaskStop: "停止任务",
-  WebFetch: "读取网页",
-  WebSearch: "搜索网页",
-  browser_research: "搜索网页",
-  mcp__monkeyai_browser__browser_research: "搜索网页",
-  mcp__monkey_browser__browser_research: "搜索网页",
-  browser_builtin_open: "读取网页",
-  mcp__monkeyai_browser__browser_builtin_open: "读取网页",
-  mcp__monkey_browser__browser_builtin_open: "读取网页",
-  Skill: "使用技能",
-  SkillLoad: "加载技能",
-  SkillSearch: "搜索技能",
-  ToolSearch: "搜索工具",
-  CapabilitySearch: "查找工具和技能",
-  ToolLoad: "加载工具",
-  McpListResources: "列出资源",
-  McpReadResource: "读取资源",
-  EnterPlanMode: "开始规划",
-  ExitPlanMode: "完成规划",
-  AskUserQuestion: "询问用户",
-  PresentFiles: "交付成果",
-  SendMessage: "发送协作消息",
-  SendUserMessage: "发送消息",
-  Workflow: "执行工作流",
-  EnterWorktree: "创建独立工作区",
-  ExitWorktree: "退出独立工作区",
-  MemoryRead: "读取记忆",
-  MemoryWrite: "保存记忆",
-  MemorySearch: "搜索记忆",
-  MemoryDelete: "删除记忆",
-  CronCreate: "创建定时任务",
-  ScheduleWakeup: "创建定时任务",
-  CronList: "查看定时任务",
-  CronDelete: "删除定时任务",
-  ReportFindings: "汇报发现",
-  StructuredOutput: "整理结果",
-  ExecuteCode: "运行程序",
-}
-export function deviceToolAction(name: string, input?: unknown): string | undefined {
-  if (!Object.hasOwn(actionLabels, name)) return
-  const action = actionLabels[name]
-  if (record(input) && input.run_in_background === true) {
-    if (action === "执行命令") return "后台运行命令"
-    if (action === "委派任务") return "后台委派任务"
-  }
-  return action
+export function deviceToolAction(name: string, input?: unknown, language = "zh-CN"): string | undefined {
+  const action = builtinAction(name, input)
+  return action ? activityText(language).actions[action] : scheduleToolAction(name, language)
 }
 export function skillCallSummary(name: string, value: unknown) {
   if (name !== "Skill" && name !== "SkillLoad" && name !== "SkillSearch") return
   const input = record(value) ? value : {}
   const target = name === "SkillSearch" ? str(input.query) : name === "SkillLoad" && Array.isArray(input.ids)
     ? input.ids.filter((id): id is string => typeof id === "string").join("、") : str(input.skill) || str(input.id)
-  return { action: actionLabels[name], target: target.trim() }
+  return { action: deviceToolAction(name)!, target: target.trim() }
 }
 export type ToolPart = Extract<ChatPart, { type: "tool_call" }>
 
@@ -216,11 +184,14 @@ export function traceToolState(part: ToolPart, children: ToolPart[], live: boole
   return { shown, grouped, expandable, status, notice }
 }
 
-export function traceToolSummary({ name, title, input }: ToolPart): {
+export function traceToolSummary(call: ToolPart, language = "zh-CN", subjects?: ScheduleSubjects): {
   action: string
   target: string
   fullTarget?: string
 } {
+  const schedule = scheduleToolSummary(call, language, subjects)
+  if (schedule) return schedule
+  const { name, title, input } = call
   const skill = skillCallSummary(name, input)
   if (skill) return skill
   const action = deviceToolAction(name, input)
@@ -249,7 +220,22 @@ export function traceToolSummary({ name, title, input }: ToolPart): {
   if (name === "TaskOutput" && title !== action) return { action, target: title }
   return { action: title, target: "" }
 }
-export function replyActivity(status: string, last?: Message): string {
+// 批量调用只合并实际子操作。不从父脚本说明提取任务名，也不拿脚本的报错代替成功的子操作。
+export function scheduleBatchLabel(calls: ToolPart[], language: string, subjects?: ScheduleSubjects) {
+  if (!calls.some(call => scheduleToolIdentity(call.name) || scheduleToolAction(call.name, language))) return
+  const text = scheduleToolText(language)
+  const groups = new Map<string, Set<string>>()
+  for (const call of calls) {
+    const { action, target } = traceToolSummary(call, language, subjects)
+    const label = scheduleToolIdentity(call.name) ? text.use : action
+    const targets = groups.get(label) ?? new Set<string>()
+    if (target) targets.add(target)
+    groups.set(label, targets)
+  }
+  return [...groups].map(([action, targets]) => [action, [...targets].join(text.targetSeparator)].filter(Boolean).join(" ")).join(" / ")
+}
+
+export function replyActivity(status: string, last?: Message, language = "zh-CN"): string {
   if (status !== "running") return ""
   const parts =
     last?.role === "assistant" && last.endedAt === undefined ? last.parts : []
@@ -262,15 +248,18 @@ export function replyActivity(status: string, last?: Message): string {
     }
   }
   if (tool?.type === "tool_call") {
+    const text = scheduleToolText(language)
+    const action = deviceToolAction(tool.name, tool.input, language) ?? text.use
     const skill = skillCallSummary(tool.name, tool.input)
-    if (skill?.target) return "正在" + skill.action + "：" + skill.target
-    const action = deviceToolAction(tool.name, tool.input) ?? "调用工具"
-    return "正在" + action + "…"
+    if (skill?.target && language === "zh-CN") return "正在" + action + "：" + skill.target
+    const verb = text.progress.replace("{{action}}", action)
+    return skill?.target ? verb + " · " + skill.target : verb
   }
   const tail = parts.at(-1)
-  if (tail?.type === "thought") return "正在思考…"
-  if (tail?.type === "text") return "正在回复…"
-  return "正在调用模型…"
+  const text = activityText(language)
+  if (tail?.type === "thought") return text.thinking
+  if (tail?.type === "text") return text.replying
+  return text.working
 }
 const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v)
@@ -285,7 +274,8 @@ const timestamp = (v: unknown) =>
   typeof v === "number" && Number.isFinite(new Date(v).getTime()) ? v : undefined
 
 function readProject(x: unknown): Project {
-  if (!record(x) || !str(x.id) || !str(x.cwd))
+  if (!record(x) || !str(x.id) || str(x.id).trim() !== x.id || !str(x.cwd).trim() ||
+      (x.missing !== undefined && typeof x.missing !== "boolean"))
     throw new Error("设备项目信息不完整。")
   return { id: str(x.id), name: str(x.name) || str(x.cwd), cwd: str(x.cwd), missing: x.missing === true }
 }
@@ -295,11 +285,10 @@ export async function createDeviceProject(ch: DeviceChannel, name: string, cwd: 
   return readProject(await ch.request("_monkeyai/projects/create", { name, cwd }))
 }
 
-export function pendingInteractionNotice(reported: Session["pendingInteraction"], delivered: Session["pendingInteraction"]) {
+export function pendingInteractionNotice(reported: Session["pendingInteraction"], delivered?: Session["pendingInteraction"], language = "zh-CN") {
   if (delivered || !reported) return
-  return reported === "permission"
-    ? "网页尚未收到确认卡片，请在设备客户端打开此会话处理。"
-    : "网页尚未收到问题卡片，请在设备客户端打开此会话回答。"
+  const text = activityText(language)
+  return reported === "permission" ? text.approvalUnavailable : text.questionUnavailable
 }
 
 export async function directory(ch: DeviceChannel) {
@@ -310,23 +299,29 @@ export async function directory(ch: DeviceChannel) {
   if (!Array.isArray(p) || !record(s) || !Array.isArray(s.sessions))
     throw new Error("设备返回的项目或会话列表无效。")
   const projects = p.map(readProject)
+  // 任务按项目编号保存，文件引用按目录搜索。编号歧义时不能借用第一条路径。
+  if (new Set(projects.map(project => project.id)).size !== projects.length)
+    throw new Error("设备返回的项目编号重复。")
   const sessions: Session[] = s.sessions.flatMap((x) => {
     if (!record(x) || !str(x.sessionId)) throw new Error("设备会话信息不完整。")
     const meta = record(x._meta) ? x._meta : {}
+    const title = str(x.title) || (meta.isDefaultWorkspace !== true && str(x.cwd).split(/[\\/]/).filter(Boolean).at(-1))
     return meta.parent
       ? []
       : [
           {
             id: str(x.sessionId),
-            title:
-              str(x.title) ||
-              (meta.isDefaultWorkspace !== true &&
-                str(x.cwd).split(/[\/]/).pop()) ||
-              "新建会话",
+            title: title || "新建会话",
+            ...(!title && { untitled: true }),
             cwd: str(x.cwd),
             updatedAt: str(x.updatedAt),
             archivedAt: str(meta.archivedAt),
             pinned: meta.pinned === true,
+            ...(meta.scheduledSession === true && { scheduledSession: true }),
+            ...(meta.previousScheduleSession === true && { previousScheduleSession: true }),
+            ...(str(meta.schedulePlanId).trim() && str(meta.scheduleRunId).trim() && {
+              schedulePlanId: str(meta.schedulePlanId), scheduleRunId: str(meta.scheduleRunId),
+            }),
             isDefaultWorkspace: meta.isDefaultWorkspace === true,
             status: str(meta.status),
             readAt: str(meta.readAt),
@@ -343,6 +338,7 @@ export async function directory(ch: DeviceChannel) {
                 ? meta.pendingInteraction
                 : undefined,
             expertId: str(meta.expertId),
+            ...(record(meta.capabilities) && { canvasId: designCanvasId(meta.capabilities.design) }),
             userTitle: meta.titleSource === "user",
             projectId: str(meta.projectId),
             revision: observedConfig(meta).revision,
@@ -352,6 +348,11 @@ export async function directory(ch: DeviceChannel) {
   return { projects, sessions }
 }
 export type OpeningLine = Pick<Message, "role" | "text">
+
+export function pendingStyleChoice(tools: unknown) {
+  return record(tools) && Object.values(tools).some(tool => record(tool) && (tool.status === "pending" || tool.status === "in_progress") &&
+    (str(tool.name).endsWith("design_await_style_choice") || str(tool.name).endsWith("canvas_create_html")))
+}
 
 export async function readHistory(
   ch: DeviceChannel,
@@ -383,20 +384,65 @@ export async function readHistory(
   )
     throw new Error("设备返回的会话消息无效。")
   const tools = record(page.toolCalls) ? page.toolCalls : {}
+  const styleTools = Object.entries(tools).flatMap(([key, tool]) => {
+    if (!record(tool) || tool.isError === true) return []
+    return styleTool(key, str(tool.name), str(tool.status)) ?? []
+  })
+  const styleGateId = styleTools.find(tool => tool.kind !== "selection")?.id
   const byTurn = deliveredFiles(page.deliveries)
   const messages = page.messages.map(m => projectMessage(id, m, tools, byTurn))
+  const children = new Map<string, CanvasCall[]>()
+  for (const [id, tool] of Object.entries(tools)) {
+    if (!record(tool) || !str(tool.parentToolCallId)) continue
+    const parent = str(tool.parentToolCallId)
+    const list = children.get(parent) ?? []
+    list.push({ id, name: str(tool.name), status: tool.isError === true ? "failed" : str(tool.status), input: tool.input })
+    children.set(parent, list)
+  }
+  if (children.size) for (const message of messages) for (const part of message.parts) {
+    if (part.type === "tool_call" && children.has(part.id)) part.childCalls = children.get(part.id)
+  }
+  const sessionFields = withExpertSwitch(page.session, page.expertSwitchPending)
   return {
     messages,
     eventSeq: typeof page.eventSeq === "number" && Number.isSafeInteger(page.eventSeq) && page.eventSeq >= 0 ? page.eventSeq : undefined,
-    pendingStyleChoice: Object.values(tools).some(tool => record(tool) && (tool.status === "pending" || tool.status === "in_progress") &&
-      (str(tool.name).endsWith("design_await_style_choice") || str(tool.name).endsWith("canvas_create_html"))),
+    pendingStyleChoice: !!styleGateId,
+    ...(styleTools.length && { styleTools }),
+    styleGateId,
     older: str(page.olderCursor) || null,
-    sessionFields: page.session,
-    ...projectSession(page.session, page.eventSeq),
+    sessionFields,
+    ...projectSession(sessionFields, page.eventSeq),
   }
 }
 
 export type HistoryScope = { channel: DeviceChannel; session: string }
+export type HistoryRange = HistoryWindow & { newer: string | null }
+
+function pageMessages(id: string, messages: unknown[], tools: Record<string, unknown>, deliveries: unknown) {
+  const byTurn = deliveredFiles(deliveries)
+  return messages.map(m => projectMessage(id, m, tools, byTurn))
+}
+
+// 定位窗口只给出消息和前后游标，不回写当前轮次、配置、队列或 eventSeq。
+export async function readHistoryRange(ch: DeviceChannel, id: string,
+  target: { messageId: string } | { cursor: string; direction: "older" | "newer" }, signal: AbortSignal,
+  reading: "jump" | "result" = "jump",
+): Promise<HistoryRange> {
+  signal.throwIfAborted()
+  const page = "messageId" in target
+    ? await ch.history(id, undefined, { reading, messageId: target.messageId, signal })
+    : await ch.history(id, target.cursor, { reading, direction: target.direction, signal })
+  signal.throwIfAborted()
+  if (!record(page) || !record(page.session) || page.session.id !== id || !Array.isArray(page.messages) ||
+    ![page.olderCursor, page.newerCursor].every(value => value == null || typeof value === "string"))
+    throw new Error("设备返回的历史区间无效。")
+  const messages = pageMessages(id, page.messages, record(page.toolCalls) ? page.toolCalls : {}, page.deliveries)
+  if (new Set(messages.map(m => m.id)).size !== messages.length || ("messageId" in target &&
+    !messages.some(m => m.id === target.messageId && (m.parts.length || m.references?.length))))
+    throw new Error("定位消息不可用。")
+  return { messages, older: str(page.olderCursor) || null, newer: str(page.newerCursor) || null }
+}
+
 export type HistoryResult<T> = { reader: HistoryScope; id: string; value: T | null }
 
 // 断线后同一条消息可能继续挂载；新连接首次渲染不能复用旧详情或旧错误。
@@ -438,6 +484,7 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
         input: tool.input,
         output: typeof tool.output === "string" ? tool.output : undefined,
         truncated: tool.outputTruncated === true,
+        ...scheduleTraceFields(tool),
         ...(tool.deferredDetail === true ? { deferredDetail: true } : {}),
       })
     } else if (type === "error")
@@ -460,6 +507,7 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
       parts.push({ type, text: str(part.text) })
   }
   const source = m.parts.filter(record)
+  const canvasNodeIds = m.role === "user" ? source.flatMap(p => p.type === "canvas_node" && str(p.id) ? [str(p.id)] : []) : []
   const hasFiles = source.some((p) => p.type === "file")
   const references = m.role === "user" ? [
     ...messageQuoteParts(m),
@@ -472,6 +520,7 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
     ...(m.role === "assistant" && delivered ? { delivered: [...delivered.values()] } : {}),
     quoteSource: quoteFromMessage(id, m, source),
     ...(references.length ? { references } : {}),
+    ...(canvasNodeIds.length ? { canvasNodeIds } : {}),
     text: parts
       .flatMap((p) =>
         p.type === "tool_call"
@@ -493,6 +542,7 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
     role: m.role,
     ...(m.role === "assistant" && typeof m.deferredSteps === "number" && m.deferredSteps > 0 ? { deferredSteps: m.deferredSteps } : {}),
     queueMessageId: str(m.queueMessageId) || undefined,
+    ...(m.role === "user" && m.origin == null && str(m.executionId) && { executionId: str(m.executionId) }),
     parts,
     // 气泡正文混有文件名，展示用的引用也不是原始选段。重发只能从这条插话的快照还原。
     steer: m.role === "user" && record(m.origin) && m.origin.type === "steer" ? {
@@ -513,12 +563,13 @@ export function projectSession(session: Record<string, unknown>, seq: unknown) {
     goalModeAvailable: session.goalModeAvailable === true,
     updatedAt: str(session.updatedAt),
     plan: planSteps(session.plan) ?? [],
-    runningTasks: runningTasks(session.tasks),
+    ...taskSnapshot(session.tasks),
     turn: {
       ...readTurn(session, seq),
       modelState: modelState(session),
     },
     config: observedConfig(session),
+    ...(record(session.capabilities) && { canvasId: designCanvasId(session.capabilities.design) }),
     status: str(session.status),
     sessionError:
       session.lastErrorInTranscript === true
@@ -565,13 +616,13 @@ export async function readJoinedHistory(
     tailIds: new Set(latest.messages.map((m) => m.id)),
   }
 }
-export type HistoryWindow = Pick<HistoryPage, "messages" | "older">
+export type HistoryWindow = Pick<HistoryPage, "messages" | "older" | "styleGateId" | "styleTools">
 type TranscriptPreview = { messages: Message[]; replyHeight?: number }
 
 // 交互可以和历史并行读取，但只有当前连接的历史能带上可操作的会话尾部。
 // 缓存和本地消息可以先显示；等待期间仍须阻止重复发送。
 export function conversationFrame({
-  channel, synced, watching, queueRead, received, preview, localPreview, error, interaction, reported,
+  channel, synced, watching, queueRead, received, preview, localPreview, error, interaction, reported, language,
 }: {
   channel?: DeviceChannel
   synced?: DeviceChannel
@@ -583,6 +634,7 @@ export function conversationFrame({
   error: string
   interaction?: PendingInteraction
   reported?: Session["pendingInteraction"]
+  language?: string
 }) {
   const live = !!channel && synced === channel
   const syncing = !!channel && !error && (!live || !queueRead)
@@ -596,7 +648,10 @@ export function conversationFrame({
     replyHeight: syncing ? preview?.replyHeight : undefined,
     awaiting: interaction?.kind ?? reported,
     card: live ? interaction : undefined,
-    pendingNotice: live ? pendingInteractionNotice(reported, interaction?.kind) : undefined,
+    pendingNotice: live ? pendingInteractionNotice(reported, interaction?.kind, language) : undefined,
+    // 连接器问题已显示在输入区，历史消息里不再提供第二个回答入口。
+    pendingJump: live && interaction && !(interaction.kind === "question" && interaction.connectorAccess)
+      ? interaction.kind === "permission" ? "activity.pendingApproval" : "activity.pendingQuestion" : undefined,
   }
 }
 
@@ -620,8 +675,12 @@ export function recentTranscripts() {
   }
 }
 
+// 精简协议不下发切换意图，只在历史页或通知顶层给出是否待确认；缺省不等于取消。
+function withExpertSwitch(state: Record<string, unknown>, pending: unknown): Record<string, unknown> {
+  return typeof pending === "boolean" ? { ...state, pendingExpertSwitch: pending } : state
+}
 export function queueOnlyNotice(params: Record<string, unknown>) {
-  return !!(params.queue || params.queueChanged) && !params.finish && !params.stateDeferred && !Object.keys(params.state ?? {}).length
+  return typeof params.expertSwitchPending !== "boolean" && !!(params.queue || params.queueChanged) && !params.finish && !params.stateDeferred && !Object.keys(params.state ?? {}).length
 }
 export function needsHistoryForState(params: Record<string, unknown>) {
   return !!params.finish || !record(params.state) || !Number.isSafeInteger(params.eventSeq) || Number(params.eventSeq) < 0
@@ -632,7 +691,7 @@ export function needsStateDetails(params: Record<string, unknown>) {
   if (needsHistoryForState(params) || !Array.isArray(params.stateDeferred)) return false
   const summary = params.taskSummary
   return params.stateDeferred.includes("plan") || (params.stateDeferred.includes("tasks") &&
-    !(record(summary) && summary.agentsRunning === false && summary.processesRunning === false))
+    !(record(summary) && summary.agentsRunning === false && summary.processesRunning === false && summary.settled !== true))
 }
 
 export function inlineSessionFields(params: Record<string, unknown>) {
@@ -688,8 +747,11 @@ export function sessionFieldFeed() {
       if (!record(params.state) || typeof params.eventSeq !== "number" || !Number.isSafeInteger(params.eventSeq)) return
       let changed = (params.state.goal !== null || params.eventSeq > floor) && mergeGoal(readGoal(params.state.goal), params.eventSeq)
       // 新轮次的 running 通知通常省略已删除的错误字段，不能继续显示上一轮的错误。
-      const state = params.state.status === "running" ? { lastError: undefined, lastErrorInTranscript: undefined, ...params.state } : params.state
+      const fields = withExpertSwitch(params.state, params.expertSwitchPending)
+      const state = fields.status === "running" ? { lastError: undefined, lastErrorInTranscript: undefined, ...fields } : fields
+      const stale = typeof fields.configurationRevision === "number" && typeof base?.configurationRevision === "number" && fields.configurationRevision < base.configurationRevision
       for (const [key, value] of Object.entries(state)) {
+        if (stale && ["configurationRevision", "expertId", "pendingExpertSwitch", "mode", "model", "thinking", "capabilities"].includes(key)) continue
         if (key === "goal" || params.eventSeq <= floor) continue
         if ((patches.get(key)?.seq ?? -1) > params.eventSeq) continue
         patches.set(key, { seq: params.eventSeq, value })
@@ -767,19 +829,34 @@ export function transcriptFeed() {
     },
   }
 }
+function toolUpdateOutput(update: Record<string, unknown>) {
+  if (update.rawOutput !== undefined)
+    return typeof update.rawOutput === "string" ? update.rawOutput : JSON.stringify(update.rawOutput)
+  if (!Array.isArray(update.content)) return
+  // 只拼接完整的文本块，不能忽略非文本块后把剩余片段误判为创建回执。
+  let output = ""
+  for (const block of update.content) {
+    if (!record(block) || block.type !== "content" || !record(block.content) ||
+        block.content.type !== "text" || typeof block.content.text !== "string") return ""
+    output += block.content.text
+  }
+  return output
+}
+
 export function transcriptChunk(params: Record<string, unknown>) {
   const meta = params._meta, u = params.update
   if (!record(meta) || !record(u) ||
       typeof meta.messageId !== "string" || !meta.messageId || typeof meta.eventSeq !== "number" || !Number.isSafeInteger(meta.eventSeq) ||
       typeof meta.updateIndex !== "number" || !Number.isSafeInteger(meta.updateIndex)) return
   const identity = { id: meta.messageId, seq: meta.eventSeq, index: meta.updateIndex,
-    turnId: str(meta.turnId) || undefined, at: typeof meta.messageAt === "number" ? meta.messageAt : undefined,
-    startedAt: typeof meta.messageStartedAt === "number" ? meta.messageStartedAt : undefined }
+    turnId: str(meta.turnId) || undefined, at: timestamp(meta.messageAt), startedAt: timestamp(meta.messageStartedAt) }
   if ((u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") && typeof u.toolCallId === "string" && u.toolCallId && typeof u.status === "string") {
-    const part: Extract<ChatPart, { type: "tool_call" }> = { type: "tool_call", id: u.toolCallId, title: str(u.title) || str(u.name) || "工具调用", name: str(u.name), status: u.status,
-      parentId: record(u._meta) ? str(u._meta.parentToolCallId) || undefined : undefined, input: u.rawInput, output: typeof u.rawOutput === "string" ? u.rawOutput : undefined,
+    const part: ToolPart = { type: "tool_call", id: u.toolCallId, title: str(u.title) || str(u.name) || "工具调用",
+      name: str(u.name), status: u.isError === true ? "failed" : u.status,
+      parentId: record(u._meta) ? str(u._meta.parentToolCallId) || undefined : undefined, input: u.rawInput, output: toolUpdateOutput(u),
       truncated: meta.outputTruncated === true }
-    return { ...identity, type: "tool_call", part } as const
+    return { ...identity, type: "tool_call", part, patch: u.sessionUpdate === "tool_call_update",
+      hasName: u.name !== undefined, hasTitle: u.title !== undefined } as const
   }
   if (u._meta || !record(u.content) || u.content.type !== "text" || typeof u.content.text !== "string") return
   const type = u.sessionUpdate === "agent_message_chunk" ? "text" : u.sessionUpdate === "agent_thought_chunk" ? "thought" : undefined
@@ -827,12 +904,38 @@ export function appendTranscriptChunk(view: HistoryWindow, c: TranscriptEvent): 
   const old: Message = view.messages[index] ?? { id: c.id, role: "assistant", parts: [], text: "", hasFiles: false, turnId: c.turnId, at: c.at, startedAt: c.startedAt }
   const parts = old.parts.slice(), tail = parts.at(-1)
   if (c.type === "tool_call") {
+    const priorStyle = view.styleTools?.find(tool => tool.id === c.part.id)
+    const active = !c.part.name && ["pending", "in_progress"].includes(c.part.status)
+      ? priorStyle : styleTool(c.part.id, c.part.name, c.part.status)
+    if (active?.kind !== priorStyle?.kind) {
+      const styleTools = (view.styleTools ?? []).filter(tool => tool.id !== c.part.id)
+      if (active) styleTools.push(active)
+      view = { ...view, styleTools, styleGateId: styleTools.find(tool => tool.kind !== "selection")?.id }
+    }
     const i = parts.findIndex(p => p.type === "tool_call" && p.id === c.part.id)
-    if (i >= 0) parts[i] = c.part
-    else parts.push(c.part)
+    const prior = parts[i]
+    if (i < 0) parts.push(c.part)
+    else if (c.patch && prior.type === "tool_call" && (!c.hasName || prior.name === c.part.name)) {
+      // 只在本消息的同一调用内补全增量。没有新输出时，原截断标记也必须保留。
+      parts[i] = {
+        ...prior, ...c.part,
+        name: c.hasName ? c.part.name : prior.name,
+        title: c.hasTitle ? c.part.title : prior.title,
+        parentId: c.part.parentId ?? prior.parentId,
+        input: c.part.input ?? prior.input,
+        output: c.part.output ?? prior.output,
+        truncated: c.part.truncated || (c.part.output === undefined && prior.truncated),
+      }
+    } else if (prior.type === "tool_call" && !scheduleToolIdentity(prior.name) && !scheduleToolIdentity(c.part.name)) {
+      parts[i] = {
+        ...c.part, name: c.part.name || prior.name, input: c.part.input ?? prior.input,
+        parentId: c.part.parentId ?? prior.parentId, childCalls: prior.childCalls,
+      }
+    } else parts[i] = c.part
   } else if (tail?.type === c.type) parts[parts.length - 1] = { type: c.type, text: tail.text + c.text }
   else parts.push({ type: c.type, text: c.text })
-  const message = { ...old, parts, text: parts.flatMap(p => p.type === "thought" ? [] : [p.type === "tool_call" ? "工具：" + p.title : p.text]).join("\n\n") }
+  const message = { ...old, parts, at: c.at ?? old.at, startedAt: c.startedAt ?? old.startedAt,
+    text: parts.flatMap(p => p.type === "thought" ? [] : [p.type === "tool_call" ? "工具：" + p.title : p.text]).join("\n\n") }
   return { ...view, messages: index < 0 ? [...view.messages, message] : view.messages.map((m, i) => i === index ? message : m) }
 }
 export function mergeLatest(
@@ -844,12 +947,12 @@ export function mergeLatest(
     first && fresh.older
       ? previous.messages.findIndex((m) => m.id === first.id)
       : -1
-  return seam > 0
-    ? {
-        older: previous.older,
-        messages: [...previous.messages.slice(0, seam), ...fresh.messages],
-      }
-    : { older: fresh.older, messages: fresh.messages }
+  return {
+    ...(fresh.styleGateId && { styleGateId: fresh.styleGateId }),
+    ...(fresh.styleTools?.length && { styleTools: fresh.styleTools }),
+    older: seam > 0 ? previous.older : fresh.older,
+    messages: seam > 0 ? [...previous.messages.slice(0, seam), ...fresh.messages] : fresh.messages,
+  }
 }
 export async function createSession(
   ch: DeviceChannel,
@@ -857,11 +960,13 @@ export async function createSession(
   choice?: ComposerChoice,
   selection?: Selection,
   folder = "",
-  resourceChanges?: { kind: string; id: string; enabled: boolean }[],
+  resourceChanges?: (ConnectorChange | KnowledgeChange | { kind: string; id: string; enabled: boolean })[],
   onCreated?: (meta: Pick<SessionSnapshot, "goal" | "goalModeAvailable">) => void
 ) {
   if (!ch.canWrite) throw new Error("需要会话控制授权。")
   if (project?.missing) throw new Error("项目目录不可用，请选择其他工作区。")
+  const design = choice?.expertId === designId
+  if (design) requireDesign(ch, choice.designCategory)
   const value = await ch.request("session/new", {
     cwd: project?.cwd ?? folder,
     mcpServers: [],
@@ -874,6 +979,7 @@ export async function createSession(
           }
         : {}),
       ...selection,
+      ...(design && { capabilities: { design: designTask(choice.designCategory, choice.designPreferences, choice.designTemplate) } }),
       ...(resourceChanges?.length ? { resourceChanges } : {}),
       ...(project ? { projectId: project.id } : {}),
     },
@@ -891,9 +997,18 @@ export async function sendMessage(
   quotes: MessageQuote[] = [],
   attachments: (UploadedFile | ReferencedFile)[] = [],
   id: string = crypto.randomUUID(),
-  fileSelections: Record<string, unknown>[] = []
+  fileSelections: Record<string, unknown>[] = [],
+  context?: CanvasReference[] | ScheduleRunRef,
+  creatorTimeZone?: string,
+  canvasNodes: CanvasReference[] = Array.isArray(context) ? context : []
 ) {
   if (!ch.canWrite) throw new Error("需要会话控制授权。")
+  const scheduleRun = Array.isArray(context) ? undefined : context
+  if (canvasNodes.length && (!ch.design?.supports("canvas_select") || canvasNodes.length > 32 || attachments.length > 32))
+    throw new Error("当前无法发送这些画布引用。")
+  const ref = readScheduleRunRef(scheduleRun)
+  if (scheduleRun !== undefined && (!ref || ch.schedules?.options.runFollowUp !== true))
+    throw new Error("invalid_schedule_run")
   if (attachments.length && (!ch.fileGrant || !ch.uploads))
     throw new Error("没有附件上传权限。")
   if (fileSelections.length && !ch.historyFiles?.selections ||
@@ -912,18 +1027,24 @@ export async function sendMessage(
     id,
     text,
     action: "add",
+    ...(ref && { scheduleRun: ref }),
     ...(attachments.length ? { attachments } : {}),
     ...(fileSelections.length ? { fileSelections } : {}),
+    ...(canvasNodes.length ? { canvasNodes } : {}),
     ...(quotes.length === 1
       ? { quote: quotes[0] }
       : quotes.length
         ? { quotes }
         : {}),
     sendIfIdle: true,
-    _meta: { operationId: id },
+    _meta: { operationId: id, ...(ref && creatorTimeZone !== undefined && { creatorTimeZone }) },
   })
-  if (!record(result) || result.sessionId !== sessionId)
+  if (!record(result) || result.sessionId !== sessionId ||
+      (result.operationId !== undefined && result.operationId !== id) ||
+      (result.clientMessageId !== undefined && result.clientMessageId !== id) ||
+      (result.action !== undefined && result.action !== "add"))
     throw new Error("设备未确认接收，请先核对会话记录。")
+  if (ref) ch.followUpInputs?.remember(sessionId, id)
   return typeof result.eventSeq === "number" && Number.isSafeInteger(result.eventSeq) ? result.eventSeq : null
 }
 export type QueueState =
@@ -939,8 +1060,12 @@ export async function queueReceipt(
   sessionId: string,
   operationId: string,
   user: string,
-  machine: string
+  machine: string,
+  server?: string,
+  immediate?: { id: string }
 ): Promise<QueueState> {
+  // add 复用消息号，sendNow 操作的是已经存在的队列条目，两个编号须分别匹配。
+  const messageId = immediate?.id ?? operationId
   let r: unknown
   try {
     r = await ch.request("_monkeyai/operations/get", { operationId })
@@ -956,18 +1081,21 @@ export async function queueReceipt(
     !record(r.target) ||
     r.target.userId !== user ||
     r.target.machineId !== machine ||
+    (server !== undefined && (r.target.serverId ?? "") !== server) ||
+    (server !== undefined && !(immediate && (r.state === "accepted" || r.state === "running")) &&
+      (r.sessionId !== sessionId || r.clientMessageId !== messageId)) ||
     (r.sessionId !== undefined && r.sessionId !== sessionId) ||
-    (r.clientMessageId !== undefined && r.clientMessageId !== operationId)
+    (r.clientMessageId !== undefined && r.clientMessageId !== messageId)
   )
     throw new Error("设备回执与本次提交不匹配。")
   if (
     r.state === "completed" &&
     record(r.result) &&
     r.sessionId === sessionId &&
-    r.clientMessageId === operationId &&
+    r.clientMessageId === messageId &&
     r.result.sessionId === sessionId &&
-    r.result.action === "add" &&
-    r.result.clientMessageId === operationId
+    r.result.action === (immediate ? "sendNow" : "add") &&
+    r.result.clientMessageId === messageId
   )
     return r.state
   if (

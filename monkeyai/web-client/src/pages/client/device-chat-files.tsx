@@ -31,10 +31,15 @@ const extensions: [keyof typeof iconKinds, string][] = [
 ]
 const kindsByExtension = new Map(extensions.flatMap(([kind, list]) => list.split(" ").map(ext => [ext, kind] as const)))
 
-function FileIcon({ path, delivery = false }: { path: string; delivery?: boolean }) {
+export function fileKind(path: string): keyof typeof iconKinds {
   const name = path.replaceAll("\\", "/").split("/").at(-1)!.toLowerCase()
-  const kind = /^(?:dockerfile|containerfile|\.env)(?:\.|$)|^(?:gnumakefile|makefile|\.(?:gitignore|gitattributes|editorconfig|npmrc|prettierrc|eslintrc))$/.test(name)
+  return /^(?:dockerfile|containerfile|\.env)(?:\.|$)|^(?:gnumakefile|makefile|\.(?:gitignore|gitattributes|editorconfig|npmrc|prettierrc|eslintrc))$/.test(name)
     ? "config" : kindsByExtension.get(name.includes(".") ? name.split(".").at(-1)! : "") ?? "file"
+}
+
+export function FileIcon({ path, delivery = false }: { path: string; delivery?: boolean }) {
+  const name = path.toLowerCase()
+  const kind = fileKind(path)
   const icon = delivery && /\.html?$/.test(name) ? HtmlFile01Icon
     : delivery && /\.(?:docx?|odt|rtf)$/.test(name) ? Doc01Icon : iconKinds[kind][delivery ? 1 : 0]
   return <span className="dc-file-icon" data-kind={delivery && name.endsWith(".schema.json") ? "schema" : kind}>

@@ -88,6 +88,15 @@ test("只更新会话时间不收起后台栏，也不让旧清单覆盖新摘�
   assert.equal(afterInfo(8), undefined)
 })
 
+test("切换专家或应用设置不新增输入框状态行，不覆盖授权、提问和任务状态", () => {
+  const applying = { configuring: true, compacting: false }
+  assert.equal(composerActivity(applying), undefined)
+  assert.equal(composerActivity({ ...applying, awaiting: "permission" }), "awaitingApproval")
+  assert.equal(composerActivity({ ...applying, awaiting: "question" }), "awaitingInput")
+  assert.equal(composerActivity({ ...applying, status: "error" }), "error")
+  assert.equal(composerActivity({ ...applying, status: "running" }), "running")
+})
+
 test("后台任务详情未到只报类型，到齐才显示数量；队列准备和用户等待优先于运行提示", () => {
   const feed = composerTaskFeed()
   const update = (eventSeq, state, taskSummary) => feed.notice("_monkeyai/session/state", { eventSeq, state, taskSummary })

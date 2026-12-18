@@ -3,10 +3,13 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type Ref,
 } from "react"
+import { useTranslation } from "react-i18next"
+import { Clock3, RotateCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -30,10 +33,12 @@ import "./device-queue.css"
 import type { DeviceChannel } from "@/lib/device-connection"
 import type { Preparation } from "@/lib/device-turn"
 import { refreshedRead } from "@/lib/device-workspace"
-import { readDeviceQueue, nextQueueMessage, queueForChat, hasQueueReceipt, queueAccess, queueEditFields, type QueueEdit, type ChatArrival } from "./device-queue-row"
+import { readDeviceQueue, nextQueueMessage, queueForChat, hasQueueReceipt, queueAccess, queueEditFields, queueReviewRow, queueRowState, rememberQueuedFollowUps, type QueueEdit, type QueueReview, type ChatArrival } from "./device-queue-row"
 import type { UploadedFile } from "@/lib/device-uploads"
 import { ChatFileCard, type ChatFileActions } from "./device-chat-files"
 import { ComposerQuote } from "./composer-quotes"
+import { receiptLabels } from "./queue-recovery"
+import { scheduleQueueSends } from "./schedule-queue-send"
 import type { MessageQuote } from "@/lib/device-message-quotes"
 
 const object = (v: unknown): v is Record<string, unknown> =>
@@ -67,8 +72,10 @@ const method = "_monkeyai/session/queue"
 export function DeviceQueue({
   channel,
   session,
+  review,
   blocked,
   running,
+  followUpRunning,
   arrivals,
   fileActions,
   onViewSource,
@@ -80,8 +87,10 @@ export function DeviceQueue({
 }: {
   channel: DeviceChannel
   session: string
+  review?: QueueReview
   blocked: boolean
   running: boolean
+  followUpRunning?: boolean
   arrivals: readonly ChatArrival[]
   fileActions?: ChatFileActions
   onViewSource: (quote: MessageQuote) => void
@@ -91,6 +100,7 @@ export function DeviceQueue({
   onEdit: (edit?: QueueEdit) => void
   ref: Ref<QueueActions>
 }) {
+  const { t, i18n } = useTranslation("schedule")
   const [snapshot, setSnapshot] = useState<{ channel: DeviceChannel; session: string; value: Queue; checked: string[] }>()
   const scoped = snapshot?.channel === channel && snapshot.session === session ? snapshot : undefined
   const view = useMemo(() => scoped && queueForChat(scoped.value, arrivals, scoped.checked), [scoped, arrivals])
@@ -104,12 +114,63 @@ export function DeviceQueue({
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const reviewTarget = useRef<HTMLLIElement>(null)
+  const reviewing = review?.channel === channel && review.session === session && queue ? queueReviewRow(queue, review) : undefined
+  useLayoutEffect(() => {
+    if (!review || review.channel !== channel || review.session !== session || refreshing || busy || (!queue && !readError)) return
+    if (!reviewing || readError) { review.done(); return }
+    if (collapsed) { setCollapsed(false); return }
+    // 浮层关闭后的焦点归还先完成，随后只聚焦这条消息，不触发重发按钮。
+    const frame = requestAnimationFrame(() => {
+      reviewTarget.current?.focus({ preventScroll: true })
+      reviewTarget.current?.scrollIntoView({ block: "nearest" })
+      review.done()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [review, channel, session, refreshing, busy, queue, readError, reviewing, collapsed])
   const lease = useRef<QueueEdit | undefined>(undefined)
   const handled = useRef(new Set<string>())
   const generation = useRef(0),
     lock = useRef(false),
     version = useRef(0)
   const reload = useRef<() => void>(() => {})
+  const [revision, redraw] = useReducer(n => n + 1, 0)
+  const immediate = useMemo(() => scheduleQueueSends(channel, session, redraw, id => {
+    handled.current.add(id)
+    if (!lock.current) reload.current()
+  }), [channel, session])
+  const canDispatch = useRef(false)
+  const queueRevision = useRef(-1)
+  useLayoutEffect(() => {
+    canDispatch.current = !running && !followUpRunning && !blocked && !edit
+  }, [running, followUpRunning, blocked, edit])
+  useLayoutEffect(() => {
+    handled.current.clear()
+    queueRevision.current = -1
+    immediate.restore()
+    const sync = (event: StorageEvent) => {
+      if (event.key === null || event.key === immediate.key) immediate.restore()
+    }
+    window.addEventListener("storage", sync)
+    return () => {
+      immediate.stop()
+      window.removeEventListener("storage", sync)
+    }
+  }, [immediate])
+  useEffect(() => {
+    const pending = immediate.entries.filter(e => !e.busy && !e.failedCheck && immediate.matches(e) &&
+      (e.state === "accepted" || e.state === "running"))
+    if (!pending.length || immediate.storageError || !channel.scheduleSendNow) return
+    const check = () => {
+      if (!document.hidden) for (const entry of pending) void immediate.check(entry)
+    }
+    const timer = window.setTimeout(check, 2000)
+    document.addEventListener("visibilitychange", check)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener("visibilitychange", check)
+    }
+  }, [channel, immediate, revision])
   useEffect(() => {
     generation.current++
     const controller = new AbortController()
@@ -120,9 +181,11 @@ export function DeviceQueue({
       const seq = object(raw) && typeof raw.eventSeq === "number" ? raw.eventSeq : undefined
       if (seq !== undefined && seq < latestSeq) return
       const value = readDeviceQueue(raw, session)
+      rememberQueuedFollowUps(channel, session, value)
       accepted++
       setReadError("")
       if (seq !== undefined) latestSeq = seq
+      queueRevision.current = Math.max(queueRevision.current, latestSeq)
       for (const id of handled.current) {
         if (!value.messages.some(m => m.id === id)) handled.current.delete(id)
       }
@@ -152,6 +215,8 @@ export function DeviceQueue({
     reload.current = reader.schedule
     const off = channel.listen((m, id, params) => {
       if (m !== "_monkeyai/session/state" || id !== session) return
+      if ((params.queue || params.queueChanged === true) && Number.isSafeInteger(params.eventSeq))
+        queueRevision.current = Math.max(queueRevision.current, params.eventSeq as number)
       if (params.queue && Number.isSafeInteger(params.eventSeq) && !lock.current) {
         try { accept(params); return } catch { /* 不完整的队列通知按修订重新读取。 */ }
       }
@@ -186,7 +251,8 @@ export function DeviceQueue({
     if (toCheck) reload.current()
   }, [toCheck])
   const { disabled, canCancelEdit } = queueAccess(channel.canWrite, blocked, busy, refreshing || !!readError, edit, lease.current)
-  const canSendNext = !disabled && !edit && !!nextQueueMessage(queue, handled.current)
+  const next = nextQueueMessage(queue, handled.current, running, followUpRunning)
+  const canSendNext = !disabled && !edit && !!next && !immediate.access(next).blockSend
   const fields = edit && queueEditFields(queue?.messages.find(m => m.id === edit.id), edit)
   const canSaveEdit = !disabled && !!fields && !queue?.needsReview &&
     (!edit?.files.length || !!(channel.upload && channel.fileGrant && channel.uploads))
@@ -209,6 +275,11 @@ export function DeviceQueue({
     start?: QueueEdit
   ) {
     if (lock.current || (action === "endEdit" ? !canCancelEdit : disabled)) return
+    const row = queue?.messages.find(m => m.id === fields.id)
+    if (action === "sendNow") {
+      if (!row || queue?.submitting || edit || row.actions === "locked" || row.actions === "hidden" ||
+        handled.current.has(row.id) || immediate.access(row).blockSend || queueRowState(row, running, followUpRunning).wait) return
+    } else if (row && action !== "endEdit" && immediate.access(row).blockChange) return
     lock.current = true
     const gen = generation.current
     version.current++
@@ -218,6 +289,11 @@ export function DeviceQueue({
     const uploaded: UploadedFile[] = []
     let attempted = false, confirmed = false
     try {
+      if (action === "sendNow" && row?.scheduleRun) {
+        await immediate.send(row, seq => gen === generation.current && canDispatch.current &&
+          (seq === undefined || seq >= queueRevision.current))
+        return
+      }
       if (action === "update" && edit) {
         for (const entry of edit.files) {
           if (!entry.file || !channel.upload || !channel.fileGrant || !channel.uploads) throw new Error("当前连接不能上传附件。")
@@ -248,7 +324,8 @@ export function DeviceQueue({
       }
     } catch (e) {
       if (gen === generation.current) {
-        setError(reason(e) + (attempted ? " 请核对最新队列。" : " 附件未上传完成，修改已保留。"))
+        setError(action === "sendNow" && row?.scheduleRun ? t("checkReplyFailed") :
+          reason(e) + (attempted ? " 请核对最新队列。" : " 附件未上传完成，修改已保留。"))
         // 开始编辑的回执可能丢失，保留原令牌供用户释放，不重放写入。
         if (start) onEdit(start)
       }
@@ -268,7 +345,7 @@ export function DeviceQueue({
   useImperativeHandle(ref, () => ({
     next() {
       if (edit || disabled || lock.current) return
-      const first = nextQueueMessage(queue, handled.current)
+      const first = nextQueueMessage(queue, handled.current, running, followUpRunning)
       if (first) void act("sendNow", { id: first.id })
     },
     save() {
@@ -278,11 +355,12 @@ export function DeviceQueue({
       if (edit) void act("endEdit", { id: edit.id, editId: edit.editId })
     },
   }))
-  if (!readError && !error && !queue?.messages.length && !queue?.needsReview)
+  if (!readError && !error && !queue?.messages.length && !queue?.needsReview && !immediate.entries.length)
     return null
   const needsReview = queue?.needsReview
   return (
-    <section aria-label="待发送" className="dq-messages">
+    <section aria-label={t("queue.title")} className="dq-messages">
+      <QueueSendRecovery immediate={immediate} queue={queue} />
       {!!queue?.messages.length && (
         <div className="dq-header">
           <button
@@ -291,7 +369,7 @@ export function DeviceQueue({
             aria-expanded={!collapsed}
             onClick={() => setCollapsed((v) => !v)}
           >
-            待发送<span className="dq-count">{queue.messages.length}</span>
+            {t("queue.title")}<span className="dq-count">{queue.messages.length.toLocaleString(i18n.language)}</span>
             <HugeiconsIcon
               icon={ArrowDown01Icon}
               size={11}
@@ -302,7 +380,7 @@ export function DeviceQueue({
           {queue?.paused && (
             <>
               <span className="dq-state" role="status">
-                已暂停
+                {t("paused")}
               </span>
               <Button
                 size="xs"
@@ -318,7 +396,7 @@ export function DeviceQueue({
                   className="size-3"
                   aria-hidden="true"
                 />
-                恢复
+                {t("queue.resume")}
               </Button>
             </>
           )}
@@ -338,13 +416,13 @@ export function DeviceQueue({
               reload.current()
             }}
           >
-            刷新队列
+            {t("refresh")}
           </Button>
         </div>
       )}
       {needsReview && (
         <p role="status" className="dq-warning">
-          上次提交未能确认结果，请先查看聊天记录，再删除或重发该条消息。
+          {t("pendingReceipt")} · {t("steer:unconfirmed")}
         </p>
       )}
       {!collapsed && !!queue?.messages.length && (
@@ -352,13 +430,17 @@ export function DeviceQueue({
           {queue?.messages.map((m, i) => (
             <QueueRow
               key={m.id}
+              reviewTarget={m === reviewing ? reviewTarget : undefined}
               queue={queue}
               i={i}
               running={running}
+              followUpRunning={followUpRunning}
               fileActions={fileActions}
               session={session}
               onViewSource={onViewSource}
               disabled={disabled || !!edit}
+              access={immediate.access(m)}
+              handled={handled.current.has(m.id)}
               act={act}
             />
           ))}
@@ -366,6 +448,38 @@ export function DeviceQueue({
       )}
     </section>
   )
+}
+
+type Immediate = ReturnType<typeof scheduleQueueSends>
+
+function QueueSendRecovery({ immediate, queue }: { immediate: Immediate; queue?: Queue }) {
+  const { t } = useTranslation("schedule")
+  if (immediate.storageError && (immediate.entries.length || queue?.messages.some(m => m.scheduleRun))) return (
+    <div role="alert" className="dq-warning">
+      {t("checkReplyFailed")}
+      <Button size="xs" variant="ghost" type="button" onClick={immediate.restore}>{t("refresh")}</Button>
+    </div>
+  )
+  if (!immediate.entries.length) return null
+  return <div className="max-h-32 overflow-y-auto px-3">
+    {immediate.entries.map(entry => {
+      const match = immediate.matches(entry)
+      const row = match && queue?.messages.find(m => m.id === entry.id && m.scheduleRun?.plan === entry.ref.plan && m.scheduleRun.run === entry.ref.run)
+      const terminal = entry.state === "completed" || entry.state === "failed"
+      const label = !immediate.supported ? "unsupported" : entry.failedCheck ? "checkReplyFailed" :
+        !match ? entry.busy ? "loading" : "receiptOtherDevice" : receiptLabels[entry.state]
+      return <div key={entry.operation} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1 [overflow-wrap:anywhere]">
+        {row && row.text && <span className="max-w-40 truncate" dir="auto">{row.text}</span>}
+        <span role="status">{t("queue.send")} · {t(label)}</span>
+        {immediate.supported && !terminal && (match || entry.failedCheck) && <Button variant="link" size="xs" type="button" disabled={entry.busy}
+          className="h-auto min-h-6 max-w-full whitespace-normal" onClick={() => void immediate.check(entry)}>
+          {entry.busy ? <Spinner small /> : null}{t("checkToggle")}
+        </Button>}
+        {immediate.canForget(entry) && <Button variant="ghost" size="xs" type="button" className="h-auto min-h-6 max-w-full whitespace-normal"
+          onClick={() => immediate.forget(entry)}>{t("forgetReceipt")}</Button>}
+      </div>
+    })}
+  </div>
 }
 
 export function QueueMessageParts({
@@ -426,30 +540,40 @@ export function QueueMessageParts({
 
 function QueueRow({
   queue,
+  reviewTarget,
   i,
   running,
+  followUpRunning,
   fileActions,
   session,
   onViewSource,
   disabled,
+  access,
+  handled,
   act,
 }: {
   queue: Queue
+  reviewTarget?: Ref<HTMLLIElement>
   i: number
   running: boolean
+  followUpRunning?: boolean
   fileActions?: ChatFileActions
   session: string
   onViewSource: (quote: MessageQuote) => void
   disabled: boolean
+  access: ReturnType<Immediate["access"]>
+  handled: boolean
   act: (
     action: string,
     fields: Record<string, unknown>,
     start?: QueueEdit
   ) => Promise<void>
 }) {
+  const { t } = useTranslation("schedule")
   const m = queue.messages[i]
+  const { status, wait, retry, send } = queueRowState(m, running, followUpRunning)
   const actions = m.actions
-  const movable = !disabled && actions === "ready"
+  const movable = !disabled && !access.blockChange && actions === "ready"
   const move = (down: boolean) => {
     if (!movable || (down ? i === queue.messages.length - 1 : i === 0)) return
     void act("move", {
@@ -459,15 +583,11 @@ function QueueRow({
         : queue.messages[i - 1].id,
     })
   }
-  const state = m.submitting
-    ? "正在提交…"
-    : actions === "recover"
-      ? "发送结果待确认"
-      : m.steering ? "已交付，等待接收" : ""
-  const sendLabel =
-    actions === "recover" ? "核对后重发" : running ? "插入本轮" : "立即发送"
+  const state = [m.scheduleRun && t("runFollowUp"), status && t(status)].filter(Boolean).join(" · ")
+  const sendLabel = t(access.unsupported ? "unsupported" : access.retry && !wait ? "queue.resend" : send)
   return (
     <li
+      ref={reviewTarget}
       className="dq-item"
       tabIndex={0}
       onDragOver={(e) => {
@@ -494,8 +614,8 @@ function QueueRow({
       <DropdownMenu>
         <DropdownMenuTrigger
           className="dq-grip"
-          aria-label="调整顺序"
-          title="拖动排序，或聚焦后按 Alt + ↑ / ↓"
+          aria-label={t("queue.move")}
+          title={t("queue.move") + " · Alt + ↑ / ↓"}
           disabled={!movable || queue.messages.length < 2}
           draggable={movable && queue.messages.length > 1}
           onDragStart={(e) => {
@@ -521,13 +641,13 @@ function QueueRow({
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           <DropdownMenuItem disabled={!i} onClick={() => move(false)}>
-            上移
+            {t("queue.up")}
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={i === queue.messages.length - 1}
             onClick={() => move(true)}
           >
-            下移
+            {t("queue.down")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -545,7 +665,7 @@ function QueueRow({
       </div>
       {m.editing && (
         <span className="dq-state" role="status">
-          编辑中
+          {t("queue.editing")}
         </span>
       )}
       {actions !== "hidden" && (
@@ -556,9 +676,9 @@ function QueueRow({
               size="icon-xs"
               type="button"
               className="dq-secondary-action"
-              title="编辑"
-              aria-label="编辑"
-              disabled={!movable}
+              title={t("edit")}
+              aria-label={t("edit")}
+              disabled={disabled || access.blockChange || !m.editable}
               onClick={() => {
                 const editId = crypto.randomUUID()
                 void act(
@@ -581,9 +701,9 @@ function QueueRow({
             size="icon-xs"
             type="button"
             className="dq-secondary-action"
-            title="删除"
-            aria-label="删除"
-            disabled={disabled || actions === "locked"}
+            title={t("queue.remove")}
+            aria-label={t("queue.remove")}
+            disabled={disabled || access.blockChange || actions === "locked"}
             onClick={() => void act("remove", { id: m.id })}
           >
             <HugeiconsIcon
@@ -598,21 +718,13 @@ function QueueRow({
             size="icon-xs"
             type="button"
             className="dq-send-now"
-            title={
-              running && actions !== "recover"
-                ? "插入本轮：当前步骤完成后读取，不打断正在执行的操作"
-                : sendLabel
-            }
+            title={send === "queue.steer" ? t("queue.steerHint") : sendLabel}
             aria-label={sendLabel}
-            disabled={disabled || actions === "locked" || queue.submitting}
+            disabled={disabled || handled || access.blockSend || wait || actions === "locked" || queue.submitting}
             onClick={() => void act("sendNow", { id: m.id })}
           >
-            <HugeiconsIcon
-              icon={ArrowUpRight01Icon}
-              size={14}
-              className="size-3.5"
-              aria-hidden="true"
-            />
+            {wait ? <Clock3 aria-hidden="true" /> : retry || access.retry ? <RotateCw aria-hidden="true" /> :
+              <HugeiconsIcon icon={ArrowUpRight01Icon} size={14} className="size-3.5 rtl:-scale-x-100" aria-hidden="true" />}
           </Button>
         </div>
       )}

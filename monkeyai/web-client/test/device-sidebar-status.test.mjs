@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { sidebarActivity } from "../src/lib/device-sidebar-activity.ts"
-import { sidebarStatus, rollupStatuses } from "../src/lib/device-sidebar-status.ts"
+import { chatHeaderStatus, sidebarStatus, rollupStatuses } from "../src/lib/device-sidebar-status.ts"
 import { createDeviceInteractions } from "../src/lib/device-interactions.ts"
 import { readHistory } from "../src/lib/device-workspace.ts"
 
@@ -9,6 +9,19 @@ const start = "2026-10-03T12:00:00Z", end = "2026-10-03T12:01:00Z"
 const s = { id: "s", updatedAt: start, status: "running" }
 const mark = (store, request) => { const a = store.get(s); return sidebarStatus(a, request ?? (a.styleChoice ? "question" : undefined), a.result) }
 const event = (store, eventSeq, state, extra = {}) => store.observe(s.id, { eventSeq, state, ...extra })
+
+test("页头保留设备错误，运行时显示请求，未读完成和中断独立于侧栏", () => {
+  for (const kind of ["awaitingApproval", "awaitingInput"]) {
+    assert.equal(chatHeaderStatus("running", kind), kind)
+    assert.equal(chatHeaderStatus("error", kind), "error")
+  }
+  assert.equal(chatHeaderStatus("running", "success"), "running")
+  assert.equal(chatHeaderStatus("idle", "success"), "success")
+  assert.equal(chatHeaderStatus("idle", "error"), "error")
+  assert.equal(chatHeaderStatus("interrupted", "success"), "interrupted")
+  assert.equal(chatHeaderStatus("idle", "backgroundAgents"), undefined)
+  assert.equal(chatHeaderStatus("idle"), undefined)
+})
 
 test("同一行的交互、执行、未读结果与三种后台工作按参考客户端优先级显示", () => {
   for (const status of ["created", "idle", "interrupted", "error"]) assert.equal(sidebarStatus({ status }), undefined)

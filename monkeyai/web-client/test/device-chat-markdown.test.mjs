@@ -1,6 +1,15 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { parseChatMarkdown, writeMarkdownClipboard } from "../src/lib/device-chat-markdown.ts"
+import { chatPreviewText, parseChatMarkdown, writeMarkdownClipboard } from "../src/lib/device-chat-markdown.ts"
+
+test("折叠回答使用可见文本，保留表格、公式和代码，不拼接图片或链接地址", () => {
+  const source = ["## **本轮** [摘要][文档] ![附件](private)", "- 完成 $x^2$\n- 继续", "| 任务 | 状态 |\n|---|---|\n| 日报 | 已完成 |",
+    "~~~txt\n原样正文\n~~~", "[文档]: https://ui.shadcn.com/docs/components"].join("\n\n")
+  assert.equal(chatPreviewText(source), "本轮 摘要 完成 x^2 继续 任务 状态 日报 已完成 原样正文")
+  assert.equal(chatPreviewText("![图片](private)"), "")
+  assert.equal(chatPreviewText("🌞".repeat(240)), "🌞".repeat(240))
+  assert.equal(chatPreviewText("🌞".repeat(241)), "🌞".repeat(240) + "…")
+})
 
 test("公式支持行内、独立段落和表格，不把金额或代码识别为公式", () => {
   const { html, blocks } = parseChatMarkdown([

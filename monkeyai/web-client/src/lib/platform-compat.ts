@@ -1,3 +1,9 @@
+// 周历、聊天与结果预览共用倒序查找，Chrome 86 没有这两个数组方法。
+import "core-js/actual/array/find-last.js"
+import "core-js/actual/array/find-last-index.js"
+// 计划只读请求重试前固定原参数，复制计划时隔离附件及嵌套配置。
+import "core-js/actual/structured-clone.js"
+
 // Chrome 86 supports AbortController but not abort reasons or throwIfAborted.
 if (!("reason" in AbortSignal.prototype)) {
   const reasons = new WeakMap<AbortSignal, unknown>()
@@ -40,6 +46,26 @@ if (!AbortSignal.timeout) {
         ),
       milliseconds
     )
+    return controller.signal
+  }
+}
+
+// 只有设备连接、菜单和超时都仍然有效时才能继续读取资源。
+if (!AbortSignal.any) {
+  AbortSignal.any = (signals: AbortSignal[]) => {
+    const controller = new AbortController()
+    const sources = new Set(signals)
+    function stop(this: AbortSignal) {
+      for (const signal of sources) signal.removeEventListener("abort", stop)
+      controller.abort(this.reason)
+    }
+    for (const signal of sources) {
+      if (signal.aborted) {
+        stop.call(signal)
+        break
+      }
+      signal.addEventListener("abort", stop, { once: true })
+    }
     return controller.signal
   }
 }

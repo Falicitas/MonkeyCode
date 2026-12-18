@@ -1,14 +1,27 @@
 import { useEffect, useMemo, useReducer } from "react"
+import { useTranslation } from "react-i18next"
 import type { Message } from "@/lib/device-workspace"
-import { inputStageLabels, type InputStage } from "@/lib/device-composer-state"
+import type { InputStage } from "@/lib/device-composer-state"
+import { activityText, replyClock, replyDuration } from "@/lib/device-reply-activity"
 
-function duration(ms: number) {
-  const total = Math.max(1, Math.round(ms / 1000)),
-    hours = Math.floor(total / 3600),
-    minutes = Math.floor(total / 60) % 60,
-    seconds = total % 60
-  if (hours) return hours + "小时" + (minutes ? minutes + "分钟" : "")
-  return (minutes ? minutes + "分钟" : "") + (seconds ? seconds + "秒" : "")
+type Timing = { id?: string; at?: number; startedAt?: number; busy: boolean; stage?: InputStage; awaiting?: "permission" | "question" }
+
+// 聊天和结果菜单共用活动计时。只更新这行；状态文字变化才让读屏器播报。
+export function useReplyClock({ at, id, startedAt, busy, stage, awaiting }: Timing, label: string, visible = true) {
+  const { i18n } = useTranslation("schedule")
+  const text = activityText(i18n.language)
+  const seen = useMemo(() => ({ at, id, local: performance.now() }), [at, id])
+  const quiet = useMemo(() => performance.now(), [seen, busy, awaiting, stage, visible])
+  const [, tick] = useReducer((n: number) => n + 1, 0)
+  const ticking = visible && !stage && ((!busy && !awaiting) || (at !== undefined && startedAt !== undefined))
+  useEffect(() => {
+    if (!ticking) return
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [ticking])
+  const { elapsed, stalled } = replyClock(performance.now(), seen.local, quiet, busy, stage, awaiting, at, startedAt)
+  const verb = stage ? text.stage[stage] : awaiting === "permission" ? text.awaitingApproval : awaiting === "question" ? text.awaitingInput : stalled ? text.waiting : label
+  return { verb, stalled, elapsed: elapsed !== undefined ? replyDuration(elapsed, i18n.language) : undefined }
 }
 
 export function DeviceReplyActivity({
@@ -32,28 +45,7 @@ export function DeviceReplyActivity({
         p.type === "tool_call" &&
         (p.status === "pending" || p.status === "in_progress")
     ) ?? false
-  const at = message?.at,
-    id = message?.id
-  // 设备时间只与设备起点相减；快照到达后的增量用本机时钟。
-  const seen = useMemo(() => ({ at, id, local: performance.now() }), [at, id])
-  const quiet = useMemo(
-    () => ({ seen, busy, awaiting, stage, local: performance.now() }),
-    [seen, busy, awaiting, stage]
-  )
-  const [, tick] = useReducer((n) => n + 1, 0)
-  useEffect(() => {
-    const timer = setInterval(tick, 1000)
-    return () => clearInterval(timer)
-  }, [])
-  const now = performance.now(),
-    stalled = !stage && !awaiting && !busy && now - quiet.local >= 20000
-  const verb = stage ? inputStageLabels[stage] : awaiting === "permission" ? "等待你的授权" : awaiting === "question" ? "等待你的回答" : stalled ? "等待模型响应…" : label
-  const elapsed =
-    at !== undefined && message?.startedAt !== undefined
-      ? duration(
-          Math.max(0, at - message.startedAt) + Math.max(0, now - seen.local)
-        )
-      : undefined
+  const { verb, stalled, elapsed } = useReplyClock({ at: message?.at, startedAt: message?.startedAt, id: message?.id, busy, awaiting, stage }, label)
   return (
     <div
       className={detail ? "dc-activity dc-activity-with-detail" : "dc-activity"}

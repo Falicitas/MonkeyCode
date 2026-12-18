@@ -1,0 +1,174 @@
+/*
+ * [INPUT]: 依赖 composer 连接器菜单的局部类名与共享主题变量。
+ * [OUTPUT]: 连接器菜单搜索框与焦点、列表高度、条目排版和底部操作区。
+ * [POS]: 连接器选择菜单的局部样式；不覆盖专家、规则等其他 dc-expert-menu。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 guidelines.md
+ */
+.dc-connector-menu .dc-connector-search {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 28px;
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
+.dc-connector-menu.dc-menu.dc-expert-menu { gap: 6px; }
+.dc-connector-menu .dc-connector-search:focus-within {
+  border-color: var(--ring);
+  outline: 2px solid var(--ring);
+  outline-offset: var(--emboss-focus-offset, 2px);
+}
+html:root .dc-connector-menu .dc-connector-search [data-slot="input"] {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  font-size: 12px;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+:root[data-theme] .dc-connector-menu .dc-connector-search:not(:focus-within) {
+  border-color: var(--menu-edge, var(--border));
+}
+:root[data-theme="century-blue"] .dc-connector-menu .dc-connector-search:focus-within {
+  border-color: var(--ring);
+  outline: none;
+}
+.dc-connector-menu :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]) {
+  background: transparent;
+  box-shadow: none;
+  transition: none;
+}
+.dc-connector-menu :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]):is(
+    :hover,
+    :focus,
+    :focus-visible,
+    [data-highlighted]
+  ) {
+  background: var(--menu-highlight, var(--muted));
+  color: var(--foreground);
+  box-shadow: none;
+}
+.dc-connector-menu .dc-expert-list {
+  flex: 0 1 auto;
+  height: auto;
+  max-height: 280px;
+  min-height: 0;
+}
+.dc-connector-menu .dc-expert-list[data-composer-connector-detail] {
+  height: 280px;
+  flex-basis: 280px;
+}
+.dc-connector-menu.dc-menu .dc-expert-group {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 10px;
+  font-size: var(--text-xs, 0.75rem);
+  line-height: 1.4;
+  font-weight: var(--font-weight-normal, 400);
+  text-align: left;
+}
+.dc-connector-menu .dc-connector-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-right: 8px;
+}
+.dc-connector-menu .dc-connector-row > .dc-expert-group {
+  flex: 1;
+  width: auto;
+}
+.dc-connector-menu.dc-menu .dc-connector-back {
+  flex-shrink: 0;
+  justify-content: center;
+  gap: 0;
+  width: 28px;
+  height: 32px;
+  padding: 6px;
+  border-radius: 10px;
+}
+.dc-connector-menu .dc-expert-copy > span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-normal, 400);
+  line-height: 20px;
+}
+.dc-connector-menu .dc-expert-copy small {
+  display: block;
+  overflow: hidden;
+  margin-top: 2px;
+  min-height: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+  line-height: 16px;
+  font-size: var(--text-xs, 0.75rem);
+  -webkit-line-clamp: unset;
+}
+.dc-connector-menu .dc-expert-issue {
+  display: block;
+  padding: 2px 0 0;
+  font-size: var(--text-xs, 0.75rem);
+  line-height: 17px;
+  font-weight: var(--font-weight-normal, 400);
+  color: var(--muted-foreground);
+  white-space: normal;
+}
+.dc-connector-menu.dc-menu :is([role="menuitemradio"], [role="menuitemcheckbox"]) {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 30px 8px 12px;
+  border-radius: 10px;
+}
+.dc-connector-menu [role="menuitemradio"] .truncate {
+  line-height: 20px;
+}
+.dc-connector-menu .dc-expert-list[data-composer-connector-auth] {
+  padding: 12px;
+}
+.dc-connector-menu .dc-expert-list[data-composer-connector-auth] > .dc-expert-issue + * {
+  margin-top: 8px;
+}
+.dc-connector-menu .dc-credential-hint {
+  padding: 4px 8px 8px;
+  font-size: var(--text-xs, 0.75rem);
+  line-height: 17px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dc-connector-menu .dc-connector-error {
+  color: var(--destructive);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dc-connector-menu .dc-expert-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.dc-connector-menu .dc-expert-footer [role="menuitem"] {
+  padding: 6px 8px;
+  border-radius: 10px;
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-normal, 400);
+}

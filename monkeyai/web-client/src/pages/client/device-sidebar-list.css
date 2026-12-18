@@ -1,4 +1,6 @@
 .dw-navigation .dw-sidebar-list {
+  --dw-list-accent: theme(colors.blue.700);
+  --dw-list-muted: rgb(var(--sidebar-foreground-rgb) / 68%);
   --dw-list-hover: rgb(var(--sidebar-foreground-rgb) / 4%);
   --dw-list-current: rgb(var(--sidebar-foreground-rgb) / 6%);
   --dw-list-pressed: rgb(var(--sidebar-foreground-rgb) / 8%);
@@ -8,6 +10,9 @@
   /* 右侧已有 6px 滚动条占位，与内边距合计为 14px。 */
   padding: 10px 8px 16px 14px;
   scroll-padding-block: 10px 16px;
+}
+.dark .dw-navigation .dw-sidebar-list {
+  --dw-list-accent: theme(colors.blue.400);
 }
 .dw-navigation .dw-sidebar-list > section {
   flex: none;
@@ -19,7 +24,7 @@
   height: 24px;
   padding-inline: 9px 4px;
   margin: 0 0 4px;
-  color: var(--muted-foreground);
+  color: var(--dw-list-muted);
   font-size: 13px;
   font-weight: var(--font-weight-medium);
 }
@@ -58,6 +63,7 @@
 }
 .dw-sidebar-list .dw-row > .dw-sidebar-status {
   position: relative;
+  max-width: 54%;
   isolation: isolate;
   flex: none;
   display: inline-flex;
@@ -81,24 +87,43 @@
   opacity: .09;
 }
 .dw-sidebar-status > span { font-variant-numeric: tabular-nums; }
-.dw-sidebar-status[data-status="success"] { color: var(--color-emerald-600); }
-.dw-sidebar-status[data-status="error"] { color: var(--color-red-600, #dc2626); }
-.dw-sidebar-status:is([data-status="awaitingApproval"], [data-status="awaitingInput"]) { color: var(--color-amber-700, #b45309); }
+.dw-sidebar-status[data-status="success"] { color: theme(colors.emerald.800); }
+.dw-sidebar-status[data-status="error"] { color: theme(colors.red.800); }
+.dw-sidebar-status:is([data-status="awaitingApproval"], [data-status="awaitingInput"]) { color: theme(colors.amber.800); }
 .dark .dw-sidebar-status[data-status="success"] { color: var(--color-emerald-400); }
-.dark .dw-sidebar-status[data-status="error"] { color: var(--color-red-400, #f87171); }
+.dark .dw-sidebar-status[data-status="error"] { color: theme(colors.red.300); }
 .dark .dw-sidebar-status:is([data-status="awaitingApproval"], [data-status="awaitingInput"]) { color: var(--color-amber-400, #fbbf24); }
-.dw-sidebar-list .dw-row > .dw-sidebar-status[data-dot] { width: 20px; padding: 0; color: var(--color-blue-500, #2b7fff); }
+.dw-sidebar-list .dw-row > .dw-sidebar-status[data-dot] { width: 20px; padding: 0; color: var(--dw-list-accent); }
 .dw-sidebar-status[data-dot] i { width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
 .dw-sidebar-status[data-status="running"] i { background: currentColor; }
 @media (prefers-reduced-motion: no-preference) {
   .dw-sidebar-status[data-status="running"] i::after { content: ""; display: block; height: 100%; border-radius: 50%; background: currentColor; animation: dw-status-pulse 1.4s ease-out infinite; }
   @keyframes dw-status-pulse { to { transform: scale(2.8); opacity: 0; } }
 }
-.dw-sidebar-list .dw-session-row:has(.dw-sidebar-status) .dw-session-title {
+.dw-sidebar-list .dw-session-row:has(.dw-sidebar-status, .dw-archive-time) .dw-session-title {
   --dw-title-fade: 8px;
   --dw-title-clear: 0px;
 }
+.dw-sidebar-list .dw-archive-time {
+  flex: none;
+  min-width: 20px;
+  max-width: 48%;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dw-list-muted);
+  font-size: 11px;
+}
 @media (hover: hover) and (min-width: 48rem) {
+  /* 时间本身占住行尾；只在指向时间、键盘聚焦或菜单展开时让出位置。 */
+  .dw-session-row:has(.dw-archive-time):not(:has(.dw-archive-time:hover, :focus-visible, .dw-item-action:hover, [aria-expanded="true"])) > .dw-item-action {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .dw-session-row:has(.dw-archive-time:hover, :focus-visible, .dw-item-action:hover, [aria-expanded="true"]) .dw-archive-time {
+    opacity: 0;
+  }
   .dw-sidebar-list .dw-project-row:has(> .dw-item-action) > .dw-row:has(> .dw-sidebar-status) { padding-inline-end: 4px; }
   .dw-project-row:has(> .dw-item-action):is(:hover, :focus-within, :has(> [aria-haspopup="menu"][aria-expanded="true"])) > .dw-row > .dw-sidebar-status {
     visibility: hidden;
@@ -106,7 +131,7 @@
 }
 /* 窄屏三点按钮常驻，保留独立触控区域，不盖住提醒。 */
 @media (hover: none), (max-width: 47.999rem) {
-  .dw-sidebar-list .dw-project-row:has(> .dw-item-action) > .dw-row:has(> .dw-sidebar-status) {
+  .dw-sidebar-list .dw-project-row:has(> .dw-item-action) > .dw-row:has(> .dw-sidebar-status, > .dw-archive-time) {
     padding-inline-end: 32px;
   }
 }
@@ -142,8 +167,18 @@
   color: var(--sidebar-accent-foreground);
   background: var(--sidebar-accent);
 }
-.dw-item-action:focus-visible {
-  outline: 2px solid var(--sidebar-ring);
+.dw-sidebar-list .dw-item-action:focus-visible,
+.dw-sidebar-list .dw-row:focus-visible,
+.dw-navigation .dw-shortcut:focus-visible {
+  outline: 2px solid rgb(var(--sidebar-foreground-rgb) / 68%);
+  outline-offset: -2px;
+}
+@media (hover: hover) and (min-width: 48rem) {
+  .dw-session-row > .dw-item-action::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+  }
 }
 .dw-sidebar-popup[data-slot="dropdown-menu-content"] {
   width: max-content;
@@ -163,7 +198,8 @@
 .dw-sidebar-popup [data-slot="dropdown-menu-item"] {
   gap: 12px;
   border-radius: 6px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .dw-sidebar-popup [data-slot="dropdown-menu-separator"] {
   margin-inline: 8px;
@@ -174,11 +210,9 @@
 .dw-sidebar-popup [data-variant="destructive"][data-highlighted] {
   background: color-mix(in srgb, var(--destructive) 10%, transparent);
 }
-.dw-sidebar-list .dw-session-row[data-picked] {
-  box-shadow: inset 0 0 0 1px var(--sidebar-ring);
-}
 .dw-selection-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 4px 8px;
@@ -186,6 +220,7 @@
 }
 .dw-selection-tools > span {
   margin-inline-end: auto;
+  overflow-wrap: anywhere;
 }
 .dw-project-row:not(.dw-session-row):has(> .dw-item-action) > .dw-row {
   padding-inline-end: 28px;
@@ -225,6 +260,22 @@
 }
 .dw-sidebar-list .dw-row[aria-current="page"] {
   font-weight: var(--font-weight-normal);
+}
+/* 当前聊天只有浅底。多选增加起始侧竖条，不与键盘焦点框复用同一种标记。 */
+.dw-sidebar-list .dw-session-row[data-picked] {
+  background: var(--dw-list-current);
+  background: color-mix(in srgb, var(--dw-list-accent) 8%, transparent);
+}
+.dw-sidebar-list .dw-session-row[data-picked]:hover {
+  background: color-mix(in srgb, var(--dw-list-accent) 12%, transparent);
+}
+.dw-sidebar-list .dw-session-row[data-picked]::before {
+  content: "";
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 0;
+  border-inline-start: 2px solid var(--dw-list-accent);
+  pointer-events: none;
 }
 .dw-sidebar-list .dw-archive-toggle {
   font-size: 13px;

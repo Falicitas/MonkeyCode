@@ -1,8 +1,10 @@
 import type { ChatFile } from "@/lib/device-chat-files"
+import type { DeviceChannel } from "../../lib/device-connection"
 import { canvasParts, messageQuoteParts, type ChatReference } from "../../lib/device-message-quotes.ts"
 import type { InputStage } from "@/lib/device-composer-state"
 import type { Message } from "@/lib/device-workspace"
 import type { DraftFile } from "@/lib/device-uploads"
+import { readScheduleRunRef } from "../../lib/schedule-chat.ts"
 
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object"
@@ -46,6 +48,10 @@ export function readQueueRow(m: unknown, q: Record<string, unknown>) {
   if (!object(m) || typeof m.id !== "string" || typeof m.text !== "string")
     throw new Error("待发消息格式无效。")
   const parts = queueParts(m)
+  const scheduleRun = readScheduleRunRef(m.scheduleRun)
+  if (m.scheduleRun != null && !scheduleRun) throw new Error("待发消息的运行记录无效。")
+  const manualRetry = m.manualRetry === "unconfirmed" || m.manualRetry === "unsent" ? m.manualRetry : undefined
+  if (m.manualRetry != null && m.manualRetry !== "" && !manualRetry) throw new Error("待发消息的重发状态无效。")
   const paths = parts.flatMap(p => p.kind === "file" ? [p.file.target] : [])
   const removable = paths.every(Boolean) && new Set(paths).size === paths.length &&
     Array.isArray(m.attachments) && m.attachments.length === paths.length && !m.attachments.some(a => a.canvasNodeId)
@@ -64,6 +70,8 @@ export function readQueueRow(m: unknown, q: Record<string, unknown>) {
   return {
     id: m.id,
     text: m.text,
+    ...(scheduleRun && { scheduleRun }),
+    manualRetry,
     parts,
     paths,
     removable,
@@ -78,6 +86,8 @@ export function readQueueRow(m: unknown, q: Record<string, unknown>) {
         ? q.submittingMessageId
         : undefined,
     actions,
+    // 单项未确认仍可排序、移除或显式重发，但不能靠编辑清掉未确认状态。
+    editable: actions === "ready" && manualRetry !== "unconfirmed",
   }
 }
 
@@ -93,6 +103,7 @@ export function readDeviceQueue(result: unknown, session: string) {
   const stage = q.inputStage
   const inputStage: InputStage | undefined = stage === "session" || stage === "skill" || stage === "files" || stage === "resources" ? stage : undefined
   const needsReview =
+    // manualRetry 只暂停这一项，不能据此阻止整个队列恢复。
     Boolean(q.dispatchingId && q.dispatchingId !== q.submittingId) ||
     rows.some((m) => m.uncertain)
   return {
@@ -115,6 +126,38 @@ export function readDeviceQueue(result: unknown, session: string) {
 }
 
 type QueueRow = ReturnType<typeof readQueueRow>
+
+export type QueueReview = {
+  channel: DeviceChannel
+  session: string
+  id: string
+  ref?: QueueRow["scheduleRun"]
+  done: () => void
+}
+
+// 结果菜单只定位这次提交，不凭同名、相同正文或队列顺序猜测，也不改变输入框的运行目标。
+export function queueReviewRow(queue: ReturnType<typeof readDeviceQueue>, review: QueueReview) {
+  return queue.messages.find(m => m.id === review.id && !m.submitting && (m.manualRetry || m.uncertain) &&
+    m.scheduleRun?.plan === review.ref?.plan && m.scheduleRun?.run === review.ref?.run)
+}
+
+// 仅从通过会话和修订核验的快照收集。已转入消息流的提交中条目也可能先于发送回执出现。
+export function rememberQueuedFollowUps(channel: DeviceChannel, session: string, queue: ReturnType<typeof readDeviceQueue>) {
+  for (const rows of [queue.messages, queue.previews]) {
+    for (const row of rows) if (row.scheduleRun) channel.followUpInputs?.remember(session, row.id)
+  }
+}
+
+export function queueRowState(row: QueueRow, running: boolean, followUpRunning = false) {
+  const wait = followUpRunning || (running && !!row.scheduleRun)
+  const unknown = row.uncertain || row.manualRetry === "unconfirmed"
+  const retry = unknown || row.manualRetry === "unsent"
+  const status = row.submitting ? "submitting" : unknown ? "pendingReceipt" : row.manualRetry === "unsent" ? "queue.unsent"
+    : row.steering ? "receiptAccepted" : followUpRunning ? "queue.wait" : row.scheduleRun ? "queued" : undefined
+  const send = wait ? "queue.wait" : unknown ? "queue.resend" : running ? "queue.steer" : retry ? "queue.retry" : "queue.send"
+  return { status, send, wait, retry }
+}
+
 export type QueueEdit = {
   id: string
   editId: string
@@ -137,7 +180,9 @@ export function queueAccess(canWrite: boolean, blocked: boolean, busy: boolean, 
 // Runtime 默认保留附件、画布和引用。只有明确删除时才指定原队列路径，不用缩略图重建文件。
 export function queueEditFields(row: QueueRow | undefined, edit: QueueEdit) {
   if (!row || row.id !== edit.id || !row.editing || row.submitting || row.uncertain || row.steering ||
+    row.manualRetry === "unconfirmed" || row.manualRetry !== edit.original.manualRetry ||
     row.text !== edit.original.text || row.paths.length !== edit.original.paths.length ||
+    row.scheduleRun?.plan !== edit.original.scheduleRun?.plan || row.scheduleRun?.run !== edit.original.scheduleRun?.run ||
     row.paths.some((path, i) => path !== edit.original.paths[i])) return
   if (edit.removed.length && (!row.removable || edit.removed.some(path => !row.paths.includes(path)))) return
   const kept = row.paths.filter(path => !edit.removed.includes(path))
@@ -180,7 +225,7 @@ export function projectDirectSend(queue: ReturnType<typeof readDeviceQueue>, dir
   // 自动提交可能因引擎仍忙而退回队列。只有直发才延续气泡，排队项等设备确认接收。
   if (!direct?.optimistic) return queue
   const row = queue.messages.find(m => m.id === direct.id)
-  if (!row || row.steering || row.uncertain || row.editing) return queue
+  if (!row || row.steering || row.uncertain || row.editing || row.manualRetry) return queue
   // 读取可能正好落在设备写入队列和占住提交位之间。只有尚未追上回执的单条直发
   // 可以先在对话区占位；新快照明确表示它在等待时，立即交还队列。
   const inHandoff = !hasQueueReceipt(queue, direct, checked) && !queue.paused && !queue.submitting && !queue.needsReview &&
@@ -270,9 +315,14 @@ export function chatTimeline(
 
 export function nextQueueMessage(
   queue: ReturnType<typeof readDeviceQueue> | undefined,
-  handled: ReadonlySet<string>
+  handled: ReadonlySet<string>,
+  running = false,
+  followUpRunning = false
 ) {
-  if (!queue || queue.paused || queue.submitting || queue.needsReview)
+  if (!queue || queue.paused || queue.submitting || queue.needsReview || followUpRunning)
     return undefined
-  return queue.messages.find((m) => m.actions === "ready" && !handled.has(m.id))
+  // 这是用户显式按键触发的 sendNow，不是设备自动续发；保留单条手动重发项的顺序。
+  const next = queue.messages.find((m) => m.actions === "ready" && !handled.has(m.id))
+  // 运行记录追问必须独立成轮，也不能因此把后面的普通消息提前插入本轮。
+  return running && next?.scheduleRun ? undefined : next
 }

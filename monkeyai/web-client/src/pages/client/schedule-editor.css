@@ -1,0 +1,39 @@
+/* 输入卡和排期字段各自只画一层表面，避免命名主题在内部控件上重复绘制浮雕。 */
+.schedule-editor .schedule-field,
+.schedule-editor .schedule-prompt {
+  --action-shadow: none;
+  --field-surface: transparent;
+}
+
+.schedule-editor .schedule-cadence {
+  --emboss-control: transparent;
+}
+
+:root .schedule-editor[data-slot="dialog-content"] .schedule-field:not([aria-invalid="true"]) {
+  border-color: var(--emboss-edge, var(--settings-edge, var(--border)));
+  background: var(--emboss-well, var(--card));
+}
+
+:root .schedule-editor[data-slot="dialog-content"] .schedule-field:not([aria-invalid="true"]):is(:hover, :focus-within, [aria-expanded="true"]) {
+  border-color: var(--muted-foreground);
+}
+
+:root[data-theme] .schedule-editor .schedule-prompt {
+  background: var(--emboss-well);
+}
+
+/* 文本框的焦点由输入卡的 focus-within 统一显示。 */
+:root[data-theme] .schedule-editor .schedule-prompt textarea:focus-visible {
+  outline: none;
+}
+
+@container schedule-timing (min-width: 640px) {
+  .schedule-fields[data-standard] {
+    display: grid;
+    grid-template-columns: minmax(105px, .75fr) minmax(180px, 1fr) minmax(238px, 1.45fr);
+    gap: 10px;
+  }
+  .schedule-fields[data-standard] > .schedule-field {
+    width: 100%;
+  }
+}

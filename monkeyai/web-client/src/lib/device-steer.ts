@@ -1,5 +1,6 @@
 import type { DeviceChannel } from "./device-connection"
 import { validQuotes } from "./device-message-quotes.ts"
+import { scheduleToolIdentity, scheduleToolText, type ScheduleSubjects } from "./schedule-tool-trace.ts"
 import { traceToolSummary, type Message, type ReferencedFile, type ToolPart } from "./device-workspace.ts"
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
@@ -44,7 +45,8 @@ export function deferredInput(channel: DeviceChannel, session: string, message: 
   return { text, quotes, attachments, fileSelections }
 }
 
-export function steerWaitReason(messages: readonly Message[], awaiting?: "permission" | "question", compacting?: boolean) {
+export function steerWaitReason(messages: readonly Message[], awaiting?: "permission" | "question", compacting?: boolean,
+  language = "zh-CN", subjects?: ScheduleSubjects) {
   if (awaiting === "permission") return { key: "waitApproval" } as const
   if (awaiting === "question") return { key: "waitQuestion" } as const
   if (compacting) return { key: "waitCompact" } as const
@@ -58,6 +60,7 @@ export function steerWaitReason(messages: readonly Message[], awaiting?: "permis
     const task = record(call.input) && typeof call.input.description === "string" ? call.input.description : ""
     return { key: "waitAgent", task } as const
   }
-  const { action, target } = traceToolSummary(call)
-  return { key: "waitTool", tool: [action, target].filter(Boolean).join(" ") } as const
+  const { action, target } = traceToolSummary(call, language, subjects)
+  const label = scheduleToolIdentity(call.name) ? scheduleToolText(language).use : action
+  return { key: "waitTool", tool: [label, target].filter(Boolean).join(" ") } as const
 }

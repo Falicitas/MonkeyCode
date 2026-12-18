@@ -1,7 +1,14 @@
 import type { Session, SessionSnapshot } from "./device-workspace"
 import type { ResultNotice } from "./device-sidebar-status"
+import type { ScheduleSession } from "./device-schedules"
+
+// 只标识本连接内连续的 running 区间，不能用作设备的执行编号或追问引用。
+export type RunningChat = { session: string; serial: number }
 
 type Activity = {
+  session: string
+  running?: RunningChat
+  manual?: ScheduleSession & { received: number }
   seq: number
   version: number
   status?: string
@@ -24,14 +31,17 @@ const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 // 目录、当前会话历史和推送共用同一份投影；快照能恢复运行状态，但不能把历史空闲或失败冒充新结果。
 export function sidebarActivity() {
   const rows = new Map<string, Activity>()
+  let serial = 0
   let version = 0
   function entry(id: string) {
     let row = rows.get(id)
-    if (!row) { row = { seq: -1, version: 0, seenAt: -Infinity }; rows.set(id, row) }
+    if (!row) { row = { session: id, seq: -1, version: 0, seenAt: -Infinity }; rows.set(id, row) }
     return row
   }
   function setStatus(row: Activity, status: string) {
     if (row.status === status) return
+    if (row.running && status !== "running") row.manual = undefined
+    row.running = status === "running" ? { session: row.session, serial: ++serial } : undefined
     if ((row.result === "success" && status !== "idle") || (row.result === "error" && status !== "error")) row.result = undefined
     if (status !== "running") row.styleChoice = false
     if (status === "running") row.goalTurn = row.goalStatus === "active"
@@ -61,6 +71,18 @@ export function sidebarActivity() {
   }
   return {
     get version() { return version },
+    running(id: string) { return rows.get(id)?.running },
+    // 手动试跑可能先于目录更新。仅用于提醒名称，不改变侧栏分组、路由和追问目标。
+    scheduleReady(run: ScheduleSession) {
+      const row = entry(run.session)
+      row.manual = { ...run, received: ++version }
+    },
+    scheduleEnded({ session, plan, id }: { session?: string; plan?: string; id: string }) {
+      const row = session ? rows.get(session) : undefined
+      if (!row?.manual || row.manual.plan !== plan || row.manual.id !== id) return false
+      row.manual = undefined
+      return true
+    },
     canMarkRead(id: string, updatedAt: string) {
       const row = rows.get(id)
       return !!row && (row.status === "idle" || row.status === "error" || row.status === "interrupted") &&
@@ -109,7 +131,10 @@ export function sidebarActivity() {
       else if (tasks) row.agentsRunning = tasks.some(t => t.type === "agent" && t.status === "running")
       if (typeof summary?.processesRunning === "boolean") row.processesRunning = summary.processesRunning
       else if (tasks) row.processesRunning = tasks.some(t => t.type === "process" && t.status === "running")
-      if (finish) row.finishSeq = seq
+      if (finish) {
+        row.finishSeq = seq
+        row.manual = undefined
+      }
       if (finish && (params.queueContinues === true || params.scheduleFinished === true)) row.result = undefined
       else if (finish && status === "idle") row.result = "success"
       else if (status === "error" && (finish || prior === "running" || row.preparing)) row.result = "error"
@@ -121,10 +146,11 @@ export function sidebarActivity() {
     },
     list(sessions: Session[], started: number) {
       const ids = new Set(sessions.map(s => s.id))
-      for (const [id, row] of rows) if (!ids.has(id) && row.version <= started) rows.delete(id)
+      for (const [id, row] of rows) if (!ids.has(id) && row.version <= started && (row.manual?.received ?? 0) <= started) rows.delete(id)
       for (const s of sessions) {
         const row = entry(s.id)
         if (row.version > started || Date.parse(s.updatedAt) < Date.parse(row.updatedAt ?? "")) continue
+        if (row.manual && row.manual.received <= started && (s.schedulePlanId || s.previousScheduleSession)) row.manual = undefined
         setStatus(row, s.status)
         row.updatedAt = s.updatedAt
         row.agentsRunning = s.agentsRunning
@@ -137,7 +163,11 @@ export function sidebarActivity() {
       const row = entry(id)
       if ((view.eventSeq !== undefined && view.eventSeq < row.seq) || Date.parse(updatedAt) < Date.parse(row.updatedAt ?? "")) return
       if (view.eventSeq !== undefined) row.seq = view.eventSeq
-      if (view.turn.status) setStatus(row, view.turn.status)
+      if (view.turn.status && view.turn.status !== row.status) {
+        // 详情可能比同一时刻发出的目录先返回，不能让旧目录把新一轮运行改回空闲。
+        row.version = ++version
+        setStatus(row, view.turn.status)
+      }
       if (view.goal !== undefined) goalNotice(row, view.goal)
       row.updatedAt = updatedAt
       row.styleChoice = view.turn.status === "running" && view.pendingStyleChoice === true
@@ -147,6 +177,9 @@ export function sidebarActivity() {
     get(s: Session) {
       const row = rows.get(s.id)
       return {
+        running: row?.running,
+        requestPlan: s.schedulePlanId || (row?.running && !s.previousScheduleSession ? row.manual?.plan : undefined),
+        updatedAt: row?.updatedAt ?? s.updatedAt,
         status: row?.status ?? s.status,
         agentsRunning: row?.agentsRunning ?? s.agentsRunning ?? row?.viewAgents,
         processesRunning: row?.processesRunning ?? s.processesRunning ?? row?.viewProcesses,

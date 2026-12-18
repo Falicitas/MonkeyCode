@@ -6,6 +6,7 @@ import {
   chatEntry, chatTimeline, queueForChat, readDeviceQueue, readQueueRow, reconcileChatArrival,
 } from "../src/pages/client/device-queue-row.ts"
 import { atChatBottom, chatBottomAnchor, followChatBottom, revealChatHistory } from "../src/pages/client/device-chat-scroll.ts"
+import locales from "../src/i18n/schedule.json" with { type: "json" }
 
 const at = Date.UTC(2026, 4, 10, 12)
 const text = "这是一条会折叠的长消息。".repeat(22)
@@ -255,6 +256,69 @@ test("历史先到不等卡片正文，摘要、加载、失败重试和正文�
     assert.equal(view.messages, received)
     assert.equal(view.pendingNotice, undefined)
     assert.equal(view.card, interaction)
+  }
+})
+
+test("翻看历史只定位真实审批和问题，连接器在输入区回答；十语只读摘要不冒充可操作卡片", () => {
+  const channel = { canWrite: true }, old = { canWrite: true }
+  for (const [language, { activity }] of Object.entries(locales)) {
+    assert.ok(activity.latest.trim())
+    for (const kind of ["permission", "question"]) {
+      const frame = (synced, interaction) => conversationFrame({ channel, synced, interaction, reported: kind,
+        received: [], queueRead: true, localPreview: false, error: "", language })
+      assert.equal(frame(old, { kind }).pendingJump, undefined)
+      assert.equal(frame(channel).pendingJump, undefined)
+      const missing = kind === "permission" ? activity.approvalUnavailable : activity.questionUnavailable
+      assert.ok(missing.trim())
+      assert.equal(frame(channel).pendingNotice, missing)
+      const key = frame(channel, { kind, load: assert.fail }).pendingJump
+      assert.equal(key, kind === "permission" ? "activity.pendingApproval" : "activity.pendingQuestion")
+      assert.ok(activity[key.split(".")[1]].trim())
+    }
+    const access = { kind: "question", connectorAccess: {}, answer: assert.fail }
+    const frame = conversationFrame({ channel, synced: channel, interaction: access, reported: "question",
+      received: [], queueRead: true, localPreview: false, error: "", language })
+    assert.equal(frame.card, access)
+    assert.equal(frame.pendingJump, undefined)
+    assert.equal(frame.pendingNotice, undefined)
+  }
+})
+
+test("点回到最新时按动态偏好定位，途中上翻不被卡片高度变化拉回，到达后才继续贴底", t => {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, "window")
+  t.after(() => prior ? Object.defineProperty(globalThis, "window", prior) : delete globalThis.window)
+  for (const reduced of [true, false]) {
+    globalThis.window = { matchMedia(query) {
+      assert.equal(query, "(prefers-reduced-motion: reduce)")
+      return { matches: reduced }
+    } }
+    const calls = [], bottom = chatBottomAnchor()
+    const el = { scrollTop: 180, scrollHeight: 1600, clientHeight: 400, scrollTo: args => calls.push(args) }
+    bottom.release()
+    bottom.follow(el)
+    assert.equal(el.scrollTop, 180)
+    bottom.latest(el)
+    if (reduced) {
+      assert.equal(el.scrollTop, 1200)
+      assert.deepEqual(calls, [])
+    } else {
+      assert.deepEqual(calls, [{ top: 1200, behavior: "smooth" }])
+      assert.equal(bottom.pinned, false)
+      el.scrollTop = 400
+      assert.equal(bottom.onScroll(el), false)
+      el.scrollTop = 300
+      el.scrollHeight += 40
+      bottom.follow(el)
+      assert.equal(el.scrollTop, 300)
+      el.scrollTop = 1240
+      assert.equal(bottom.onScroll(el), true)
+    }
+    assert.ok(bottom.pinned)
+    el.scrollHeight += 80
+    bottom.follow(el)
+    assert.ok(atChatBottom(el))
+    bottom.latest(el)
+    assert.equal(calls.length, reduced ? 0 : 1)
   }
 })
 

@@ -21,14 +21,26 @@ import { Spinner } from "@/components/ui/spinner"
 import { DeviceReplyActivity } from "./device-reply-activity"
 import type { ComposerTranscript } from "./device-composer"
 import { DeviceQuestionCard } from "./device-question-card"
+import { DesignQuestionCard } from "./design-question-card"
+import { productionHeader } from "@/lib/canvas-production"
+import { DesignStyleCard } from "./design-style-card"
+import { stylePrompt } from "@/lib/design-style-prompt"
+import { canvasActivity, type CanvasActivity } from "@/lib/canvas-activity"
 import { DevicePermissionCard } from "./device-permission-card"
-import { ChatMessage, PendingGoalMessage, HistoryReader } from "./device-chat-message"
+import { ChatMessage, PendingGoalMessage, HistoryReader, ScheduleSubjectContext } from "./device-chat-message"
 import type { ChatFileActions } from "./device-chat-files"
 import { QueueMessageParts, type QueueDispatch } from "./device-queue"
 import { chatTimeline, type ChatArrival } from "./device-queue-row"
-import { composerTaskFeed, inputStageLabels, type ComposerTasks } from "@/lib/device-composer-state"
+import type { composerTaskFeed, ComposerTasks } from "@/lib/device-composer-state"
 import { atChatBottom, chatBottomAnchor, revealChatHistory } from "./device-chat-scroll"
+import { useScheduleJump } from "./use-schedule-jump"
+import type { ScheduleJump } from "@/lib/schedule-chat"
+import type { ScheduleResult } from "@/lib/schedule-notices"
+import { watchResultReading } from "./schedule-notifications"
+import { replyFinished, type ReplyActivity, type ReplyProgress } from "./schedule-reply-progress"
+import { scheduleSubjectFeed, type ScheduleSubjects } from "@/lib/schedule-tool-trace"
 import type { DeviceChannel } from "@/lib/device-connection"
+import { failedConnectorAccess } from "@/lib/device-connectors"
 import type { GoalReceipt } from "@/lib/device-goal"
 import type { MessageQuote } from "@/lib/device-message-quotes"
 import {
@@ -70,13 +82,25 @@ function SteerWait({ reason, reveal }: { reason: ReturnType<typeof steerWaitReas
 }
 
 export function DeviceConversation({
+  designActive,
+  emptyHtml,
+  onStylePrompt,
+  onStyleSaved,
+  canvasId,
+  onCanvasActivity,
   transcripts,
+  tasks,
   fileActions,
   queueDispatch,
   arrivals = noArrivals,
   onSettled,
   uploadDetail,
   onViewSource,
+  onViewSchedule,
+  jump,
+  resultItems,
+  replyProgress,
+  activities,
   channel,
   session,
   newSession,
@@ -94,7 +118,14 @@ export function DeviceConversation({
   transcript: timeline,
   renderComposer,
 }: {
+  designActive: boolean
+  emptyHtml: string[]
+  onStylePrompt: (waiting: boolean) => void
+  onStyleSaved: () => void
+  canvasId?: string
+  onCanvasActivity: (activity: CanvasActivity | undefined, running: boolean) => void
   transcripts: ReturnType<typeof recentTranscripts>
+  tasks: ReturnType<typeof composerTaskFeed>
   channel?: DeviceChannel
   fileActions?: ChatFileActions
   queueDispatch?: QueueDispatch
@@ -102,6 +133,11 @@ export function DeviceConversation({
   onSettled?: (ch: DeviceChannel, session: string, ids: readonly string[]) => void
   uploadDetail?: string
   onViewSource: (quote: MessageQuote) => void
+  onViewSchedule: (id: string, opener: HTMLButtonElement) => void
+  jump?: ScheduleJump
+  resultItems?: readonly ScheduleResult[]
+  replyProgress?: ReplyProgress
+  activities?: readonly ReplyActivity[]
   session: string
   newSession: boolean
   cwd?: string
@@ -123,7 +159,7 @@ export function DeviceConversation({
   renderComposer: (context: ComposerTranscript) => ReactNode
   onReuse?: (text: string) => void
 }) {
-  const [{ messages: received, older }, setHistory] = useState<HistoryWindow>({
+  const [{ messages: received, older, styleTools }, setHistory] = useState<HistoryWindow>({
     messages: [],
     older: null,
   })
@@ -140,10 +176,12 @@ export function DeviceConversation({
   const [updatedAt, setUpdatedAt] = useState("")
   const [reachedEnd, setReachedEnd] = useState(false)
   const lastScrollInput = useRef(-Infinity)
+  const touchStart = useRef(0)
   const lastReported = useRef<{ channel: DeviceChannel; at: string } | undefined>(undefined)
   const [progress, setProgress] = useState<{ channel: DeviceChannel; summary: string; sequence: number }>()
   const [error, setError] = useState(""),
     [olderError, setOlderError] = useState("")
+  const { t: scheduleText, i18n } = useTranslation("schedule")
   const inbox = channel?.interactions
   const interaction = useSyncExternalStore(inbox?.subscribe ?? noInteractions, () => channel?.canWrite ? inbox?.current(session) : undefined)
   const reported = useSyncExternalStore(inbox?.subscribe ?? noInteractions, () => inbox?.reported(session))
@@ -154,19 +192,48 @@ export function DeviceConversation({
   const preview = useMemo(() => transcripts.get(session), [transcripts, session])
   const lines = openingPage && openingPage.channel === channel && !localPreview && !preview && !synced && !error ? openingPage.lines : undefined
   const historyReader = useMemo(() => channel && synced === channel ? { channel, session } : null, [channel, synced, session])
-  const { live, ready: historyReady, syncing, messages, awaiting, card, pendingNotice, queueSource, replyHeight } = conversationFrame({
-    channel, synced, watching, queueRead, received, preview, localPreview, error, interaction, reported,
+  const { live, ready: historyReady, syncing, messages, awaiting: interactionKind, card, pendingNotice, pendingJump, queueSource, replyHeight } = conversationFrame({
+    channel, synced, watching, queueRead, received, preview, localPreview, error, interaction, reported, language: i18n.language,
   })
+  const [resolved, setResolved] = useState<{ channel: DeviceChannel; key: string }>()
+  const queue = live && queueDispatch?.channel === channel && queueDispatch?.session === session ? queueDispatch : undefined
+  const candidate = designActive && live && !error && channel?.styleWriter && channel.readDesign &&
+    channel.design?.supports("design_state") && channel.design.supports("design_style_decision")
+    ? stylePrompt({ messages: received, tools: styleTools, selected: emptyHtml, card, awaiting: interactionKind,
+        running: status === "running", submitting: !!queue?.submittingId || arrivals.some(a => a.receiptSeq === undefined) }) : undefined
+  const stylePending = candidate && !(resolved?.channel === channel && resolved?.key === candidate.key) ? candidate : undefined
+  const waitingForStyle = !!stylePending
+  useLayoutEffect(() => {
+    onStylePrompt(waitingForStyle)
+    return () => onStylePrompt(false)
+  }, [waitingForStyle, onStylePrompt])
+  const awaiting = stylePending ? "question" : interactionKind
+  const canvasTurn = useMemo(() => designActive && live && !error && canvasId
+    ? canvasActivity(received, activityExecutionId, cwd, canvasId) : undefined,
+  [designActive, live, error, received, activityExecutionId, cwd, canvasId])
+  useEffect(() => {
+    onCanvasActivity(canvasTurn, status === "running")
+  }, [canvasTurn, status, onCanvasActivity])
+  // 只认实时会话尾部，不使用跳转到旧轮次的可见窗口或本地发送占位。
+  const inputs = live ? channel?.followUpInputs : undefined
+  const followUpRunning = useSyncExternalStore(inputs?.subscribe ?? noInteractions,
+    () => inputs?.active(session, status, activityExecutionId, received) ?? false)
   const ready = historyReady || !!lines
   const [revealed, setRevealed] = useState(localPreview)
   const opening = !!channel && !revealed
   const composerPending = opening || (syncing && !localPreview)
+  const connectorRecovery = useMemo(
+    () => live && channel?.canWrite && !error && !awaiting && (status === "idle" || status === "error")
+      ? failedConnectorAccess(received) : undefined,
+    [live, channel, error, awaiting, status, received]
+  )
   const reply = useRef<HTMLDivElement>(null)
   const [revision, retry] = useState(0),
     [away, setAway] = useState(false),
     [loadingOlder, setLoadingOlder] = useState(false)
-  const tasks = useMemo(composerTaskFeed, [channel, session])
   const fields = useMemo(sessionFieldFeed, [channel, session])
+  const [subjectPage, setSubjectPage] = useState<{ owner: typeof fields; subjects: ScheduleSubjects }>()
+  const subjects = subjectPage?.owner === fields ? subjectPage.subjects : undefined
   useLayoutEffect(() => {
     if (!channel || goalReceipt?.channel !== channel || goalReceipt.session !== session) return
     const patch = fields.receipt(goalReceipt)
@@ -178,6 +245,7 @@ export function DeviceConversation({
     [messages]
   )
   const sentinel = useRef<HTMLDivElement>(null)
+  const newerSentinel = useRef<HTMLDivElement>(null)
   const column = useRef<HTMLDivElement>(null)
   const refreshHistory = useRef<(() => void) | null>(null)
   const bottom = useMemo(chatBottomAnchor, [session])
@@ -185,6 +253,20 @@ export function DeviceConversation({
     generation = useRef(0),
     busy = useRef(false)
   const anchor = useRef<{ row: HTMLElement; top: number } | null>(null)
+  const remember = useCallback(() => {
+    const el = timeline.current
+    if (!el || bottom.pinned) return
+    const top = el.getBoundingClientRect().top
+    const row = Array.from(
+      el.querySelectorAll<HTMLElement>("[data-message-id]")
+    ).find((r) => r.getBoundingClientRect().bottom > top)
+    anchor.current = row ? { row, top: row.getBoundingClientRect().top } : null
+  }, [timeline, bottom])
+  const located = useScheduleJump({ jump, reader: historyReader, ready: live && revealed && !error,
+    directId: arrivals.findLast(a => a.optimistic && a.receiptSeq === undefined)?.id,
+    messages, older, timeline, bottom, setAway, remember })
+  const detached = !!located.view?.detached
+  const visibleMessages = located.view?.messages ?? messages
   useLayoutEffect(() => {
     if (live) transcripts.remember(session, received)
   }, [live, transcripts, session, received])
@@ -196,13 +278,19 @@ export function DeviceConversation({
     observer.observe(el)
     return () => observer.disconnect()
   }, [live, queueRead, error, transcripts, session])
-  const queue = live && queueDispatch?.channel === channel && queueDispatch?.session === session ? queueDispatch : undefined
   // 老设备有时只在提交中的快照里给出历史编号。保留这个对应关系，队列清空后也不换 React key。
   const [links, setLinks] = useState<ReadonlyMap<string, string>>(() => new Map())
-  const { rows, landed, links: nextLinks } = useMemo(
+  const { rows: liveRows, landed, links: nextLinks } = useMemo(
     () => chatTimeline(messages, queue?.previews ?? [], arrivals, queue?.waiting ?? [], links),
     [messages, queue?.previews, arrivals, queue?.waiting, links]
   )
+  // 定位页不能确认待发送消息、接管队列或复用实时行的预览状态。
+  const rows = useMemo(() => {
+    if (visibleMessages === messages) return liveRows
+    const prefix = detached ? visibleMessages : visibleMessages.slice(0, visibleMessages.length - messages.length)
+    const past = chatTimeline(prefix, [], [], [], new Map()).rows
+    return detached ? past : [...past, ...liveRows]
+  }, [visibleMessages, messages, liveRows, detached])
   useLayoutEffect(() => {
     if (nextLinks !== links) setLinks(nextLinks)
   }, [nextLinks, links])
@@ -215,40 +303,30 @@ export function DeviceConversation({
   const missing = drained?.filter(id => !landed.has(id)).join(",")
   const submittingIds = new Set(arrivals.filter(a => a.optimistic && a.receiptSeq === undefined).map(a => a.id))
   if (queue?.submittingId) submittingIds.add(queue.submittingId)
-  const submittingInChat = rows.some(({ preview, queueId }) =>
+  const submittingInChat = liveRows.some(({ preview, queueId }) =>
     (preview && !preview.pendingSteer) || (!!queueId && submittingIds.has(queueId)))
   const lastSteer = rows.findLastIndex(row => row.preview?.pendingSteer)
-  const revealInteraction = card ? () => {
-    const selector = card.kind === "permission" ? '[data-interaction="approval"]' : '[data-interaction="question"]'
-    timeline.current?.querySelector(selector)?.scrollIntoView({
+  const revealInteraction = card || stylePending ? () => {
+    const selector = card?.kind === "permission" ? '[data-interaction="approval"]' : '[data-interaction="question"]'
+    const container = card?.kind === "question" && card.connectorAccess ? reply : timeline
+    container.current?.querySelector(selector)?.scrollIntoView({
       block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
     })
   } : undefined
-  const pendingLabel = !live ? undefined : awaiting === "permission"
-    ? (card ? "有操作待确认 · 前往处理" : "有操作待确认 · 查看提示")
-    : awaiting === "question"
-      ? (card ? "有问题待回答 · 前往回答" : "有问题待回答 · 查看提示")
-      : undefined
+  const latestLabel = scheduleText("activity.latest")
+  const pendingLabel = !live ? undefined : stylePending ? "选择设计风格" : pendingJump ? scheduleText(pendingJump) : pendingNotice
+    ? scheduleText(awaiting === "permission" ? "sidebar.awaitingApproval" : "sidebar.awaitingInput") + " · " + latestLabel : undefined
   const deliveryHosts = useMemo(() => {
     const hosts = new Map<string, string>()
-    for (const m of messages) {
+    for (const m of visibleMessages) {
       if (m.turnId && m.role === "assistant" && hasReplyContent(m)) hosts.set(m.turnId, m.id)
     }
     return hosts
-  }, [messages])
+  }, [visibleMessages])
   // 直发条目还在提交时，不能把它当作模型已经开始回复。
   const activity = live && !error && !submittingInChat
-    ? replyActivity(status, messages.at(-1)) : ""
+    ? replyActivity(status, messages.at(-1), i18n.language) : ""
   const inputStage = !activity && !error ? queue?.inputStage : undefined
-  const remember = useCallback(() => {
-    const el = timeline.current
-    if (!el || bottom.pinned) return
-    const top = el.getBoundingClientRect().top
-    const row = Array.from(
-      el.querySelectorAll<HTMLElement>("[data-message-id]")
-    ).find((r) => r.getBoundingClientRect().bottom > top)
-    anchor.current = row ? { row, top: row.getBoundingClientRect().top } : null
-  }, [timeline, bottom])
   useEffect(() => {
     if (!channel) return
     const current = ++generation.current
@@ -265,9 +343,14 @@ export function DeviceConversation({
       setActivityExecutionId(execution)
     }
     const feed = transcriptFeed()
+    const titles = scheduleSubjectFeed(
+      subjects => setSubjectPage({ owner: fields, subjects }),
+      seq => details.schedule(seq, true)
+    )
     const details = revisionReader(
       () => channel.stateDetails(session, controller.signal),
       value => {
+        titles.update(value.state, value.eventSeq)
         const updated = tasks.notice("_monkeyai/session/state", value)
         if (updated) onPatch(channel, session, updated)
       },
@@ -296,6 +379,8 @@ export function DeviceConversation({
         remember()
         const later = feed.snapshot(page.eventSeq)
         details.cover(page.eventSeq)
+        titles.update(page.sessionFields, page.eventSeq ?? 0)
+        for (const message of page.messages) message.parts.forEach(titles.observe)
         setHistory(previous => later.reduce(appendTranscriptChunk, mergeLatest(previous, page)))
         tailIds.current = page.tailIds
         setOpeningPage(undefined)
@@ -319,8 +404,15 @@ export function DeviceConversation({
         }
         return
       }
-      if (method === "_monkeyai/session/state" && params.finish === true) setProgress(undefined)
-      const refresh = dispatchHistoryNotice(method, params, session, feed, c => setHistory(view => appendTranscriptChunk(view, c)), patch => {
+      if (method === "_monkeyai/session/state") {
+        if (params.finish === true) setProgress(undefined)
+        titles.update(params.state, params.eventSeq, params.stateDeferred)
+      }
+      const refresh = dispatchHistoryNotice(method, params, session, feed, c => {
+        if (c.type === "tool_call") titles.observe(c.part)
+        if (c.type === "message") c.message.parts.forEach(titles.observe)
+        setHistory(view => appendTranscriptChunk(view, c))
+      }, patch => {
         const state = fields.update(patch)
         if (state) {
           applyState(state)
@@ -362,7 +454,7 @@ export function DeviceConversation({
       const delta = saved.row.getBoundingClientRect().top - saved.top
       if (Math.abs(delta) > 1) el.scrollTop += delta
     }
-  }, [messages, timeline, bottom])
+  }, [visibleMessages, timeline, bottom])
   useLayoutEffect(() => {
     const el = timeline.current, content = column.current
     if (!el || !content) return
@@ -394,6 +486,7 @@ export function DeviceConversation({
         prior.older !== older
           ? prior
           : {
+              ...prior,
               messages: [
                 ...new Map(
                   [...page.messages, ...prior.messages].map((m) => [m.id, m])
@@ -413,22 +506,51 @@ export function DeviceConversation({
       }
     }
   }, [live, channel, older, remember, session, bottom])
+  const hasOlder = located.view ? located.older : older
+  const readOlder = useCallback((manual = false) => {
+    if (located.view) located.page("older")
+    else void earlier(manual)
+  }, [located.view, located.page, earlier])
   useEffect(() => {
     const el = timeline.current,
       target = sentinel.current
-    if (!el || !target || !live || olderError || opening || !away) return
+    if (!el || !target || !live || (olderError && !located.view) || opening || !away || located.waiting || located.loading || located.failed) return
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting && !bottom.pinned && el.scrollHeight > el.clientHeight)
-          void earlier()
+          readOlder()
       },
       { root: el, rootMargin: "240px 0px 0px" }
     )
     observer.observe(target)
     return () => observer.disconnect()
-  }, [earlier, live, olderError, away, bottom, opening])
+  }, [readOlder, live, olderError, away, bottom, opening, located.view, located.waiting, located.loading, located.failed])
   useEffect(() => {
-    if (!live || !channel || error || away || !reachedEnd || !updatedAt || !["idle", "interrupted", "error"].includes(status)) return
+    const el = timeline.current, target = newerSentinel.current
+    if (!el || !target || !located.newer || located.loading || located.failed || !located.positioned) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) located.page("newer")
+    }, { root: el, rootMargin: "0px 0px 240px" })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [timeline, located.page, located.newer, located.loading, located.failed, located.positioned])
+  const selectedResult = jump?.run
+  useLayoutEffect(() => {
+    const results = channel?.schedules?.results
+    if (!results || !live || opening || syncing || error || !timeline.current || !session ||
+        !resultItems?.some(({ notice }) => notice.session === session && (!selectedResult ||
+          (notice.plan === selectedResult.plan && notice.id === selectedResult.id)))) return
+    // 旧轮次只在定位成功后消费自身；加载中的聊天和向上翻阅的历史不能消费最新提醒。
+    if (jump ? !selectedResult || !located.found : away || detached) return
+    return watchResultReading(timeline.current, results, session, selectedResult)
+  }, [channel, live, opening, syncing, error, timeline, session, resultItems, jump?.key, selectedResult, located.found, away, detached])
+  useLayoutEffect(() => {
+    if (!resultItems || !replyProgress || !live || opening || syncing || error || jump || away || detached ||
+        !timeline.current || !activities?.some(row => row.session === session && replyFinished(row.phase))) return
+    return watchResultReading(timeline.current, { viewed: () => replyProgress.viewed(session, visibleMessages) }, session)
+  }, [live, opening, syncing, error, jump, away, detached, session, timeline, resultItems, replyProgress, activities, visibleMessages])
+  useEffect(() => {
+    if (!live || !channel || error || away || detached || !reachedEnd || !updatedAt || !["idle", "interrupted", "error"].includes(status)) return
     let timer: ReturnType<typeof setTimeout> | undefined
     const dwell = () => {
       clearTimeout(timer)
@@ -442,8 +564,10 @@ export function DeviceConversation({
     dwell()
     document.addEventListener("visibilitychange", dwell)
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", dwell) }
-  }, [live, channel, error, away, reachedEnd, updatedAt, status, timeline, onRead, session])
-  function noteScrollInput() {
+  }, [live, channel, error, away, detached, reachedEnd, updatedAt, status, timeline, onRead, session])
+  function noteScrollInput(up: boolean) {
+    if (up && located.waiting) located.resume()
+    if (detached) return
     lastScrollInput.current = performance.now()
     const el = timeline.current
     // 整轮消息不足一屏时不会触发 scroll，仍允许用户明确阅读后确认已读。
@@ -454,6 +578,10 @@ export function DeviceConversation({
       {opening && !ready && (
         <div className="dc-opening" role="status"><Spinner />正在读取会话…</div>
       )}
+      {(located.loading === "jump" || located.failed === "jump") && <div role="status" className="flex items-center justify-center gap-2 py-1 text-xs text-muted-foreground">
+        {located.failed ? <>{scheduleText("failedRead")}<Button variant="outline" size="xs" onClick={located.retry}>{scheduleText("refresh")}</Button></>
+          : <><Spinner small />{scheduleText("loading")}</>}
+      </div>}
       <div
         ref={timeline}
         role="region"
@@ -476,32 +604,37 @@ export function DeviceConversation({
           }
         }}
         onScroll={(e) => {
+          if (detached) return
           const pinned = bottom.onScroll(e.currentTarget)
           if (pinned === undefined) return
           setAway(!pinned)
           if (pinned && performance.now() - lastScrollInput.current <= 400) setReachedEnd(true)
         }}
-        onWheel={noteScrollInput}
-        onTouchMove={noteScrollInput}
-        onPointerDown={noteScrollInput}
-        onKeyDown={e => { if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(e.key)) noteScrollInput() }}
+        onWheel={e => noteScrollInput(e.deltaY < 0 && !e.ctrlKey && !e.defaultPrevented)}
+        onTouchStart={e => { touchStart.current = e.touches[0]?.clientY ?? 0 }}
+        onTouchMove={e => noteScrollInput(e.touches.length === 1 && e.touches[0].clientY > touchStart.current)}
+        onPointerDown={e => noteScrollInput(e.target === e.currentTarget && e.pointerType === "mouse")}
+        onKeyDown={e => {
+          if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(e.key))
+            noteScrollInput(!e.defaultPrevented && ["ArrowUp", "PageUp", "Home"].includes(e.key))
+        }}
       >
         <div className="dc-column" ref={column} data-revealed={channel ? revealed : undefined}>
-          {older && (
+          {hasOlder && (
             <div className="dc-pagination" ref={sentinel}>
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={!live || loadingOlder}
-                onClick={() => void earlier(true)}
+                disabled={!live || loadingOlder || !!located.loading || !!located.failed && located.failed !== "older"}
+                onClick={() => located.failed === "older" ? located.retry() : readOlder(true)}
               >
-                {loadingOlder
+                {loadingOlder || located.loading === "older"
                   ? "正在读取…"
-                  : olderError
+                  : olderError || located.failed === "older"
                     ? "重试加载更早的消息"
                     : "加载更早的消息"}
               </Button>
-              {olderError && <p role="alert">{olderError}</p>}
+              {!located.view && olderError && <p role="alert">{olderError}</p>}
             </div>
           )}
           {error && (
@@ -529,12 +662,13 @@ export function DeviceConversation({
             </div>
           ))}
           <HistoryReader.Provider value={historyReader}>
+          <ScheduleSubjectContext.Provider value={subjects}>
           {!lines && rows.map(({ key, message: m, preview, queueId }, i) => {
             const inSlot = !!queueId && queueId === queue?.submittingId
             const stage = inSlot && inputStage
             const isPending = !!preview || (!m.steer && !!queueId && submittingIds.has(queueId))
             const pendingLabel = uploadDetail && queueId === arrivals.at(-1)?.id ? uploadDetail
-              : stage ? inputStageLabels[stage]
+              : stage ? scheduleText("activity.stage." + stage)
               : inSlot && queue?.preparing ? "正在准备会话…"
               : queueId && drained?.includes(queueId) ? "正在同步聊天记录…"
               : undefined
@@ -547,7 +681,7 @@ export function DeviceConversation({
                 <ChatMessage
                   message={m}
                   pending={isPending ? { preview: !!preview, footer: preview?.pendingSteer ? (
-                    i === lastSteer && <SteerWait reason={steerWaitReason(messages, awaiting, compacting)} reveal={revealInteraction} />
+                    i === lastSteer && <SteerWait reason={steerWaitReason(messages, awaiting, compacting, i18n.language, subjects)} reveal={revealInteraction} />
                   ) : pendingLabel && (
                     <footer className="dc-footer dc-submission-status" role="status">
                       <Spinner small />{pendingLabel}
@@ -555,6 +689,7 @@ export function DeviceConversation({
                   ) } : undefined}
                   extras={!!m.references?.length && <QueueMessageParts parts={m.references} session={session} onViewSource={onViewSource} />}
                   fileActions={live ? fileActions : undefined}
+                  onViewSchedule={live && historyReader ? onViewSchedule : undefined}
                   showDelivery={!!m.turnId && deliveryHosts.get(m.turnId) === m.id}
                   onReuse={live && !syncing ? onReuse : undefined}
                   onResend={live && !error && !awaiting && queue && !queue.submitting && !queue.needsReview && !queue.editLocked ? onResend : undefined}
@@ -566,22 +701,37 @@ export function DeviceConversation({
               </Fragment>
             )
           })}
+          </ScheduleSubjectContext.Provider>
           </HistoryReader.Provider>
+          {located.newer && <div className="dc-pagination" ref={newerSentinel}>
+            <Button type="button" size="sm" variant="ghost" disabled={!!located.loading || located.failed === "older"}
+              onClick={() => located.failed === "newer" ? located.retry() : located.page("newer")}>
+              {scheduleText(located.loading ? "loading" : located.failed ? "refresh" : "loadNewer")}
+            </Button>
+          </div>}
           {synced && !live && (
             <p role="status" className="dc-footer">
               {channel ? "正在同步会话…" : "连接已断开，显示上次同步的记录。"}
             </p>
           )}
-          {card?.kind === "permission" && (
+          {!detached && card?.kind === "permission" && (
             <DevicePermissionCard key={card.key} ask={card} cwd={cwd} onTrust={onTrust} />
           )}
-          {card?.kind === "question" && (
-            <DeviceQuestionCard key={card.key} ask={card} atBottom={!away} />
-          )}
-          {!card && (activity || (inputStage && !submittingInChat) || pendingNotice) && (
+          {!detached && !stylePending && card?.kind === "question" && !card.connectorAccess && (channel && card.questions &&
+            (canvasId || (designActive && card.questions.some(productionHeader)))
+            ? <DesignQuestionCard key={card.key} channel={channel} session={session} canvas={canvasId} ask={card} atBottom={!away}
+                refresh={() => refreshHistory.current?.()} />
+            : <DeviceQuestionCard key={card.key} ask={card} atBottom={!away} />)}
+          {!detached && stylePending && channel && <DesignStyleCard key={stylePending.key} canvasId={canvasId} prompt={stylePending}
+            channel={channel} session={session} request={messages.find(message => message.role === "user")?.text ?? ""}
+            onResolved={changed => {
+              setResolved({ channel, key: stylePending.key })
+              if (changed) { onStyleSaved(); refreshHistory.current?.() }
+            }} />}
+          {!detached && !card && !stylePending && (activity || (inputStage && !submittingInChat) || pendingNotice) && (
             <DeviceReplyActivity key={activityExecutionId} label={activity} last={messages.at(-1)} stage={inputStage} awaiting={awaiting} detail={pendingNotice} />
           )}
-          {sessionError && (
+          {!detached && sessionError && (
             <Alert variant="destructive" className="mr-12 w-auto">
               <HugeiconsIcon icon={Alert02Icon} size={16} aria-hidden="true" />
               <AlertDescription className="break-all">{friendlyError(sessionError)}</AlertDescription>
@@ -589,27 +739,29 @@ export function DeviceConversation({
           )}
         </div>
       </div>
-      {away && (
-        <div className="absolute bottom-3.5 left-1/2 z-[5] -translate-x-1/2">
+      {(away || detached) && (
+        <div className="absolute bottom-3.5 left-1/2 z-[5] w-max max-w-[calc(100%-2rem)] -translate-x-1/2">
           <Button
             type="button"
             size={pendingLabel ? "sm" : "icon-lg"}
             variant="ghost"
-            aria-label={pendingLabel ?? "回到最新消息"}
-            title={pendingLabel ?? "回到最新消息"}
+            aria-label={pendingLabel ?? latestLabel}
+            title={pendingLabel ? undefined : latestLabel}
             data-pending-interaction={pendingLabel ? awaiting : undefined}
             className="dc-latest"
             onClick={() => {
               const el = timeline.current
               if (el) {
-                bottom.jump(el)
+                if (!located.latest()) {
+                  bottom.latest(el)
+                  setAway(!atChatBottom(el))
+                }
                 setReachedEnd(true)
-                setAway(false)
               }
             }}
           >
             <HugeiconsIcon icon={ArrowDown02Icon} size={16} aria-hidden="true" />
-            {pendingLabel}
+            {pendingLabel && <span className="min-w-0 [overflow-wrap:anywhere]">{pendingLabel}</span>}
           </Button>
         </div>
       )}
@@ -629,11 +781,14 @@ export function DeviceConversation({
         {renderComposer({
           opening: composerPending,
           queueSource,
+          followUpRunning,
           onQueueRead: queueRead ? undefined : onQueueRead,
           inputHistory: live && !error && !loadingOlder ? history : undefined,
           replyActive: !!activity,
           hasInputStage: !!queue?.inputStage && !error,
-          submittingInChat: submittingInChat || (!!pendingGoal && !rows.length),
+          connectorRequest: card?.kind === "question" && card.connectorAccess ? card : undefined,
+          connectorRecovery,
+          submittingInChat: submittingInChat || (!!pendingGoal && !liveRows.length),
           toolProgress: live && !error && progress?.channel === channel && status === "running" ? progress?.summary : undefined,
           awaiting,
           syncing,
