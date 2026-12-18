@@ -1,5 +1,4 @@
-import { Delete02Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { Trash2Icon } from "lucide-react"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -63,7 +62,7 @@ export function SupervisorListEditor({
                       onChange(ids.filter((current) => current !== id))
                     }
                   >
-                    <HugeiconsIcon icon={Delete02Icon} aria-hidden="true" />
+                    <Trash2Icon aria-hidden="true" />
                   </Button>
                 </li>
               )

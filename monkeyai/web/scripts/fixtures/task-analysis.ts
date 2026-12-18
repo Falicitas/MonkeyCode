@@ -207,7 +207,45 @@ export function createSessionOverviewFixture(now: Date): SessionOverview {
   )
   const summary = summarizeTaskPreview(recent)
   const counts = summarizeTaskMessageCounts(recent)
+  const first = new Map<string, number>()
+  for (const turn of turns) {
+    const at = Date.parse(turn.startedAt)
+    first.set(turn.taskId, Math.min(first.get(turn.taskId) ?? at, at))
+  }
+  const hour = 3_600_000
+  const start = now.getTime() - 24 * hour
+  const hours = []
+  for (
+    let at = Math.floor(start / hour) * hour;
+    at < now.getTime();
+    at += hour
+  ) {
+    const inHour = (time: number) =>
+      time >= Math.max(start, at) && time < Math.min(now.getTime(), at + hour)
+    const bucket = recent.filter((turn) => inHour(Date.parse(turn.startedAt)))
+    hours.push({
+      date: new Date(at + 8 * hour)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " "),
+      new_sessions: [...first.values()].filter(inHour).length,
+      active_sessions: new Set(bucket.map((turn) => turn.taskId)).size,
+      messages: bucket.length,
+    })
+  }
   return {
+    hours,
+    active_by_range: Object.fromEntries(
+      [7, 30, 90].map((n) => [
+        n,
+        new Set(
+          turns
+            .filter((turn) => turn.date >= overview.days.at(-n)!.date)
+            .map((turn) => turn.taskId)
+        ).size,
+      ])
+    ),
+    previous_activity: { 1: null, 7: null, 30: null, 90: null },
     timezone: "Asia/Shanghai",
     generated_at: now.toISOString(),
     total_sessions: overview.total_tasks,
@@ -253,6 +291,13 @@ export function emptySessionOverviewFixture(now: Date): SessionOverview {
   const overview = createSessionOverviewFixture(now)
   return {
     ...overview,
+    hours: overview.hours.map(({ date }) => ({
+      date,
+      new_sessions: 0,
+      active_sessions: 0,
+      messages: 0,
+    })),
+    active_by_range: { 7: 0, 30: 0, 90: 0 },
     total_sessions: 0,
     new_sessions_24h: 0,
     active_sessions_24h: 0,

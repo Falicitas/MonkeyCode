@@ -158,12 +158,12 @@ try {
   await page.goto("http://admin.test/admin/resources/kb", {
     waitUntil: "networkidle",
   })
-  await page.getByRole("button", {name: "模型配置", exact: true}).click()
+  await page.getByRole("button", {name: "知识库配置", exact: true}).click()
   await page.getByRole("tab", {name: "向量模型", exact: true}).click()
   await page.locator("#kb-model-name").fill("embedding-new")
   await page.locator("#kb-model-url").fill("https://example.test/v1")
   await page.locator("#kb-model-key").fill("test-secret")
-  await page.getByRole("button", {name: "保存", exact: true}).click()
+  await page.getByRole("dialog").getByRole("button", {name: "保存修改", exact: true}).click()
   await page.getByRole("dialog").waitFor({ state: "hidden" })
   assert.equal(savedKnowledgeModel.model_id, "embedding-new")
   assert.equal(savedKnowledgeModel.enabled, true)
@@ -259,13 +259,12 @@ try {
   let imageImport = false
   await page.route("**/imports/*", async (route) => {
     const operation = new URL(route.request().url()).pathname.split("/").at(-1)
-    if (operation === "models") return route.fulfill({ json: { items: [{ id: "vision", display_name: "Vision Test" }] } })
     imports.push(operation)
     if (operation === "upload") {
       assert.match(route.request().headers()["content-type"], /multipart/)
       assert.ok(route.request().postDataBuffer().includes(Buffer.from([0, 255, 128])))
       const bytes = route.request().postDataBuffer().toString()
-      if (imageImport) assert.match(bytes, /name="model_id"\r\n\r\nvision/)
+      if (imageImport) assert.doesNotMatch(bytes, /name="model_id"/)
       return route.fulfill({ json: imageImport
         ? { status: "completed", document_id: "created-image", import_context: "import", file_type: "jpg" }
         : { status: "pending", task_context: "task", import_context: "import", file_type: "pdf" } })
@@ -284,8 +283,7 @@ try {
   await page.getByRole("button", { name: "创建文档", exact: true }).click()
   await page.getByRole("tab", { name: "文件", exact: true }).click()
   await page.locator("#kb-document-file").setInputFiles({ name: "photo.JPEG", mimeType: "image/jpeg", buffer: Buffer.from([0, 255, 128]) })
-  await page.getByRole("combobox", { name: "图片描述模型" }).click()
-  await page.getByRole("option", { name: "Vision Test" }).click()
+  assert.equal(await page.getByRole("combobox", { name: "图片描述模型" }).count(), 0)
   await page.getByRole("button", { name: "添加并学习", exact: true }).click()
   await page.getByRole("dialog").waitFor({ state: "hidden" })
   assert.deepEqual(imports, ["upload"])

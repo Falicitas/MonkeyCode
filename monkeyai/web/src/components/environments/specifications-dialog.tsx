@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
 import { translateMessage, uiError, type UiMessage } from "@/lib/ui-message"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { Add01Icon, Delete02Icon } from "@hugeicons/core-free-icons"
+import { PlusIcon, Trash2Icon } from "lucide-react"
 import { api, ApiError } from "@/lib/api"
 import {
   GiB,
@@ -45,7 +44,6 @@ export function SpecificationsDialog({
     >
       <DialogContent
         className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-xl"
-        closeLabel={t("environmentAdmin.close")}
       >
         <DialogHeader>
           <DialogTitle>
@@ -266,11 +264,7 @@ function SpecificationsForm({
                           setError("")
                         }}
                       >
-                        <HugeiconsIcon
-                          icon={Delete02Icon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
+                        <Trash2Icon aria-hidden="true" />
                       </Button>
                     </li>
                   ))}
@@ -297,7 +291,7 @@ function SpecificationsForm({
               setError("")
             }}
           >
-            <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+            <PlusIcon aria-hidden="true" />
             {t("environmentAdmin.specifications.add")}
           </Button>
           <div className="flex items-center justify-end gap-2">

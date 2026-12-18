@@ -1,5 +1,4 @@
-import { GraduationCapIcon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { GraduationCapIcon } from "lucide-react"
 import {
   ResourceAvatarField,
   type ResourceAvatarDraft,
@@ -19,11 +18,7 @@ export function ExpertAvatarField(props: {
       {...props}
       id="expert-avatar"
       fallback={
-        <HugeiconsIcon
-          icon={GraduationCapIcon}
-          className="size-8"
-          strokeWidth={2}
-        />
+        <GraduationCapIcon className="size-8" />
       }
     />
   )

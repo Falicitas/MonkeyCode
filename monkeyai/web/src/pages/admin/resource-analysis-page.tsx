@@ -1,14 +1,12 @@
+import { SettingsTableArea } from "@/components/settings-layout"
+import { StatSkeleton } from "@/components/statistics-skeleton"
+import { StatisticsGroupSelect } from "@/components/statistics-group"
+import { useGroupPath } from "@/hooks/use-statistics-group"
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import {
-  FilterHorizontalIcon,
-  Loading03Icon,
-  Search02Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ListFilter, Search } from "lucide-react"
 import { addDays } from "date-fns"
 import { useTranslation } from "react-i18next"
 import { TablePagination } from "@/components/table-pagination"
-import { TableLoading } from "@/components/table-loading"
 import { TableLoadError } from "@/components/table-load-error"
 
 import { useAppToast } from "@/components/animated-toast-provider"
@@ -27,7 +25,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Table,
   TableBody,
@@ -117,7 +114,9 @@ export function ResourceAnalysisPage() {
     new Set([...knownKinds, ...(kind ? [kind] : [])])
   )
 
-  const path = `${reportPaths.resources}${reportQuery(filters, cursors[active])}&limit=${pageSize}`
+  const path = useGroupPath(
+    `${reportPaths.resources}${reportQuery(filters, cursors[active])}&limit=${pageSize}`
+  )
 
   useEffect(() => {
     const controller = new AbortController()
@@ -268,10 +267,10 @@ export function ResourceAnalysisPage() {
             successRate === null
               ? "text-muted-foreground"
               : successRate >= 95
-                ? "text-green-600 dark:text-green-400"
+                ? "text-[var(--success)]"
                 : successRate >= 60
-                  ? "text-yellow-600 dark:text-yellow-400"
-                  : "text-red-600 dark:text-red-400"
+                  ? "text-[var(--warning)]"
+                  : "text-[var(--destructive)]"
           }
         >
           <ReportNumber value={successRate} suffix="%" />
@@ -282,13 +281,14 @@ export function ResourceAnalysisPage() {
   }
 
   return (
-    <section className="flex h-[calc(100vh-4rem)] min-h-0 flex-none flex-col overflow-hidden p-4 pt-px md:h-[calc(100vh-5rem)]">
+    <section className="flex h-[calc(100vh-4rem)] min-h-0 w-full min-w-0 flex-none flex-col overflow-hidden p-4 pt-px sm:px-6 md:h-[calc(100vh-5rem)]">
       <Card className="min-h-0 flex-1">
         <CardContent className="min-h-0 flex-1 gap-4 px-0">
           <form
             onSubmit={applySearch}
             className="flex flex-wrap items-center gap-2 px-[var(--card-spacing)]"
           >
+            <StatisticsGroupSelect />
             {showDateRange && (
               <>
                 <DatePickerField
@@ -373,10 +373,7 @@ export function ResourceAnalysisPage() {
               <DropdownMenuTrigger
                 render={<Button type="button" variant="outline" />}
               >
-                <HugeiconsIcon
-                  icon={FilterHorizontalIcon}
-                  data-icon="inline-start"
-                />
+                <ListFilter data-icon="inline-start" />
                 {t("common.more")}
               </DropdownMenuTrigger>
               <DropdownMenuOptionsContent align="start">
@@ -391,15 +388,7 @@ export function ResourceAnalysisPage() {
               </DropdownMenuOptionsContent>
             </DropdownMenu>
             <Button type="submit" disabled={loading || searching}>
-              <HugeiconsIcon
-                icon={searching ? Loading03Icon : Search02Icon}
-                data-icon="inline-start"
-                className={
-                  searching
-                    ? "animate-spin motion-reduce:animate-none"
-                    : undefined
-                }
-              />
+              <Search data-icon="inline-start" />
               {t("pages.operationLogs.filters.search")}
             </Button>
             <DropdownMenu>
@@ -438,10 +427,7 @@ export function ResourceAnalysisPage() {
               </p>
             )}
           </form>
-          <ScrollArea
-            horizontal
-            className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-          >
+          <SettingsTableArea className="border-0">
             <Table
               className={cn(
                 !items.length && "h-full",
@@ -486,7 +472,7 @@ export function ResourceAnalysisPage() {
                       className="h-full text-center text-muted-foreground"
                     >
                       {loading || searching ? (
-                        <TableLoading />
+                        <StatSkeleton shape="rows" className="px-4" />
                       ) : error ? (
                         <TableLoadError
                           error={error}
@@ -500,7 +486,7 @@ export function ResourceAnalysisPage() {
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </SettingsTableArea>
           <TablePagination
             page={active + 1}
             pageSize={pageSize}

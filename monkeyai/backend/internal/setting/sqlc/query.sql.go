@@ -10,6 +10,59 @@ import (
 	"time"
 )
 
+const checkAdminLogin = `-- name: CheckAdminLogin :one
+WITH auth AS (SELECT coalesce((SELECT value FROM settings WHERE key='authentication'),'{}'::jsonb) AS value)
+SELECT (a.value @> '{"email_code_enabled":true}')::boolean AS email_enabled,
+    EXISTS (
+        SELECT FROM users u
+        LEFT JOIN user_identities directory ON directory.user_id = u.id
+            AND directory.provider = 'ldap' AND directory.deleted_at IS NULL
+        WHERE u.role = 'admin' AND u.status = 'active' AND u.deleted_at IS NULL
+          AND CASE WHEN directory.user_id IS NOT NULL THEN
+              EXISTS (SELECT FROM ldap_connections c WHERE c.enabled AND c.id::text = directory.issuer)
+          ELSE
+              (NOT (a.value @> '{"password_enabled":false}') AND nullif(u.password_hash,'') IS NOT NULL)
+              OR (a.value @> '{"email_code_enabled":true}' AND btrim(u.email)<>'')
+              OR EXISTS (
+                  SELECT FROM user_identities i
+                  JOIN jsonb_array_elements(nullif(a.value->'oauth_connections', 'null'::jsonb)) AS o ON o->>'provider' = i.provider
+                      AND coalesce(nullif(o->>'issuer_url', ''), o->>'provider') = i.issuer
+                  WHERE i.user_id = u.id AND i.deleted_at IS NULL AND o @> '{"enabled":true}'
+              )
+          END
+    ) AS available
+FROM auth a
+`
+
+type CheckAdminLoginRow struct {
+	EmailEnabled bool
+	Available    bool
+}
+
+func (q *Queries) CheckAdminLogin(ctx context.Context) (CheckAdminLoginRow, error) {
+	row := q.db.QueryRow(ctx, checkAdminLogin)
+	var i CheckAdminLoginRow
+	err := row.Scan(&i.EmailEnabled, &i.Available)
+	return i, err
+}
+
+const deleteEmail = `-- name: DeleteEmail :exec
+WITH removed AS (
+    DELETE FROM settings WHERE key = 'email'
+)
+UPDATE settings
+SET value = value || '{"email_code_enabled":false,"email_code_auto_registration_enabled":false}'::jsonb,
+    updated_by_user_id = $1::uuid,
+    updated_at = now()
+WHERE key = 'authentication'
+    AND NOT (value @> '{"email_code_enabled":false,"email_code_auto_registration_enabled":false}'::jsonb)
+`
+
+func (q *Queries) DeleteEmail(ctx context.Context, actor string) error {
+	_, err := q.db.Exec(ctx, deleteEmail, actor)
+	return err
+}
+
 const getSetting = `-- name: GetSetting :one
 SELECT
     KEY,
@@ -90,6 +143,16 @@ func (q *Queries) ListSettings(ctx context.Context) ([]ListSettingsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockLoginSettings = `-- name: LockLoginSettings :exec
+SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':login-settings', 0))
+`
+
+// 两项配置都可能还没有记录，不能仅依赖行锁。下一条语句读取排队期间已提交的配置。
+func (q *Queries) LockLoginSettings(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockLoginSettings)
+	return err
 }
 
 const patchClientAccess = `-- name: PatchClientAccess :one

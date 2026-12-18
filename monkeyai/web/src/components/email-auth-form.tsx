@@ -1,10 +1,4 @@
-import {
-  AlertCircleIcon,
-  EyeOffIcon,
-  Loading03Icon,
-  ViewIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { CircleAlertIcon, EyeIcon, EyeOffIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -207,7 +201,7 @@ export function EmailAuthForm({
       )}
       {methods && !canLogin && !hasProviders && (
         <Alert variant="destructive">
-          <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+          <CircleAlertIcon />
           <AlertTitle>
             {t("login.noMethodsTitle", "没有可用的登录方式")}
           </AlertTitle>
@@ -300,17 +294,9 @@ export function EmailAuthForm({
                       type="button"
                       className="h-7 px-2 text-xs"
                       disabled={remaining > 0 || !email.trim()}
-                      aria-busy={sending}
+                      loading={sending}
                       onClick={() => void sendCode()}
                     >
-                      {sending && (
-                        <HugeiconsIcon
-                          icon={Loading03Icon}
-                          className="animate-spin motion-reduce:animate-none"
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
-                      )}
                       {remaining > 0
                         ? `${remaining}s`
                         : t("login.sendCode", "发送验证码")}
@@ -354,10 +340,7 @@ export function EmailAuthForm({
                       aria-pressed={showPassword}
                       onClick={() => setShowPassword((visible) => !visible)}
                     >
-                      <HugeiconsIcon
-                        icon={showPassword ? EyeOffIcon : ViewIcon}
-                        strokeWidth={2}
-                      />
+                      {showPassword ? <EyeOffIcon /> : <EyeIcon />}
                     </Button>
                   </div>
                 </div>
@@ -368,16 +351,8 @@ export function EmailAuthForm({
               size="lg"
               className="w-full"
               disabled={locked}
-              aria-busy={busy}
+              loading={busy}
             >
-              {busy && (
-                <HugeiconsIcon
-                  icon={Loading03Icon}
-                  className="size-4 animate-spin motion-reduce:animate-none"
-                  strokeWidth={2}
-                  aria-hidden="true"
-                />
-              )}
               {title}
             </Button>
           </fieldset>

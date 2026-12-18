@@ -1,16 +1,16 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { KbModelSettings } from "@/components/kb-model-settings"
 import { useMemo, useState, type FormEvent } from "react"
 import {
   BookOpenTextIcon,
-  Delete02Icon,
-  Edit02Icon,
-  MoreHorizontalIcon,
+  EllipsisIcon,
+  EyeIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
-  PlusSignIcon,
-  ViewIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { useNavigate } from "react-router-dom"
 
@@ -61,7 +61,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { useResourceList } from "@/hooks/use-resource-list"
@@ -233,12 +233,12 @@ export function KbPage() {
                   />
                 }
               >
-                <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+                <PlusIcon data-icon="inline-start" />
                 {t("pages.knowledgeBases.add")}
               </DialogTrigger>
               <DialogContent
-                className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl"
-                closeLabel={t("common.close")}
+                data-form-layout=""
+                className="sm:max-w-2xl"
               >
                 <form
                   key={editingKb?.id ?? "new-kb"}
@@ -255,7 +255,7 @@ export function KbPage() {
                       {t("pages.knowledgeBases.dialogDescription")}
                     </DialogDescription>
                   </DialogHeader>
-                  <FieldGroup className="gap-4">
+                  <DialogFormBody>
                     <div
                       data-resource-basics=""
                       className="grid min-w-0 grid-cols-[minmax(0,1fr)_var(--resource-avatar-size,7.5rem)] items-start !gap-x-3 !gap-y-1 sm:!gap-x-4 sm:!gap-y-3"
@@ -264,30 +264,32 @@ export function KbPage() {
                         <FieldLabel htmlFor="kb-name">
                           {t("pages.knowledgeBases.name")}
                         </FieldLabel>
-                        <Input
-                          id="kb-name"
-                          name="name"
-                          defaultValue={editingKb?.name}
-                          placeholder={t(
-                            "pages.knowledgeBases.namePlaceholder"
-                          )}
-                          required
-                        />
+                        <ValidatedControl>
+                          <Input
+                            id="kb-name"
+                            name="name"
+                            defaultValue={editingKb?.name}
+                            placeholder={t("pages.knowledgeBases.namePlaceholder")}
+                            required
+                          />
+                        </ValidatedControl>
                       </Field>
                       <Field className="contents">
                         <FieldLabel htmlFor="kb-description">
                           {t("pages.knowledgeBases.knowledgeDescription")}
                         </FieldLabel>
-                        <Textarea
-                          className="max-h-48 min-h-28 min-w-0 resize-y overflow-y-auto [overflow-wrap:anywhere]"
-                          id="kb-description"
-                          name="description"
-                          defaultValue={editingKb?.description}
-                          placeholder={t(
-                            "pages.knowledgeBases.descriptionPlaceholder"
-                          )}
-                          required
-                        />
+                        <ValidatedControl>
+                          <Textarea
+                            className="max-h-48 min-h-28 min-w-0 resize-y overflow-y-auto [overflow-wrap:anywhere]"
+                            id="kb-description"
+                            name="description"
+                            defaultValue={editingKb?.description}
+                            placeholder={t(
+                              "pages.knowledgeBases.descriptionPlaceholder"
+                            )}
+                            required
+                          />
+                        </ValidatedControl>
                       </Field>
                       <ResourceAvatarField
                         id="kb-avatar"
@@ -300,11 +302,7 @@ export function KbPage() {
                         disabled={remote.pending}
                         loading={remote.pending && !!avatarDraft}
                         fallback={
-                          <HugeiconsIcon
-                            icon={BookOpenTextIcon}
-                            className="size-8"
-                            strokeWidth={2}
-                          />
+                          <BookOpenTextIcon className="size-8" />
                         }
                       />
                     </div>
@@ -335,7 +333,7 @@ export function KbPage() {
                         onValueChange={setSelectedTagIds}
                       />
                     </Field>
-                  </FieldGroup>
+                  </DialogFormBody>
                   <DialogFooter>
                     <DialogClose
                       render={<Button type="button" variant="outline" />}
@@ -381,11 +379,7 @@ export function KbPage() {
                       }
                     >
                       {kb.ownership_type === "system" ? (
-                        <HugeiconsIcon
-                          className="size-6"
-                          icon={BookOpenTextIcon}
-                          strokeWidth={2}
-                        />
+                        <BookOpenTextIcon className="size-6" />
                       ) : (
                         getCreatorInitial(kb.user?.name || kb.user?.email || "")
                       )}
@@ -415,7 +409,7 @@ export function KbPage() {
                             />
                           }
                         >
-                          <HugeiconsIcon icon={MoreHorizontalIcon} />
+                          <EllipsisIcon />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent
                           align="end"
@@ -427,25 +421,19 @@ export function KbPage() {
                                 navigate(`${CONSOLE_ROUTES.kb}/${kb.id}`)
                               }
                             >
-                              <HugeiconsIcon icon={ViewIcon} strokeWidth={2} />
+                              <EyeIcon />
                               {t("pages.knowledgeBases.viewContents")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => void setKbEnabled(kb, !kb.enabled)}
                             >
-                              <HugeiconsIcon
-                                icon={kb.enabled ? PauseIcon : PlayIcon}
-                                strokeWidth={2}
-                              />
+                              {kb.enabled ? <PauseIcon /> : <PlayIcon />}
                               {kb.enabled
                                 ? t("pages.knowledgeBases.disable")
                                 : t("pages.knowledgeBases.enable")}
                             </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => handleEditKb(kb)}>
-                              <HugeiconsIcon
-                                icon={Edit02Icon}
-                                strokeWidth={2}
-                              />
+                              <PencilIcon />
                               {t("pages.knowledgeBases.editInfo")}
                             </DropdownMenuItem>
                           </DropdownMenuGroup>
@@ -455,10 +443,7 @@ export function KbPage() {
                               variant="destructive"
                               onClick={() => setKbPendingDeletion(kb)}
                             >
-                              <HugeiconsIcon
-                                icon={Delete02Icon}
-                                strokeWidth={2}
-                              />
+                              <Trash2Icon />
                               {t("pages.knowledgeBases.delete")}
                             </DropdownMenuItem>
                           </DropdownMenuGroup>

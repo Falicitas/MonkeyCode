@@ -1,17 +1,15 @@
 import { useMemo, useState, type DragEvent, type HTMLAttributes } from "react"
 import {
-  Add01Icon,
   CrownIcon,
-  CrownPlusIcon,
-  Delete02Icon,
-  Edit02Icon,
-  Folder02Icon,
+  EllipsisIcon,
   FolderIcon,
-  MoreHorizontalIcon,
+  FolderOpenIcon,
   MoveIcon,
-  UserMultiple02Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+  UsersIcon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -52,12 +50,12 @@ const allGroupActions: GroupAction[] = [
 const dragPreviewClasses = ["outline", "outline-1", "outline-border"]
 
 const actionIcons = {
-  "add-subgroup": Add01Icon,
-  rename: Edit02Icon,
-  "adjust-members": UserMultiple02Icon,
-  "set-supervisors": CrownPlusIcon,
+  "add-subgroup": PlusIcon,
+  rename: PencilIcon,
+  "adjust-members": UsersIcon,
+  "set-supervisors": CrownIcon,
   move: MoveIcon,
-  delete: Delete02Icon,
+  delete: Trash2Icon,
 }
 
 type Props = {
@@ -220,13 +218,10 @@ function GroupTreeItem({
   const [dropHovered, setDropHovered] = useState(false)
   const showActions = hovered || menuOpen || actionsFocused
   const actions = group.actions
+  const Folder = expanded ? FolderOpenIcon : FolderIcon
   const label = (
     <>
-      <HugeiconsIcon
-        icon={expanded ? Folder02Icon : FolderIcon}
-        className="size-4 shrink-0 text-yellow-600 dark:text-yellow-400"
-        strokeWidth={2}
-      />
+      <Folder className="size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate text-start">{group.name}</span>
     </>
   )
@@ -336,11 +331,7 @@ function GroupTreeItem({
                 />
               }
             >
-              <HugeiconsIcon
-                icon={MoreHorizontalIcon}
-                className="size-4"
-                strokeWidth={2}
-              />
+              <EllipsisIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
@@ -349,19 +340,19 @@ function GroupTreeItem({
               <DropdownMenuGroup>
                 {allGroupActions
                   .filter((action) => action !== "delete")
-                  .map((action) => (
-                    <DropdownMenuItem
-                      key={action}
-                      disabled={!actions.includes(action)}
-                      onClick={() => onAction({ action, group })}
-                    >
-                      <HugeiconsIcon
-                        icon={actionIcons[action]}
-                        strokeWidth={2}
-                      />
-                      {t(`pages.membersAndGroups.${groupActionKeys[action]}`)}
-                    </DropdownMenuItem>
-                  ))}
+                  .map((action) => {
+                    const Icon = actionIcons[action]
+                    return (
+                      <DropdownMenuItem
+                        key={action}
+                        disabled={!actions.includes(action)}
+                        onClick={() => onAction({ action, group })}
+                      >
+                        <Icon />
+                        {t(`pages.membersAndGroups.${groupActionKeys[action]}`)}
+                      </DropdownMenuItem>
+                    )
+                  })}
               </DropdownMenuGroup>
               {allGroupActions.includes("delete") && (
                 <>
@@ -372,10 +363,7 @@ function GroupTreeItem({
                       disabled={!actions.includes("delete")}
                       onClick={() => onAction({ action: "delete", group })}
                     >
-                      <HugeiconsIcon
-                        icon={actionIcons.delete}
-                        strokeWidth={2}
-                      />
+                      <actionIcons.delete />
                       {t("pages.membersAndGroups.deleteGroup")}
                     </DropdownMenuItem>
                   </DropdownMenuGroup>
@@ -507,7 +495,7 @@ function GroupTreeMemberRow({
           <span className="truncate" title={member.email}>{member.name}</span>
           {supervisorLabel && (
             <span role="img" aria-label={supervisorLabel} title={supervisorLabel} className="shrink-0">
-              <HugeiconsIcon icon={CrownIcon} aria-hidden="true" className="size-3.5 text-amber-600 dark:text-amber-400" />
+              <CrownIcon aria-hidden="true" className="size-3.5 text-amber-600 dark:text-amber-400" />
             </span>
           )}
         </span>

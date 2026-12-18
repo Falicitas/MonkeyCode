@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { api } from "@/lib/api"
 import {
   base,
@@ -29,17 +30,16 @@ import { ResourceScanBadge } from "@/components/resource-scan-badge"
 import type { RuleType } from "@/hooks/use-rule-page"
 import { useState, type FormEvent } from "react"
 import {
-  Copy01Icon,
-  Delete02Icon,
-  DocumentValidationIcon,
-  Edit02Icon,
-  MoreHorizontalIcon,
+  CopyIcon,
+  EllipsisIcon,
+  FileCheckIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
-  PlusSignIcon,
-  SecurityCheckIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  PlusIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { AuthorizationSelect } from "@/components/authorization-select"
@@ -80,7 +80,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemTitle } from "@/components/ui/item"
 import { Switch } from "@/components/ui/switch"
@@ -318,12 +318,12 @@ export function RulesPage() {
                     />
                   }
                 >
-                  <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+                  <PlusIcon data-icon="inline-start" />
                   {t("pages.rules.add")}
                 </DialogTrigger>
                 <DialogContent
-                  className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-xl"
-                  closeLabel={t("common.close")}
+                  data-form-layout=""
+                  className="sm:max-w-xl"
                   aria-describedby={
                     importedRule ? "imported-rule-readonly" : undefined
                   }
@@ -346,18 +346,20 @@ export function RulesPage() {
                           : t("pages.rules.dialogTitle")}
                       </DialogTitle>
                     </DialogHeader>
-                    <FieldGroup className="gap-4">
+                    <DialogFormBody>
                       <Field>
                         <FieldLabel htmlFor="rule-name">
                           {t("pages.rules.name")}
                         </FieldLabel>
-                        <Input
-                          id="rule-name"
-                          name="name"
-                          defaultValue={ruleDraft?.name}
-                          placeholder={t("pages.rules.namePlaceholder")}
-                          required
-                        />
+                        <ValidatedControl>
+                          <Input
+                            id="rule-name"
+                            name="name"
+                            defaultValue={ruleDraft?.name}
+                            placeholder={t("pages.rules.namePlaceholder")}
+                            required
+                          />
+                        </ValidatedControl>
                       </Field>
                       <Field>
                         <FieldLabel htmlFor="rule-description">
@@ -376,15 +378,17 @@ export function RulesPage() {
                         <FieldLabel htmlFor="rule-content">
                           {t("pages.rules.content")}
                         </FieldLabel>
-                        <Textarea
-                          className="max-h-40 min-h-24 resize-y overflow-y-auto"
-                          id="rule-content"
-                          name="content"
-                          defaultValue={ruleDraft?.content}
-                          disabled={importedRule}
-                          placeholder={t("pages.rules.contentPlaceholder")}
-                          required
-                        />
+                        <ValidatedControl>
+                          <Textarea
+                            className="max-h-40 min-h-24 resize-y overflow-y-auto"
+                            id="rule-content"
+                            name="content"
+                            defaultValue={ruleDraft?.content}
+                            disabled={importedRule}
+                            placeholder={t("pages.rules.contentPlaceholder")}
+                            required
+                          />
+                        </ValidatedControl>
                       </Field>
                       <Field>
                         <Item variant="outline">
@@ -444,7 +448,7 @@ export function RulesPage() {
                           )}
                         </Field>
                       </div>
-                    </FieldGroup>
+                    </DialogFormBody>
                     <ResourceNotice
                       error={remote.error || subjects.error}
                       loading={false}
@@ -499,11 +503,7 @@ export function RulesPage() {
                         }
                       >
                         {rule.type === "system" ? (
-                          <HugeiconsIcon
-                            className="size-6"
-                            icon={DocumentValidationIcon}
-                            strokeWidth={2}
-                          />
+                          <FileCheckIcon className="size-6" />
                         ) : (
                           getCreatorInitial(rule.creator)
                         )}
@@ -546,10 +546,7 @@ export function RulesPage() {
                             />
                           }
                         >
-                          <HugeiconsIcon
-                            icon={MoreHorizontalIcon}
-                            strokeWidth={2}
-                          />
+                          <EllipsisIcon />
                         </DropdownMenuTrigger>
                         <DropdownMenuOptionsContent align="end" className="min-w-40">
                           <DropdownMenuGroup hidden={rule.type !== "system"}>
@@ -557,39 +554,33 @@ export function RulesPage() {
                               disabled={rule.enabled || remote.pending}
                               onClick={() => setRuleEnabled(rule, true)}
                             >
-                              <HugeiconsIcon icon={PlayIcon} strokeWidth={2} />
+                              <PlayIcon />
                               {t("resources.enable")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               disabled={!rule.enabled || remote.pending}
                               onClick={() => setRuleEnabled(rule, false)}
                             >
-                              <HugeiconsIcon icon={PauseIcon} strokeWidth={2} />
+                              <PauseIcon />
                               {t("resources.disable")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => handleEditRule(rule)}
                             >
-                              <HugeiconsIcon
-                                icon={Edit02Icon}
-                                strokeWidth={2}
-                              />
+                              <PencilIcon />
                               {t("pages.rules.edit")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               disabled={remote.pending}
                               onClick={() => handleCopyRule(rule)}
                             >
-                              <HugeiconsIcon
-                                icon={Copy01Icon}
-                                strokeWidth={2}
-                              />
+                              <CopyIcon />
                               {t("pages.models.copy")}
                             </DropdownMenuItem>
                           </DropdownMenuGroup>
                           <DropdownMenuGroup>
                             <DropdownMenuItem onClick={() => setScanRuleId(rule.id)}>
-                              <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={2} />
+                              <ShieldCheckIcon />
                               {t("pages.skills.securityScan.action")}
                             </DropdownMenuItem>
                           </DropdownMenuGroup>
@@ -600,10 +591,7 @@ export function RulesPage() {
                               disabled={rule.origin === "package"}
                               onClick={() => setRulePendingDeletion(rule)}
                             >
-                              <HugeiconsIcon
-                                icon={Delete02Icon}
-                                strokeWidth={2}
-                              />
+                              <Trash2Icon />
                               {t("pages.rules.delete")}
                             </DropdownMenuItem>
                           </DropdownMenuGroup>

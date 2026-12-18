@@ -1,6 +1,5 @@
 import { useState } from "react"
-import { ArrowRight01Icon, DotIcon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ChevronRightIcon, DotIcon } from "lucide-react"
 import { NavLink, useLocation } from "react-router-dom"
 
 import {
@@ -103,17 +102,12 @@ export function NavMain({
                 >
                   {item.icon}
                   <span>{item.title}</span>
-                  <HugeiconsIcon
-                    aria-hidden="true"
-                    className={cn(
+                  <ChevronRightIcon aria-hidden="true" className={cn(
                       "pointer-events-none ms-auto size-4 transition-transform motion-reduce:transition-none",
                       openSection === item.url
                         ? "rotate-90"
                         : "[[dir=rtl]_&]:rotate-180"
-                    )}
-                    icon={ArrowRight01Icon}
-                    strokeWidth={2}
-                  />
+                    )} />
                 </CollapsibleTrigger>
                 <CollapsibleContent className="h-[var(--collapsible-panel-height)] overflow-hidden transition-[height,opacity] duration-200 ease-out data-starting-style:h-0 data-starting-style:opacity-0 data-ending-style:h-0 data-ending-style:opacity-0 motion-reduce:transition-none">
                   <SidebarMenuSub className="mx-0 translate-x-0 border-s-0 px-0 pb-0 pt-1 [[dir=rtl]_&]:translate-x-0">
@@ -131,11 +125,7 @@ export function NavMain({
                             )
                           }
                         >
-                          <HugeiconsIcon
-                            aria-hidden="true"
-                            icon={DotIcon}
-                            strokeWidth={2}
-                          />
+                          <DotIcon aria-hidden="true" />
                           <span>{subItem.title}</span>
                         </SidebarMenuSubButton>
                       </SidebarMenuSubItem>

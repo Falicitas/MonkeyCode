@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Download01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { DownloadIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { useAppToast } from "@/components/animated-toast-provider"
@@ -96,13 +95,7 @@ export function TableExportButton<T>({
       loading={busy}
       onClick={download}
     >
-      {!busy && (
-        <HugeiconsIcon
-          icon={Download01Icon}
-          data-icon="inline-start"
-          aria-hidden="true"
-        />
-      )}
+      {!busy && <DownloadIcon data-icon="inline-start" aria-hidden="true" />}
       {t("common.export")}
     </Button>
   )

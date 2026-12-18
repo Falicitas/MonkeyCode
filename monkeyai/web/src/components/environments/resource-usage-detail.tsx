@@ -1,5 +1,4 @@
-import { DotIcon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { DotIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { percent } from "@/lib/resource-usage"
 
@@ -22,11 +21,7 @@ export function ResourceUsageDetail({
   return (
     <span className="inline-flex flex-wrap items-center justify-end gap-1">
       <span className="text-muted-foreground">{children}</span>
-      <HugeiconsIcon
-        icon={DotIcon}
-        className="size-4 shrink-0 text-muted-foreground"
-        aria-hidden="true"
-      />
+      <DotIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className={color}>{label}</span>
     </span>
   )

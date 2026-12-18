@@ -1,10 +1,4 @@
-import {
-  ArrowRight01Icon,
-  LaptopIcon,
-  Loading03Icon,
-  UserGroupIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { LoaderCircleIcon, ChevronRightIcon, LaptopIcon, UsersIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Link, useLocation, useNavigate } from "react-router-dom"
@@ -94,11 +88,7 @@ export function LoginPage() {
   if (isLoading)
     return (
       <main className="flex min-h-screen items-center justify-center gap-2 text-sm font-normal" role="status">
-        <HugeiconsIcon
-          icon={Loading03Icon}
-          aria-hidden="true"
-          className="size-4 motion-safe:animate-spin"
-        />
+        <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
         {t("accountSettings.loadingProfile")}
       </main>
     )
@@ -135,12 +125,12 @@ export function LoginPage() {
                 },
                 {
                   path: "/admin/",
-                  icon: UserGroupIcon,
+                  icon: UsersIcon,
                   title: "app.teamConsoleTitle",
                   description: "app.teamConsoleDescription",
                   action: "app.openTeamConsole",
                 },
-              ].map(({ path, icon, title, description, action }) => (
+              ].map(({ path, icon: Icon, title, description, action }) => (
                 <Item
                   key={path}
                   role="listitem"
@@ -148,7 +138,7 @@ export function LoginPage() {
                   className="flex-nowrap"
                 >
                   <ItemMedia variant="icon" aria-hidden="true">
-                    <HugeiconsIcon icon={icon} />
+                    <Icon />
                   </ItemMedia>
                   <ItemContent className="min-w-0">
                     <ItemTitle>{t(title)}</ItemTitle>
@@ -169,12 +159,7 @@ export function LoginPage() {
                       aria-label={t(action)}
                     >
                       {t("app.enterApp")}
-                      <HugeiconsIcon
-                        icon={ArrowRight01Icon}
-                        data-icon="inline-end"
-                        aria-hidden="true"
-                        className="rtl:rotate-180"
-                      />
+                      <ChevronRightIcon data-icon="inline-end" aria-hidden="true" className="rtl:rotate-180" />
                     </Button>
                   </ItemActions>
                 </Item>

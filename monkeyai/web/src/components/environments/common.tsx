@@ -1,9 +1,9 @@
+import { SettingsTableArea } from "@/components/settings-layout"
 import { useId, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 import { TablePagination } from "@/components/table-pagination"
 import { TableLoading } from "@/components/table-loading"
 import { TableLoadError } from "@/components/table-load-error"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Table,
   TableBody,
@@ -74,10 +74,7 @@ export function EnvironmentTable({
   children: ReactNode
 }) {
   return (
-    <ScrollArea
-      horizontal
-      className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-    >
+    <SettingsTableArea className="border-0">
       <Table
         aria-label={title}
         aria-busy={loading}
@@ -114,7 +111,7 @@ export function EnvironmentTable({
           )}
         </TableBody>
       </Table>
-    </ScrollArea>
+    </SettingsTableArea>
   )
 }
 export function LoadState({

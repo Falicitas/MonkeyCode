@@ -7,7 +7,6 @@ import {
   createTaskPreview,
   summarizeTaskPreview,
   taskOutcomes,
-  taskPreviewOverview,
   taskPreviewModels,
   createSessionOverviewFixture,
   emptySessionOverviewFixture,
@@ -21,11 +20,16 @@ const overviewPath =
   "/api/admin/v1/statistics/session-reporting/sessions/overview"
 const now = new Date("2026-11-03T12:00:00Z")
 const turns = createTaskPreview(now)
-const overview = taskPreviewOverview(turns, now)
 const apiOverview = createSessionOverviewFixture(now)
 const emptyOverview = emptySessionOverviewFixture(now)
 const serverOverview = {
   ...emptyOverview,
+  active_by_range: { 7: 10, 30: 10, 90: 10 },
+  hours: emptyOverview.hours.map((row, index) =>
+    index === 0
+      ? { ...row, new_sessions: 2, active_sessions: 10, messages: 25 }
+      : row
+  ),
   total_sessions: 100,
   new_sessions_24h: 2,
   active_sessions_24h: 10,
@@ -57,19 +61,6 @@ const rankedModels = taskPreviewModels
   }))
   .filter((model) => model.total > 0)
   .sort((a, b) => b.total - a.total)
-const otherIDs =
-  rankedModels.length > 4 ? rankedModels.slice(3).map((model) => model.id) : []
-const expectedLegend = otherIDs.length
-  ? [
-      ...rankedModels.slice(0, 3),
-      {
-        id: "other",
-        total: rankedModels
-          .slice(3)
-          .reduce((sum, model) => sum + model.total, 0),
-      },
-    ]
-  : rankedModels
 const expected24h = summarizeTaskPreview(recentTurns)
 const sessionMessageCounts = [
   ...new Set(recentTurns.map((turn) => turn.taskId)),
@@ -115,6 +106,8 @@ try {
       if (url.pathname.startsWith("/api/")) {
         apiRequests.push(url.pathname)
         assert.equal(request.method(), "GET")
+        if (url.pathname === "/api/admin/v1/statistics/groups")
+          return route.fulfill({ json: { items: [] } })
         if (url.pathname === overviewPath) {
           assert.equal(url.search, "")
           await overviewReady
@@ -179,104 +172,100 @@ try {
     })
     try {
       await page.goto(`http://task-preview.test${routePath}`)
-      await page
-        .getByRole("status", { name: "加载统计数据…", exact: true })
-        .waitFor()
-      assert.equal(
-        await page
-          .getByRole("group", { name: "会话总量", exact: true })
-          .count(),
-        0,
-        "no sample or zero metrics while loading"
-      )
+      await page.getByRole("status", { name: "正在加载累计会话" }).waitFor()
+      const card = (name) => page.getByRole("group", { name, exact: true })
+      const region = (name) => page.getByRole("region", { name, exact: true })
+      assert.equal(await card("累计会话").count(), 0)
       releaseOverview()
-      await page
-        .getByRole("region", { name: "消息结果", exact: true })
-        .waitFor()
+      await region("消息结果").waitFor()
       assert.equal(await page.getByText("示例数据", { exact: true }).count(), 0)
       assert.equal(
         await page.getByRole("combobox", { name: "筛选模型" }).count(),
         0
       )
-      assert.equal(
-        await page.getByRole("tablist", { name: "统计时间范围" }).count(),
-        0
-      )
       const number = new Intl.NumberFormat("zh-CN")
-      for (const [label, value] of [
-        ["会话总量", overview.total_tasks],
-        ["新建会话", overview.new_tasks_24h],
-        ["活跃会话", overview.active_tasks_24h],
-        ["消息总数", turns.length],
-        ["新建消息", last24h],
-      ]) {
-        const card = page.getByRole("group", { name: label, exact: true })
-        await card.getByText(number.format(value), { exact: true }).waitFor()
-        if (label !== "会话总量" && label !== "消息总数")
-          assert.equal(
-            await card.getByText("24 小时", { exact: true }).count(),
-            1
-          )
-      }
-      if (width >= 1024) {
-        const sessionCards = await Promise.all(
-          ["会话总量", "新建会话", "活跃会话"].map((name) =>
-            page.getByRole("group", { name, exact: true }).boundingBox()
-          )
-        )
-        for (const card of sessionCards) {
-          assert(
-            Math.abs(card.y - sessionCards[0].y) <= 1,
-            "session metrics share one row"
-          )
-          assert(
-            Math.abs(card.width - sessionCards[0].width) <= 1,
-            "session metric widths match"
-          )
-        }
-        const messageCards = await Promise.all(
-          ["消息总数", "新建消息"].map((name) =>
-            page.getByRole("group", { name, exact: true }).boundingBox()
-          )
-        )
-        assert(messageCards[0].y >= sessionCards[0].y + sessionCards[0].height)
-        assert(
-          Math.abs(messageCards[0].y - messageCards[1].y) <= 1,
-          "message metrics share a separate row"
-        )
-      }
-      for (const title of ["新建会话", "活跃会话", "消息数"]) {
-        const chart = page.getByRole("figure", { name: title, exact: true })
-        await chart.locator(".recharts-bar-rectangle").first().waitFor()
-        assert.equal(await chart.locator(".recharts-bar-rectangle").count(), 90)
-        if (title !== "消息数") {
-          const bounds = await chart.boundingBox()
-          const messageBounds = await page
-            .getByRole("group", { name: "消息总数", exact: true })
-            .boundingBox()
-          assert(
-            bounds.y + bounds.height <= messageBounds.y,
-            "session trends appear above message metric cards"
-          )
-        }
-        assert.equal(
-          await chart.getByText("近 90 天", { exact: true }).count(),
-          1
-        )
-        assert(
-          (await chart.boundingBox()).y <
-            (
-              await page
-                .getByRole("region", { name: "消息结果", exact: true })
-                .boundingBox()
-            ).y
-        )
-      }
-      const readMetric = (label) =>
+      const metric = (label) =>
         page
-          .getByRole("region", { name: label, exact: true })
-          .locator("p")
-          .innerText()
+          .locator("dt")
+          .filter({ hasText: new RegExp("^" + label + "$") })
+          .locator("xpath=following-sibling::dd")
+      const readMetric = (label) => metric(label).innerText()
+      const checkTotals = async (data) => {
+        for (const [label, value] of [
+          ["累计会话", data.total_sessions],
+          ["累计消息", data.total_messages],
+        ]) {
+          await card(label).locator("strong").waitFor()
+          assert.equal(
+            await card(label).locator("strong").getAttribute("title"),
+            number.format(value)
+          )
+        }
+      }
+      const checkWindow = async (days, data) => {
+        const period = days === 1 ? "近 24 小时" : "近 " + days + " 天"
+        await page.getByLabel("时间范围", { exact: true }).click()
+        await page.getByRole("option", { name: period, exact: true }).click()
+        await region(period + "会话指标").waitFor()
+        const rows = days === 1 ? data.hours : data.days.slice(-days)
+        for (const [label, value] of [
+          [
+            "新建会话",
+            days === 1
+              ? data.new_sessions_24h
+              : rows.reduce((n, r) => n + r.new_sessions, 0),
+          ],
+          [
+            "活跃会话",
+            days === 1 ? data.active_sessions_24h : data.active_by_range[days],
+          ],
+          [
+            "新建消息",
+            days === 1
+              ? data.last_24h.messages
+              : rows.reduce((n, r) => n + r.messages, 0),
+          ],
+        ])
+          assert.equal(
+            await metric(label).locator("strong").getAttribute("title"),
+            number.format(value)
+          )
+        for (const [name, fields] of [
+          ["新建消息趋势", ["messages"]],
+          ["会话趋势", ["new_sessions", "active_sessions"]],
+        ]) {
+          const chart = region(name)
+          await chart.getByText(period, { exact: true }).waitFor()
+          await page.waitForFunction(
+            ([name, count]) =>
+              document
+                .querySelector('[role="region"][aria-label="' + name + '"]')
+                ?.querySelectorAll(".recharts-bar-rectangle").length === count,
+            [
+              name,
+              rows.reduce(
+                (n, row) => n + fields.filter((key) => row[key] > 0).length,
+                0
+              ),
+            ]
+          )
+        }
+      }
+      await checkTotals(apiOverview)
+      await region("近 30 天会话指标").waitFor()
+      await checkWindow(90, apiOverview)
+      await checkWindow(7, apiOverview)
+      await checkWindow(1, apiOverview)
+      if (width >= 1024) {
+        const bounds = await Promise.all(
+          [
+            card("累计会话"),
+            card("累计消息"),
+            region("近 24 小时会话指标"),
+          ].map((c) => c.boundingBox())
+        )
+        assert(bounds.every((b) => Math.abs(b.y - bounds[0].y) <= 1))
+      }
       for (const label of ["活跃会话数", "消息次数"])
         assert.equal(
           await page.getByRole("region", { name: label, exact: true }).count(),
@@ -340,37 +329,42 @@ try {
             await counts.getByText(label, { exact: true }).count(),
             0
           )
-        const legend = counts.locator(
-          '[data-slot="conversation-outcome-legend"]'
-        )
-        assert.deepEqual(
-          await legend.locator(":scope > span").allTextContents(),
-          ["成功", "失败", "用户取消", "达到轮次上限", "达到输出限制", "未知"]
-        )
+        const legend = counts.locator('[data-slot="distribution-legend"]')
+        const labels = legend.locator('[data-slot="distribution-label"]')
+        await labels.first().waitFor()
+        assert.deepEqual(await labels.allTextContents(), [
+          "成功",
+          "失败",
+          "用户取消",
+          "达到轮次上限",
+          "达到输出限制",
+          "未知",
+        ])
         assert.doesNotMatch(await legend.innerText(), /\d/)
-        const tops = await legend
-          .locator(":scope > span")
-          .evaluateAll((items) =>
-            items.map((item) => item.getBoundingClientRect().top)
-          )
-        assert(
-          tops.every((top) => Math.abs(top - tops[0]) <= 1),
-          "legend must stay on one row"
+        const tops = await labels.evaluateAll((items) =>
+          items.map((item) => item.getBoundingClientRect().top)
         )
+        if (width >= 1024)
+          assert(
+            tops.every((top) => Math.abs(top - tops[0]) <= 1),
+            "legend must stay on one row"
+          )
         assert.equal(
           await counts
-            .locator('[data-slot="conversation-outcome-bar"]')
+            .locator('[data-slot="distribution-bar"]')
             .evaluate((bar) => bar.getBoundingClientRect().height),
           12
         )
         const segments = await counts
-          .locator('[data-slot="conversation-outcome-bar"] [data-outcome]')
+          .locator('[data-slot="distribution-bar"] path[data-segment]')
           .evaluateAll((items) =>
             items.map((item) => ({
-              outcome: item.dataset.outcome,
+              outcome: item.dataset.segment,
               count: Number(item.dataset.count),
-              width: Number.parseFloat(item.style.width),
-              color: getComputedStyle(item).backgroundColor,
+              width:
+                (100 * item.getBBox().width) /
+                item.ownerSVGElement.viewBox.baseVal.width,
+              color: getComputedStyle(item).fill,
             }))
           )
         assert.deepEqual(
@@ -384,6 +378,7 @@ try {
               0.0001
           )
           assert.notEqual(segment.color, "rgba(0, 0, 0, 0)")
+          assert.notEqual(segment.color, "none")
         }
         assert.equal(
           segments.reduce((sum, item) => sum + item.count, 0),
@@ -393,307 +388,90 @@ try {
           Math.abs(segments.reduce((sum, item) => sum + item.width, 0) - 100) <
             0.0001
         )
-        for (const label of [
-          "消息结果",
-          "平均耗时",
-          "P10 耗时",
-          "P90 耗时",
-          ...messageMetricLabels,
-        ])
-          assert.equal(
-            await page
-              .getByRole("region", { name: label, exact: true })
-              .getByText("24 小时", { exact: true })
-              .count(),
-            1
-          )
+        await page
+          .getByRole("heading", { name: "消息分析" })
+          .locator("..")
+          .getByText("近 24 小时")
+          .waitFor()
       }
       await check24hMetrics()
-      const messageCards = await Promise.all(
-        messageMetricLabels.map((name) =>
-          page.getByRole("region", { name, exact: true }).boundingBox()
-        )
-      )
-      const lastDuration = await page
-        .getByRole("region", { name: "P90 耗时", exact: true })
-        .boundingBox()
-      const resultCard = await page
-        .getByRole("region", { name: "消息结果", exact: true })
-        .boundingBox()
-      for (const bounds of messageCards) {
-        assert(
-          bounds.y >= lastDuration.y + lastDuration.height,
-          "message count metrics appear below duration metrics"
-        )
-        assert(
-          resultCard.y >= bounds.y + bounds.height,
-          "message results remain below message count metrics"
-        )
-        if (width >= 1024) {
-          assert(Math.abs(bounds.y - messageCards[0].y) <= 1)
-          assert(Math.abs(bounds.width - lastDuration.width) <= 1)
-          assert(Math.abs(bounds.height - lastDuration.height) <= 1)
-        }
-      }
-      for (const label of ["消息出错率", "消息成功率", "消息结果次数"])
-        assert.equal(
-          await page.getByRole("region", { name: label, exact: true }).count(),
-          0
-        )
-      const segment = page
-        .getByRole("region", { name: "消息结果", exact: true })
-        .locator("[data-outcome]")
-        .first()
-      await segment.focus()
-      await page
-        .locator('[data-slot="tooltip-content"][data-open]')
-        .getByText(await segment.getAttribute("aria-label"), { exact: true })
-        .waitFor()
-      await page.keyboard.press("Escape")
-      assert(
-        await page
-          .getByRole("region", { name: "消息结果", exact: true })
-          .evaluate(
-            (element) => element === element.parentElement.lastElementChild
-          ),
-        "message results occupy the final row"
-      )
-      if (width >= 1024) {
-        const resultBounds = await page
-          .getByRole("region", { name: "消息结果", exact: true })
-          .boundingBox()
-        const durations = await Promise.all(
-          ["平均耗时", "P10 耗时", "P90 耗时"].map((name) =>
-            page.getByRole("region", { name, exact: true }).boundingBox()
-          )
-        )
-        for (const bounds of durations) {
-          assert(Math.abs(bounds.y - durations[0].y) <= 1)
-          assert(Math.abs(bounds.width - durations[0].width) <= 1)
-          assert(resultBounds.y >= bounds.y + bounds.height)
-        }
-        assert(Math.abs(durations[0].x - resultBounds.x) <= 1)
-        assert(
-          Math.abs(
-            durations[2].x +
-              durations[2].width -
-              resultBounds.x -
-              resultBounds.width
-          ) <= 1
-        )
-      }
-      assert.equal(
-        await page
-          .getByRole("region", { name: "模型使用明细", exact: true })
-          .count(),
-        0
-      )
-      assert.equal(await page.locator("table").count(), 0)
-      for (const name of ["消息结果趋势", "消息耗时趋势", "消息结果分布"])
-        assert.equal(
-          await page.getByRole("region", { name, exact: true }).count(),
-          0
-        )
-      assert.equal(await page.getByRole("figure").count(), 3)
-      const modelUsage = page.getByRole("region", {
-        name: "模型使用情况",
-        exact: true,
-      })
-      assert.equal(
-        await modelUsage.getByText("24 小时", { exact: true }).count(),
-        1
-      )
-      const legend = modelUsage.locator('[data-slot="model-usage-legend"]')
-      assert.equal(await modelUsage.getByRole("button").count(), 0)
-      assert.equal(await modelUsage.locator("[aria-pressed]").count(), 0)
-      assert.equal(
-        await legend.locator("[data-model-id]").count(),
-        Math.min(4, rankedModels.length)
-      )
-      const legendItems = await legend
-        .locator("[data-model-id]")
-        .evaluateAll((items) =>
-          items.map((item) => ({
-            id: item.dataset.modelId,
-            total: Number(item.dataset.count),
+      const modelUsage = region("模型使用分布")
+      const modelBar = modelUsage.locator('[data-slot="distribution-bar"]')
+      const segments = modelBar.locator("path[data-segment]")
+      assert.deepEqual(
+        await segments.evaluateAll((items) =>
+          items.map((el) => ({
+            id: el.dataset.segment,
+            total: Number(el.dataset.count),
           }))
-        )
-      assert.deepEqual(legendItems, expectedLegend)
-      assert.doesNotMatch(await legend.innerText(), /%/)
-      for (const item of legendItems)
-        assert.equal(
-          await legend
-            .locator(`[data-model-id="${item.id}"]`)
-            .locator("span")
-            .last()
-            .innerText(),
-          number.format(item.total)
-        )
-      assert.equal(
-        legendItems.reduce((sum, item) => sum + item.total, 0),
-        recentTurns.length
+        ),
+        rankedModels
       )
-      await modelUsage.locator("svg.recharts-surface").waitFor()
-      assert.equal(
-        (
-          await modelUsage
-            .locator('[data-slot="chart"][role="img"]')
-            .locator("..")
-            .innerText()
+      const legend = modelUsage.locator(
+        '[data-slot="distribution-legend"] [data-slot="distribution-label"]'
+      )
+      assert.equal(await legend.count(), rankedModels.length)
+      for (const [i, item] of rankedModels.entries()) {
+        const model = taskPreviewModels.find((m) => m.id === item.id)
+        const name = await segments.nth(i).getAttribute("aria-label")
+        assert.ok(
+          name.includes(model.name) && name.includes(item.total + " 条消息")
         )
-          .trim()
-          .replace(/\s+/g, " "),
-        number.format(recentTurns.length)
-      )
-      assert.equal(
-        await modelUsage.locator(".recharts-pie-sector").count(),
-        expectedLegend.length
-      )
-      assert(
-        await modelUsage
-          .locator(".recharts-sector")
-          .evaluateAll((items) =>
-            items.every(
-              (item) => getComputedStyle(item).fill !== "rgba(0, 0, 0, 0)"
-            )
+        assert.ok((await legend.nth(i).innerText()).includes(model.name))
+        const fraction = await segments
+          .nth(i)
+          .evaluate(
+            (el) =>
+              (100 * el.getBBox().width) /
+              el.ownerSVGElement.viewBox.baseVal.width
           )
-      )
-      await modelUsage.locator('[data-slot="chart"]').scrollIntoViewIfNeeded()
-      const chartBounds = await modelUsage
-        .locator('[data-slot="chart"]')
-        .boundingBox()
-      let preceding = 0
-      for (const item of legendItems) {
-        const label =
-          item.id === "other"
-            ? "其他"
-            : taskPreviewModels.find((model) => model.id === item.id).name
-        const hint = `${number.format(item.total)} 条消息使用了 ${label}`
-        assert(
-          (
-            await legend
-              .locator(`[data-model-id="${item.id}"]`)
-              .getAttribute("title")
-          ).includes(hint)
+        assert.ok(Math.abs(fraction - (item.total * 100) / last24h) < 0.001)
+      }
+      if (width >= 1024) {
+        const [a, b] = await Promise.all([
+          modelUsage.boundingBox(),
+          region("消息结果").boundingBox(),
+        ])
+        assert.ok(
+          Math.abs(a.y - b.y) <= 1 && Math.abs(a.height - b.height) <= 1
         )
-        const angle =
-          ((90 - ((preceding + item.total / 2) / recentTurns.length) * 360) *
-            Math.PI) /
-          180
-        const radius = Math.min(chartBounds.width, chartBounds.height) * 0.4
-        await page.mouse.move(
-          chartBounds.x + chartBounds.width / 2 + Math.cos(angle) * radius,
-          chartBounds.y + chartBounds.height / 2 - Math.sin(angle) * radius
-        )
-        await modelUsage
-          .locator(".recharts-tooltip-wrapper")
+      }
+      for (const segment of [
+        segments.first(),
+        region("消息结果").locator("path[data-segment]").first(),
+      ]) {
+        await segment.hover()
+        await page
+          .locator('[data-slot="distribution-bar"] .recharts-tooltip-wrapper')
+          .getByText(await segment.getAttribute("aria-label"), { exact: true })
+          .waitFor()
+        await page.keyboard.press("Escape")
+      }
+      for (const [label, hint] of [
+        ["P90 耗时", "近 24 小时内，90% 的消息在此时间内结束。"],
+        [
+          "P90 消息数",
+          "近 24 小时有消息的会话，其消息数的第 90 百分位。仅统计此期间的消息。",
+        ],
+      ]) {
+        await metric(label).locator("[tabindex]").focus()
+        await page
+          .locator('[data-slot="tooltip-content"][data-open]')
           .getByText(hint, { exact: true })
           .waitFor()
-        assert.equal(
-          await modelUsage
-            .locator(".recharts-tooltip-wrapper")
-            .getByText(hint, { exact: true })
-            .evaluate((element) => {
-              const range = document.createRange()
-              range.selectNodeContents(element)
-              return range.getClientRects().length
-            }),
-          1,
-          "model usage hint stays on one line"
-        )
-        assert.equal(
-          await modelUsage
-            .locator('.recharts-tooltip-wrapper span[aria-hidden="true"]')
-            .evaluate((element) => getComputedStyle(element).backgroundColor),
-          await modelUsage
-            .locator(".recharts-sector")
-            .nth(legendItems.indexOf(item))
-            .evaluate((element) => getComputedStyle(element).fill),
-          "tooltip dot matches the model color"
-        )
-        preceding += item.total
+        await page.keyboard.press("Escape")
       }
-      await page.mouse.move(0, 0)
-      await modelUsage
-        .locator(".recharts-tooltip-wrapper")
-        .waitFor({ state: "hidden" })
-      const modelBounds = await modelUsage.boundingBox()
-      const conversationChart = page.getByRole("figure", {
-        name: "消息数",
-        exact: true,
-      })
-      const conversationBounds = await conversationChart.boundingBox()
-      assert(
-        Math.abs(modelBounds.height - conversationBounds.height) <= 1,
-        "model card height matches conversation card"
-      )
-      const modelBody = await modelUsage
-        .locator('[data-slot="card-content"]')
-        .boundingBox()
-      const conversationBody = await conversationChart
-        .locator('[data-slot="card-content"]')
-        .boundingBox()
-      assert(Math.abs(modelBody.height - conversationBody.height) <= 1)
-      if (width >= 1024) {
-        assert(
-          Math.abs(modelBounds.y - conversationBounds.y) <= 1,
-          "model and conversation cards share a row"
-        )
-        assert(Math.abs(modelBounds.width - conversationBounds.width) <= 1)
-        assert(modelBounds.x > conversationBounds.x)
-      }
-      const percentile = page
-        .getByRole("region", { name: "P90 耗时", exact: true })
-        .locator("p")
-      await percentile.focus()
-      await page
-        .locator('[data-slot="tooltip-content"][data-open]')
-        .getByText("近 24 小时内，90% 的消息在此时间内结束。", { exact: true })
-        .waitFor()
-      await page.keyboard.press("Escape")
-      await page
-        .getByRole("region", { name: "P90 消息数", exact: true })
-        .locator("p")
-        .focus()
-      await page
-        .locator('[data-slot="tooltip-content"][data-open]')
-        .getByText(
-          "近 24 小时有消息的会话，其消息数的第 90 百分位。仅统计此期间的消息。",
-          { exact: true }
-        )
-        .waitFor()
-      await page.keyboard.press("Escape")
-      await legend
-        .locator(`[data-model-id="${taskPreviewModels[1].id}"]`)
-        .click()
+      await segments.first().click()
       await check24hMetrics()
-      if (otherIDs.length) {
-        await legend.locator('[data-model-id="other"]').click()
-        await check24hMetrics()
-      }
-      await modelUsage
-        .locator(".recharts-sector")
-        .first()
-        .dispatchEvent("click")
-      await check24hMetrics()
-      assert(
-        await modelUsage
-          .locator(".recharts-sector")
-          .evaluateAll((items) =>
-            items.every((item) => getComputedStyle(item).fillOpacity === "1")
-          )
+      assert.deepEqual(
+        apiRequests.filter((p) => p.includes("/statistics/")).sort(),
+        ["/api/admin/v1/statistics/groups", overviewPath].sort()
       )
       await page.evaluate(() => document.fonts.ready)
-      assert(
+      assert.ok(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth
-        ),
-        "page must not overflow horizontally"
-      )
-      assert.deepEqual(errors, [])
-      assert.deepEqual(
-        apiRequests.filter((path) => path.includes("/statistics/")),
-        [overviewPath]
+        )
       )
       assert.equal(
         await page.evaluate(() =>
@@ -701,55 +479,26 @@ try {
         ),
         theme === "dark"
       )
-      await page.screenshot({
-        path: `/tmp/monkeyai-task-analysis-${width}-${theme}.png`,
-        fullPage: true,
-      })
       mode = "empty"
       await page.reload()
-      for (const name of [
-        "会话总量",
-        "新建会话",
-        "活跃会话",
-        "消息总数",
-        "新建消息",
-      ])
-        await page
-          .getByRole("group", { name, exact: true })
-          .getByText("0", { exact: true })
-          .waitFor()
-      for (const name of [
+      await checkTotals(emptyOverview)
+      await checkWindow(1, emptyOverview)
+      for (const label of [
         "平均耗时",
         "P10 耗时",
         "P90 耗时",
         ...messageMetricLabels,
       ])
-        assert.equal(await readMetric(name), "—")
+        assert.equal(await readMetric(label), "—")
+      assert.equal(await segments.count(), 0)
       assert.equal(
-        await page
-          .locator('[data-slot="model-usage-legend"] [data-model-id]')
-          .count(),
-        0
-      )
-      assert.equal(
-        await page
-          .locator('[data-slot="conversation-outcome-bar"] [data-outcome]')
-          .count(),
+        await region("消息结果").locator("[data-segment]").count(),
         0
       )
       mode = "server"
       await page.reload()
-      for (const [name, value] of [
-        ["会话总量", "100"],
-        ["新建会话", "2"],
-        ["活跃会话", "10"],
-        ["消息总数", "1,000"],
-        ["新建消息", "25"],
-      ])
-        await page
-          .getByRole("group", { name, exact: true })
-          .getByText(value, { exact: true })
-          .waitFor()
+      await checkTotals(serverOverview)
+      await checkWindow(1, serverOverview)
       for (const [name, value] of [
         ["平均耗时", "0 秒"],
         ["P10 耗时", "0 秒"],
@@ -759,43 +508,38 @@ try {
         ["P90 消息数", "4"],
       ])
         assert.equal(await readMetric(name), value)
-      const unknown = page.locator(
-        '[data-slot="model-usage-legend"] [data-model-id="unknown"]'
-      )
+      assert.equal(await segments.getAttribute("data-segment"), "unknown")
+      assert.equal(await segments.getAttribute("data-count"), "25")
       assert.equal(
-        await unknown.getAttribute("title"),
-        "25 条消息使用了 未知模型"
+        await region("消息结果")
+          .locator("[data-segment]")
+          .getAttribute("data-count"),
+        "25"
       )
-      assert.equal(await unknown.locator("span").last().innerText(), "25")
-      assert.equal(await modelUsage.locator("p").innerText(), "25")
       mode = "error"
       await page.reload()
-      await page
-        .getByText("会话分析加载失败，请重试。", { exact: true })
-        .waitFor()
-      assert.equal(
-        await page
-          .getByRole("group", { name: "会话总量", exact: true })
-          .count(),
-        0
-      )
-      const requestsBeforeRetry = apiRequests.filter(
-        (path) => path === overviewPath
-      ).length
+      const error = page
+        .getByRole("alert")
+        .filter({ hasText: "测试统计暂不可用" })
+        .filter({ has: page.getByRole("button", { name: "重试" }) })
+      await error.waitFor()
+      assert.equal(await card("累计会话").count(), 0)
+      assert.equal(await region("消息结果").count(), 0)
+      const before = apiRequests.filter((p) => p === overviewPath).length
       mode = "success"
-      await page.getByRole("button", { name: "重试", exact: true }).click()
-      await page
-        .getByRole("group", { name: "会话总量", exact: true })
-        .getByText(number.format(overview.total_tasks), { exact: true })
-        .waitFor()
+      await error.getByRole("button", { name: "重试" }).click()
+      await checkTotals(apiOverview)
+      await checkWindow(1, apiOverview)
       await check24hMetrics()
       assert.equal(
-        apiRequests.filter((path) => path === overviewPath).length,
-        requestsBeforeRetry + 1
+        apiRequests.filter((p) => p === overviewPath).length,
+        before + 1
       )
       assert.deepEqual(errors, [])
       console.log(
-        `PASS ${width} ${theme}: coherent API metrics, model outcomes/durations, equal height conversation/model row, 24h model donut, four legend entries, grouped other models, display only with no click filtering, tooltips, 24h per-session message counts and percentiles below duration cards, single overview API, loading/empty/unknown/error/retry states`
+        width,
+        theme,
+        "会话共享快照、时间窗口、分位数、消息与模型分布、空状态和整页重试通过"
       )
     } finally {
       releaseOverview()

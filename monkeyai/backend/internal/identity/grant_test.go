@@ -29,6 +29,8 @@ func TestAuthorizationScopes(t *testing.T) {
 		valid         bool
 	}{
 		{"monkeyai-desktop", "device:bind device:publish session:report", true},
+		{RuntimeClientID, runtimeTokenScope, true},
+		{RuntimeClientID, "session:report environment:read", false},
 		{"monkeyai-mobile", "device:connect session:read files:read", true},
 		{"monkeyai-mobile", "device:publish", false},
 		{"monkeyai-desktop", "admin:write", false},

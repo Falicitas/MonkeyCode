@@ -11,6 +11,40 @@ import (
 
 const membersOverviewPath = "/statistics/session-reporting/members/overview"
 
+func TestPreviousOverviewActivity(t *testing.T) {
+	s, user, _ := fixture(t)
+	now := s.now()
+	sid := resource.ID()
+	conversationSession(t, s, user, sid, "上期会话", now.AddDate(0, 0, -60))
+	exec(t, s, "UPDATE users SET created_at=$2 WHERE id=$1", user, now.AddDate(0, 0, -31))
+	for i, at := range []time.Time{now.AddDate(0, 0, -31), now.AddDate(0, 0, -30).Add(-time.Second), now.AddDate(0, 0, -30)} {
+		conversationTurn(t, s, sid, i+1, at, "complete", nil, 0, 0)
+	}
+	prior := request(t, s, membersOverviewPath+"?days=30", 200)["previous_activity"].(map[string]any)
+	number(t, prior, "active_members", 1)
+	number(t, prior, "new_members", 1)
+	number(t, prior, "active_sessions", 1)
+	number(t, prior, "messages", 2)
+}
+
+func TestPreviousActivityWithoutTurns(t *testing.T) {
+	s, user, _ := fixture(t)
+	now := s.now()
+	sid := resource.ID()
+	conversationSession(t, s, user, sid, "历史会话", now.AddDate(0, 0, -31))
+	conversationTurn(t, s, sid, 1, now.Add(-time.Hour), "complete", nil, 0, 0)
+	previous := request(t, s, sessionOverviewPath+"?block=activity", 200)["previous_activity"].(map[string]any)
+	for _, days := range []string{"1", "7", "30", "90"} {
+		prior := request(t, s, membersOverviewPath+"?block=activity&days="+days, 200)["previous_activity"].(map[string]any)
+		baseline, _ := previous[days].(map[string]any)
+		for _, key := range []string{"active_sessions", "messages"} {
+			if prior[key] != baseline[key] {
+				t.Errorf("%s 天 %s 上期不一致：概览 %v，会话 %v", days, key, prior[key], baseline[key])
+			}
+		}
+	}
+}
+
 func TestMembersOverviewRejectsQueries(t *testing.T) {
 	for _, query := range []string{"range=7d", "timezone=UTC", "limit=20", "unknown="} {
 		t.Run(query, func(t *testing.T) {

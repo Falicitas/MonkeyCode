@@ -1,17 +1,16 @@
 import {
-  ChartBarLineIcon,
-  Coins01Icon,
-  Share01Icon,
+  ChartColumnIcon,
+  CoinsIcon,
+  Share2Icon,
   ShieldCheckIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 const features = [
-  { key: "sharing", icon: Share01Icon },
-  { key: "billing", icon: Coins01Icon },
+  { key: "sharing", icon: Share2Icon },
+  { key: "billing", icon: CoinsIcon },
   { key: "governance", icon: ShieldCheckIcon },
-  { key: "statistics", icon: ChartBarLineIcon },
+  { key: "statistics", icon: ChartColumnIcon },
 ] as const
 
 export function EnterpriseFeatures() {
@@ -41,12 +40,7 @@ export function EnterpriseFeatures() {
               className="flex gap-4 rounded-2xl border bg-background p-5"
             >
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted">
-                <HugeiconsIcon
-                  icon={feature.icon}
-                  className="size-5"
-                  strokeWidth={1.8}
-                  aria-hidden="true"
-                />
+                <feature.icon className="size-5" strokeWidth={1.8} aria-hidden="true" />
               </span>
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold">

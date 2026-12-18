@@ -1,6 +1,5 @@
 import { useState } from "react"
-import { UnfoldMoreIcon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ChevronsUpDownIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -13,7 +12,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import type { SkillTag } from "@/lib/skill-tags"
+import { filterSkillTags, type SkillTag } from "@/lib/skill-tags"
 import { cn } from "@/lib/utils"
 
 export function SkillTagSelect({
@@ -39,12 +38,7 @@ export function SkillTagSelect({
     .filter((tag) => value.includes(tag.id))
     .map((tag) => tag.name)
     .join(", ")
-  const normalizedQuery = searchQuery.trim().toLocaleLowerCase()
-  const filteredOptions = normalizedQuery
-    ? options.filter((tag) =>
-        tag.name.toLocaleLowerCase().includes(normalizedQuery)
-      )
-    : options
+  const filteredOptions = filterSkillTags(options, searchQuery)
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -79,7 +73,7 @@ export function SkillTagSelect({
         >
           {summary || placeholder}
         </span>
-        <HugeiconsIcon icon={UnfoldMoreIcon} data-icon="inline-end" />
+        <ChevronsUpDownIcon data-icon="inline-end" />
       </PopoverTrigger>
       <PopoverContent
         align="start"

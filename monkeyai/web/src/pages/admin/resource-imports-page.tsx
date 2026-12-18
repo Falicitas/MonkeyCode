@@ -1,3 +1,4 @@
+import { SettingsTableArea } from "@/components/settings-layout"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import communityQRCode from "@/assets/wecom-community-qr.png"
@@ -12,8 +13,14 @@ import { TableLoading } from "@/components/table-loading"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 
 const base = "/api/admin/v1/resource-imports"
@@ -94,7 +101,7 @@ export function ResourceImportsPage() {
               <DialogTrigger render={<Button type="button" />}>
                 {t("importUi.getPackage")}
               </DialogTrigger>
-              <DialogContent closeLabel={t("common.close")} className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-sm">
+              <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-sm">
                 <DialogHeader className="pe-8">
                   <DialogTitle>{t("importUi.getPackage")}</DialogTitle>
                   <DialogDescription>{t("importUi.communityHint")}</DialogDescription>
@@ -114,13 +121,13 @@ export function ResourceImportsPage() {
             </div>
           </div>
           {historyError && <div role="alert" className="mx-[var(--card-spacing)] flex items-center justify-between gap-4 rounded-lg border border-destructive/30 p-4 text-sm text-destructive"><span>{translateMessage(t, historyError)}</span><Button size="sm" variant="outline" onClick={() => setRefresh((value) => value + 1)}>{t("statistics.retry")}</Button></div>}
-          <ScrollArea horizontal className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible">
+          <SettingsTableArea className="border-0">
             <Table aria-busy={historyLoading} className={`${!history?.items.length ? "h-full " : ""}[&_th:first-child]:ps-[var(--card-spacing)] [&_td:first-child]:ps-[var(--card-spacing)] [&_th:last-child]:pe-[var(--card-spacing)] [&_td:last-child]:pe-[var(--card-spacing)]`}>
               <TableHeader className="sticky top-0 z-10"><TableRow>{["importUi.importTime", "importUi.version", "importUi.status", "importUi.contents"].map((column) => <TableHead key={column}>{t(column)}</TableHead>)}</TableRow></TableHeader>
               <TableBody className={!history?.items.length ? "h-full" : undefined}>{history?.items.map((batch) => <TableRow key={batch.id}>
                 <TableCell className="whitespace-nowrap text-muted-foreground">{dateFormat.format(new Date(batch.created_at))}</TableCell>
                 <TableCell>{batch.client_release?.version ?? (batch.version > 0 ? batch.version : batch.section_results?.knowledge ? t("importUi.knowledge") : t("importUi.design"))}</TableCell>
-                <TableCell><Badge variant={batch.status === "succeeded" ? "successOutline" : "destructiveOutline"}>{t(batch.status === "succeeded" ? "importUi.succeeded" : batch.status === "partial" ? "importUi.partial" : "conversationUi.failed")}</Badge></TableCell>
+                <TableCell><Badge variant={batch.status === "succeeded" ? "default" : "destructive"}>{t(batch.status === "succeeded" ? "importUi.succeeded" : batch.status === "partial" ? "importUi.partial" : "conversationUi.failed")}</Badge></TableCell>
                 <TableCell className="text-muted-foreground">{batch.client_release ? [t("distributionUi.package"), batch.publisher, ...batch.client_release.targets].join(" · ") : counts
                   .filter(([key]) => (batch.result_counts[key] ?? 0) !== 0)
                   .map(([key, label]) => `${t(label)} ${batch.result_counts[key]}`)
@@ -133,7 +140,7 @@ export function ResourceImportsPage() {
                 </TableRow>}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </SettingsTableArea>
           <TablePagination page={active + 1} pageSize={pageSize} itemCount={history?.items.length ?? 0} loading={historyLoading} error={Boolean(historyError)} hasNext={Boolean(history?.next_cursor)}
             onPageSizeChange={(size) => { setPageSize(size); setCursors([undefined]); setActive(0) }}
             onPrevious={() => setActive((value) => Math.max(0, value - 1))}

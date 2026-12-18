@@ -1,5 +1,4 @@
-import { CpuIcon, RamMemoryIcon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { CpuIcon, MemoryStickIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { ResourceMeter } from "./resource-meter"
 import { GiB, MiB, type Environment } from "@/lib/environments"
@@ -34,7 +33,7 @@ export function EnvironmentUsage({
           total: `${cores} CPU`,
         },
         {
-          icon: RamMemoryIcon,
+          icon: MemoryStickIcon,
           label: t("pages.engineHosts.memory"),
           value: usage?.memory_bytes,
           limit: memory,
@@ -54,11 +53,7 @@ export function EnvironmentUsage({
           }
         >
           <p className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <HugeiconsIcon
-              icon={item.icon}
-              className="size-4"
-              aria-hidden="true"
-            />
+            <item.icon className="size-4" aria-hidden="true" />
             {!compact && item.label}
           </p>
           {compact ? (

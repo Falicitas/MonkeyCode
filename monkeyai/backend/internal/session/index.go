@@ -29,7 +29,7 @@ func (s *Service) WithRuntimeStatus(runtime RuntimeStatus) *Service { s.runtime 
 
 func (s *Service) indexPolicy(ctx context.Context) (bool, bool, error) {
 	if s.settings == nil {
-		return false, false, nil
+		return true, false, nil
 	}
 	data, err := s.settings.GetValue(ctx, "session_reporting")
 	if err != nil {

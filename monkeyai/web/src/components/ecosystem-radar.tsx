@@ -1,26 +1,25 @@
 import type { PointerEvent } from "react"
 
 import {
-  Atom02Icon,
-  BookOpen02Icon,
-  BubbleChatSparkIcon,
+  AtomIcon,
+  BookOpenIcon,
   CloudIcon,
-  Database01Icon,
-  FlowConnectionIcon,
-  Plug01Icon,
-  SourceCodeCircleIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  CodeXmlIcon,
+  DatabaseIcon,
+  MessageCircleMoreIcon,
+  PlugIcon,
+  WorkflowIcon,
+} from "lucide-react"
 
 const ecosystemNodes = [
-  { icon: Atom02Icon, x: 50, y: 7, delay: "-1.5s" },
+  { icon: AtomIcon, x: 50, y: 7, delay: "-1.5s" },
   { icon: CloudIcon, x: 79, y: 20, delay: "-3.8s" },
-  { icon: Plug01Icon, x: 92, y: 49, delay: "-2.6s" },
-  { icon: SourceCodeCircleIcon, x: 80, y: 79, delay: "-4.9s" },
-  { icon: FlowConnectionIcon, x: 50, y: 92, delay: "-0.8s" },
-  { icon: BubbleChatSparkIcon, x: 20, y: 80, delay: "-3.1s" },
-  { icon: Database01Icon, x: 8, y: 50, delay: "-5.4s" },
-  { icon: BookOpen02Icon, x: 21, y: 20, delay: "-2.1s" },
+  { icon: PlugIcon, x: 92, y: 49, delay: "-2.6s" },
+  { icon: CodeXmlIcon, x: 80, y: 79, delay: "-4.9s" },
+  { icon: WorkflowIcon, x: 50, y: 92, delay: "-0.8s" },
+  { icon: MessageCircleMoreIcon, x: 20, y: 80, delay: "-3.1s" },
+  { icon: DatabaseIcon, x: 8, y: 50, delay: "-5.4s" },
+  { icon: BookOpenIcon, x: 21, y: 20, delay: "-2.1s" },
 ]
 
 export function EcosystemRadar() {
@@ -82,11 +81,7 @@ export function EcosystemRadar() {
                   className="ecosystem-node relative flex size-11 items-center justify-center rounded-2xl border border-border/70 bg-card/80 text-foreground shadow-sm backdrop-blur-md"
                   style={{ animationDelay: node.delay }}
                 >
-                  <HugeiconsIcon
-                    icon={node.icon}
-                    className="size-5"
-                    strokeWidth={1.6}
-                  />
+                  <node.icon className="size-5" strokeWidth={1.6} />
                   <span
                     className="ecosystem-node-signal absolute -end-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-primary"
                     style={{ animationDelay: `${index * -0.35}s` }}
@@ -106,11 +101,7 @@ export function EcosystemRadar() {
           <span className="absolute bottom-2.5 left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-primary/60" />
           <span className="absolute top-1/2 left-2.5 size-1.5 -translate-y-1/2 rounded-full bg-primary/60" />
           <div className="ecosystem-core relative flex size-12 items-center justify-center rounded-2xl border border-primary/25 bg-card text-primary shadow-sm">
-            <HugeiconsIcon
-              icon={FlowConnectionIcon}
-              className="size-6"
-              strokeWidth={1.7}
-            />
+            <WorkflowIcon className="size-6" strokeWidth={1.7} />
             <span className="ecosystem-core-pulse absolute inset-0 rounded-2xl border border-primary/40" />
           </div>
         </div>

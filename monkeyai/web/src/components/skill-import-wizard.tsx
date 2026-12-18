@@ -1,7 +1,6 @@
 import { useSubjects } from "@/lib/resources"
 import { useRef, useState, type ChangeEvent } from "react"
-import { Upload04Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { UploadIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { useAppToast } from "@/components/animated-toast-provider"
@@ -316,10 +315,7 @@ export function SkillImportWizard({
                     variant="outline"
                     onClick={() => archiveInputRef.current?.click()}
                   >
-                    <HugeiconsIcon
-                      data-icon="inline-start"
-                      icon={Upload04Icon}
-                    />
+                    <UploadIcon data-icon="inline-start" />
                     <span className="min-w-0 truncate">
                       {sourceName || t("pages.skills.batchImport.sourceStep")}
                     </span>

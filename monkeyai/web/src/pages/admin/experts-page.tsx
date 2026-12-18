@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { api } from "@/lib/api"
 import { requestErrorToast } from "@/lib/request-error-toast"
 import {
@@ -23,17 +24,16 @@ import { useResourceList } from "@/hooks/use-resource-list"
 import { useResourceBatch } from "@/hooks/use-resource-batch"
 import { ResourceBatchActions } from "@/components/resource-batch-actions"
 import {
+  ChevronsUpDownIcon,
+  CopyIcon,
+  EllipsisIcon,
   GraduationCapIcon,
-  Copy01Icon,
-  Delete02Icon,
-  Edit02Icon,
-  MoreHorizontalIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
-  PlusSignIcon,
-  UnfoldMoreIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { AuthorizationSelect } from "@/components/authorization-select"
@@ -83,7 +83,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Popover,
@@ -256,7 +256,7 @@ function ExpertAssociationSelect({
             ? t("pages.experts.selectedCount", { count: value.length })
             : t("pages.experts.selectAssociation", { resource: label })}
         </span>
-        <HugeiconsIcon icon={UnfoldMoreIcon} data-icon="inline-end" />
+        <ChevronsUpDownIcon data-icon="inline-end" />
       </PopoverTrigger>
       <PopoverContent
         align="start"
@@ -587,7 +587,7 @@ export function ExpertsPage() {
               disabled={remote.pending}
               onClick={openCreateDialog}
             >
-              <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+              <PlusIcon data-icon="inline-start" />
               {t("pages.experts.createExpert")}
             </Button>
           </div>
@@ -618,11 +618,7 @@ export function ExpertsPage() {
                       }
                     >
                       {expert.ownership === "system" ? (
-                        <HugeiconsIcon
-                          className="size-6"
-                          icon={GraduationCapIcon}
-                          strokeWidth={2}
-                        />
+                        <GraduationCapIcon className="size-6" />
                       ) : (
                         getCreatorInitial(expert.owner)
                       )}
@@ -667,10 +663,7 @@ export function ExpertsPage() {
                           />
                         }
                       >
-                        <HugeiconsIcon
-                          icon={MoreHorizontalIcon}
-                          strokeWidth={2}
-                        />
+                        <EllipsisIcon />
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         {expert.ownership === "system" && (
@@ -682,10 +675,7 @@ export function ExpertsPage() {
                                   setExpertEnabled(expert.id, true)
                                 }
                               >
-                                <HugeiconsIcon
-                                  icon={PlayIcon}
-                                  strokeWidth={2}
-                                />
+                                <PlayIcon />
                                 {t("pages.experts.enable")}
                               </DropdownMenuItem>
                               <DropdownMenuItem
@@ -694,29 +684,20 @@ export function ExpertsPage() {
                                   setExpertEnabled(expert.id, false)
                                 }
                               >
-                                <HugeiconsIcon
-                                  icon={PauseIcon}
-                                  strokeWidth={2}
-                                />
+                                <PauseIcon />
                                 {t("pages.experts.disable")}
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 onClick={() => openEditDialog(expert)}
                               >
-                                <HugeiconsIcon
-                                  icon={Edit02Icon}
-                                  strokeWidth={2}
-                                />
+                                <PencilIcon />
                                 {t("pages.experts.edit")}
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 hidden={expert.origin === "package"}
                                 onClick={() => duplicateExpert(expert)}
                               >
-                                <HugeiconsIcon
-                                  icon={Copy01Icon}
-                                  strokeWidth={2}
-                                />
+                                <CopyIcon />
                                 {t("pages.experts.duplicate")}
                               </DropdownMenuItem>
                             </DropdownMenuGroup>
@@ -729,10 +710,7 @@ export function ExpertsPage() {
                             disabled={expert.origin === "package"}
                             onClick={() => setPendingDeletion(expert)}
                           >
-                            <HugeiconsIcon
-                              icon={Delete02Icon}
-                              strokeWidth={2}
-                            />
+                            <Trash2Icon />
                             {t("pages.experts.delete")}
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
@@ -816,8 +794,8 @@ export function ExpertsPage() {
         }}
       >
         <DialogContent
-          className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden sm:max-w-xl"
-          closeLabel={t("common.close")}
+          data-form-layout=""
+          className="sm:max-w-xl"
           aria-describedby={
             importedExpert ? "imported-expert-readonly" : undefined
           }
@@ -834,7 +812,7 @@ export function ExpertsPage() {
             className="flex min-h-0 flex-1 flex-col gap-6"
             onSubmit={saveExpert}
           >
-            <FieldGroup className="-mx-1 max-h-[calc(100vh-12rem)] min-h-0 w-[calc(100%+0.5rem)] flex-1 gap-4 overflow-y-auto px-1">
+            <DialogFormBody>
               <div
                 data-expert-basics=""
                 data-resource-basics=""
@@ -845,30 +823,34 @@ export function ExpertsPage() {
                     <FieldLabel htmlFor="expert-name">
                       {t("pages.experts.name")}
                     </FieldLabel>
-                    <Input
-                      id="expert-name"
-                      className="sm:mb-1"
-                      value={form.name}
-                      onChange={(event) =>
-                        updateForm("name", event.target.value)
-                      }
-                      placeholder={t("pages.experts.namePlaceholder")}
-                      required
-                    />
+                    <ValidatedControl>
+                      <Input
+                        id="expert-name"
+                        className="sm:mb-1"
+                        value={form.name}
+                        onChange={(event) =>
+                          updateForm("name", event.target.value)
+                        }
+                        placeholder={t("pages.experts.namePlaceholder")}
+                        required
+                      />
+                    </ValidatedControl>
                   </Field>
                   <Field className="contents">
                     <FieldLabel htmlFor="expert-description">
                       {t("pages.experts.expertDescription")}
                     </FieldLabel>
-                    <Input
-                      id="expert-description"
-                      value={form.description}
-                      onChange={(event) =>
-                        updateForm("description", event.target.value)
-                      }
-                      placeholder={t("pages.experts.descriptionPlaceholder")}
-                      required={!importedExpert}
-                    />
+                    <ValidatedControl>
+                      <Input
+                        id="expert-description"
+                        value={form.description}
+                        onChange={(event) =>
+                          updateForm("description", event.target.value)
+                        }
+                        placeholder={t("pages.experts.descriptionPlaceholder")}
+                        required={!importedExpert}
+                      />
+                    </ValidatedControl>
                   </Field>
                 </fieldset>
                 <ExpertAvatarField
@@ -887,16 +869,18 @@ export function ExpertsPage() {
                   <FieldLabel htmlFor="expert-prompt">
                     {t("pages.experts.prompt")}
                   </FieldLabel>
-                  <Textarea
-                    id="expert-prompt"
-                    className="max-h-32 min-h-24 resize-y overflow-y-auto"
-                    value={form.prompt}
-                    onChange={(event) =>
-                      updateForm("prompt", event.target.value)
-                    }
-                    placeholder={t("pages.experts.promptPlaceholder")}
-                    required
-                  />
+                  <ValidatedControl>
+                    <Textarea
+                      id="expert-prompt"
+                      className="max-h-32 min-h-24 resize-y overflow-y-auto"
+                      value={form.prompt}
+                      onChange={(event) =>
+                        updateForm("prompt", event.target.value)
+                      }
+                      placeholder={t("pages.experts.promptPlaceholder")}
+                      required
+                    />
+                  </ValidatedControl>
                 </Field>
                 <div className="grid min-w-0 grid-cols-2 gap-4">
                   {ASSOCIATION_SECTIONS.map(({ key, labelKey }) => (
@@ -1005,7 +989,7 @@ export function ExpertsPage() {
                   )}
                 </Field>
               </div>
-            </FieldGroup>
+            </DialogFormBody>
             <ResourceNotice
               error={remote.error || subjects.error}
               loading={false}

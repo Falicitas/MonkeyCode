@@ -476,6 +476,15 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 	return i, err
 }
 
+const deleteDirectoryConfig = `-- name: DeleteDirectoryConfig :exec
+UPDATE ldap_connections SET enabled=false, config='{}', secret=NULL, id=gen_random_uuid(), revision=revision+1
+`
+
+func (q *Queries) DeleteDirectoryConfig(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteDirectoryConfig)
+	return err
+}
+
 const deleteEmailCode = `-- name: DeleteEmailCode :exec
 DELETE FROM email_codes WHERE email = $1 AND purpose = $2
 `
@@ -487,6 +496,15 @@ type DeleteEmailCodeParams struct {
 
 func (q *Queries) DeleteEmailCode(ctx context.Context, arg DeleteEmailCodeParams) error {
 	_, err := q.db.Exec(ctx, deleteEmailCode, arg.Email, arg.Purpose)
+	return err
+}
+
+const disableDirectory = `-- name: DisableDirectory :exec
+UPDATE ldap_connections SET enabled=false, revision=revision+1
+`
+
+func (q *Queries) DisableDirectory(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, disableDirectory)
 	return err
 }
 
@@ -1514,6 +1532,21 @@ func (q *Queries) ResetUserPassword(ctx context.Context, arg ResetUserPasswordPa
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const retireOtherDirectoryIdentities = `-- name: RetireOtherDirectoryIdentities :exec
+UPDATE user_identities SET deleted_at=now(), updated_at=now()
+WHERE user_id=$1::uuid AND provider='ldap' AND issuer<>$2::text AND deleted_at IS NULL
+`
+
+type RetireOtherDirectoryIdentitiesParams struct {
+	UserID string
+	Issuer string
+}
+
+func (q *Queries) RetireOtherDirectoryIdentities(ctx context.Context, arg RetireOtherDirectoryIdentitiesParams) error {
+	_, err := q.db.Exec(ctx, retireOtherDirectoryIdentities, arg.UserID, arg.Issuer)
+	return err
 }
 
 const revokeBrowserSession = `-- name: RevokeBrowserSession :execresult

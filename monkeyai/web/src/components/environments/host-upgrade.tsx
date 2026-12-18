@@ -301,7 +301,6 @@ export function HostUpgrade({
         >
           <DialogContent
             className="max-h-[85vh] overflow-y-auto sm:max-w-lg"
-            closeLabel={text("cancel")}
           >
             <DialogHeader>
               <DialogTitle>{text("manualUpgrade")}</DialogTitle>
@@ -378,7 +377,6 @@ export function HostUpgrade({
       >
         <DialogContent
           className="max-h-[85vh] overflow-y-auto sm:max-w-lg"
-          closeLabel={text("cancel")}
         >
           <DialogHeader>
             <DialogTitle>{text("upgradeEngine")}</DialogTitle>

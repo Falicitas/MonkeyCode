@@ -258,6 +258,20 @@ try {
   }
   await page.goto("http://admin.test/admin/billing/settings")
   await exists(row(0))
+  const quotaButtons = [
+    page.getByRole("button", { name: /^性能测试团队/ }),
+    page.locator(row(0)).getByRole("button"),
+  ]
+  for (const button of quotaButtons) {
+    await page.mouse.move(0, 0)
+    const background = () => button.evaluate((node) => getComputedStyle(node).backgroundColor)
+    assert.equal(await background(), "rgba(0, 0, 0, 0)")
+    await button.hover()
+    await button.evaluate(async (node) => {
+      await Promise.all(node.getAnimations().map((animation) => animation.finished))
+    })
+    assert.equal(await background(), "rgba(0, 0, 0, 0)")
+  }
   const initial = await bounded()
   assert.equal(await page.getAttribute(row(0), "aria-setsize"), String(size))
   await scroll(true)
@@ -363,13 +377,13 @@ try {
         inputWidth: input.width,
         selectWidth: select.width,
         sameLine: Math.abs(input.y - select.y) < 1,
-        overlap: rows.some(
+        unevenSpacing: rows.some(
           (node, index) =>
             index &&
             Number(node.dataset.index) ===
               Number(rows[index - 1].dataset.index) + 1 &&
-            node.getBoundingClientRect().top <
-              rows[index - 1].getBoundingClientRect().bottom + 6
+            Math.abs(node.getBoundingClientRect().top -
+              rows[index - 1].getBoundingClientRect().bottom) > 1
         ),
       }
     })
@@ -387,7 +401,7 @@ try {
         layout.sameLine,
       JSON.stringify(layout)
     )
-    assert.equal(layout.overlap, false, JSON.stringify(layout))
+    assert.equal(layout.unevenSpacing, false, JSON.stringify(layout))
     await scroll(true)
     await exists(row(size - 1))
     await bounded()

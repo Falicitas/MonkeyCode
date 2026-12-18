@@ -60,8 +60,16 @@ type turnBatchInput struct {
 	FactsVersion      *int32          `json:"facts_version"`
 	Snapshots         []snapshotInput `json:"snapshots"`
 	ResourceSnapshots []snapshotInput `json:"resource_snapshots"`
-	Turns             []turnInput     `json:"turns"`
-	FinishedTurns     []turnInput     `json:"finished_turns"`
+	Turns             []reportedTurn  `json:"turns"`
+	FinishedTurns     []reportedTurn  `json:"finished_turns"`
+}
+
+// 旧服务端忽略这些字段，读到轮次摘要版本之前不要求它们符合新版格式。
+type reportedTurn struct {
+	turnInput
+	RawCoverage      json.RawMessage `json:"snapshot_covered_types"`
+	RawUsageCoverage json.RawMessage `json:"usage_covered_types"`
+	RawUsage         json.RawMessage `json:"resource_usage"`
 }
 
 type snapshotInput struct {
@@ -86,6 +94,10 @@ type snapshotItem struct {
 }
 
 type turnInput struct {
+	UsageCoverage         []string          `json:"usage_covered_types,omitempty"`
+	ResourceUsage         []turnResource    `json:"resource_usage,omitempty"`
+	ExpertID              json.RawMessage   `json:"expert_id,omitempty"`
+	CoveredTypes          []string          `json:"snapshot_covered_types,omitempty"`
 	TurnIndex             int32             `json:"turn_index"`
 	FactsVersion          *int32            `json:"facts_version"`
 	InputSeq              int64             `json:"input_seq"`

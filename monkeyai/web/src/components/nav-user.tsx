@@ -23,12 +23,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
-import { HugeiconsIcon } from "@hugeicons/react"
-import {
-  CheckmarkBadgeIcon,
-  LogoutIcon,
-  UnfoldMoreIcon,
-} from "@hugeicons/core-free-icons"
+import { BadgeCheckIcon, ChevronsUpDownIcon, LogOutIcon } from "lucide-react"
 
 export function NavUser({
   user,
@@ -60,11 +55,7 @@ export function NavUser({
                 <span className="truncate font-medium">{user.name}</span>
                 <span className="truncate text-xs">{user.email}</span>
               </div>
-              <HugeiconsIcon
-                icon={UnfoldMoreIcon}
-                strokeWidth={2}
-                className="ms-auto"
-              />
+              <ChevronsUpDownIcon className="ms-auto" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               className="min-w-56 rounded-lg"
@@ -88,14 +79,14 @@ export function NavUser({
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
-                  <HugeiconsIcon icon={CheckmarkBadgeIcon} strokeWidth={2} />
+                  <BadgeCheckIcon />
                   {t("navigation.accountSettings")}
                 </DropdownMenuItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuItem onClick={onLogout}>
-                  <HugeiconsIcon icon={LogoutIcon} strokeWidth={2} />
+                  <LogOutIcon />
                   {t("navigation.logout")}
                 </DropdownMenuItem>
               </DropdownMenuGroup>

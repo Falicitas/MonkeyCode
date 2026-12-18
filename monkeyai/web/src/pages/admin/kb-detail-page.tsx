@@ -1,32 +1,31 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { importKnowledgeFile, knowledgeFileAccept, type FileImport } from "@/lib/kb-file-import"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
 import {
-  AlertCircleIcon,
   BookOpenTextIcon,
-  ArrowDown01Icon,
-  ArrowRight01Icon,
-  CheckmarkCircle02Icon,
-  CheckmarkSquare02Icon,
-  Delete02Icon,
-  DragDropVerticalIcon,
-  Edit02Icon,
-  File01Icon,
-  Image01Icon,
-  Txt01Icon,
-  DocumentCodeIcon,
-  HtmlFile01Icon,
-  Svg01Icon,
-  Doc01Icon,
-  Xls01Icon,
-  Ppt01Icon,
-  Pdf01Icon,
-  Folder01Icon,
-  Loading03Icon,
-  MoreHorizontalIcon,
-  PlusSignIcon,
-  ViewIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CircleAlertIcon,
+  CircleCheckIcon,
+  EllipsisIcon,
+  EyeIcon,
+  FileCode2Icon,
+  FileCodeIcon,
+  FileIcon,
+  FileImageIcon,
+  FileSpreadsheetIcon,
+  FileTextIcon,
+  FolderIcon,
+  GripVerticalIcon,
+  ImageIcon,
+  LoaderCircleIcon,
+  RefreshCwIcon,
+  PencilIcon,
+  PlusIcon,
+  PresentationIcon,
+  SquareCheckIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { useNavigate, useParams } from "react-router-dom"
 
@@ -60,7 +59,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
@@ -486,7 +490,7 @@ export default function KbDetailPage() {
       <div className="flex shrink-0 items-start gap-4 rounded-xl border p-4">
         <Avatar size="lg">
           {selectedKb.avatar_path && <AvatarImage src={selectedKb.avatar_path} alt="" className="object-contain" />}
-          <AvatarFallback><HugeiconsIcon icon={BookOpenTextIcon} strokeWidth={2} /></AvatarFallback>
+          <AvatarFallback><BookOpenTextIcon /></AvatarFallback>
         </Avatar>
         <dl className="grid min-w-0 flex-1 grid-cols-4 gap-4 text-sm">
           <div className="min-w-0 space-y-1">
@@ -516,7 +520,7 @@ export default function KbDetailPage() {
         </dl>
         {selectedKb.ownership_type === "system" && (
           <Button type="button" variant="outline" className="shrink-0" onClick={openInfoDialog}>
-            <HugeiconsIcon icon={Edit02Icon} data-icon="inline-start" />
+            <PencilIcon data-icon="inline-start" />
             {t("pages.knowledgeBases.editInfo")}
           </Button>
         )}
@@ -534,11 +538,11 @@ export default function KbDetailPage() {
           {selectedKb.ownership_type === "system" && (
             <div className="flex shrink-0 gap-2">
               <Button type="button" variant="outline" onClick={() => batchSelecting ? exitBatch() : setBatchSelecting(true)}>
-                <HugeiconsIcon icon={CheckmarkSquare02Icon} data-icon="inline-start" />
+                <SquareCheckIcon data-icon="inline-start" />
                 {batchSelecting ? t("pages.knowledgeBases.batchExit") : t("pages.knowledgeBases.batch")}
               </Button>
               <Button type="button" variant="outline" onClick={() => setFolderDialogOpen(true)}>
-                <HugeiconsIcon icon={Folder01Icon} data-icon="inline-start" />
+                <FolderIcon data-icon="inline-start" />
                 {t("pages.knowledgeBases.addFolder")}
               </Button>
               <Button
@@ -549,7 +553,7 @@ export default function KbDetailPage() {
                   setDocumentDialogOpen(true)
                 }}
               >
-                <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+                <PlusIcon data-icon="inline-start" />
                 {t("pages.knowledgeBases.createDocument")}
               </Button>
             </div>
@@ -618,21 +622,35 @@ export default function KbDetailPage() {
       </Card>
 
       <Dialog open={infoDialogOpen} onOpenChange={(open) => { if (!infoSaving) setInfoDialogOpen(open) }}>
-        <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl" closeLabel={t("common.close")}>
+        <DialogContent data-form-layout="" className="sm:max-w-2xl">
           <form key={selectedKb.revision} className="flex min-w-0 flex-col gap-6" onSubmit={handleSubmitKbInfo}>
             <DialogHeader>
               <DialogTitle>{t("pages.knowledgeBases.editDialogTitle")}</DialogTitle>
               <DialogDescription>{t("pages.knowledgeBases.dialogDescription")}</DialogDescription>
             </DialogHeader>
-            <FieldGroup className="gap-4">
+            <DialogFormBody>
               <div data-resource-basics="" className="grid min-w-0 grid-cols-[minmax(0,1fr)_var(--resource-avatar-size,7.5rem)] items-start !gap-x-3 !gap-y-1 sm:!gap-x-4 sm:!gap-y-3">
                 <Field className="contents">
                   <FieldLabel htmlFor="kb-detail-name">{t("pages.knowledgeBases.name")}</FieldLabel>
-                  <Input id="kb-detail-name" name="name" defaultValue={selectedKb.name} required />
+                  <ValidatedControl>
+                    <Input
+                      id="kb-detail-name"
+                      name="name"
+                      defaultValue={selectedKb.name}
+                      required
+                    />
+                  </ValidatedControl>
                 </Field>
                 <Field className="contents">
                   <FieldLabel htmlFor="kb-detail-description">{t("pages.knowledgeBases.knowledgeDescription")}</FieldLabel>
-                  <Textarea id="kb-detail-description" name="description" defaultValue={selectedKb.description} required />
+                  <ValidatedControl>
+                    <Textarea
+                      id="kb-detail-description"
+                      name="description"
+                      defaultValue={selectedKb.description}
+                      required
+                    />
+                  </ValidatedControl>
                 </Field>
                 <ResourceAvatarField
                   id="kb-detail-avatar"
@@ -644,7 +662,7 @@ export default function KbDetailPage() {
                   onValueChange={setAvatarDraft}
                   disabled={infoSaving}
                   loading={infoSaving && !!avatarDraft}
-                  fallback={<HugeiconsIcon icon={BookOpenTextIcon} className="size-8" strokeWidth={2} />}
+                  fallback={<BookOpenTextIcon className="size-8" />}
                 />
               </div>
               <Field>
@@ -655,7 +673,7 @@ export default function KbDetailPage() {
                 <FieldLabel htmlFor="kb-detail-tags">{t("pages.knowledgeBases.tags")}</FieldLabel>
                 <SkillTagSelect id="kb-detail-tags" open={tagsOpen} options={availableTags} placeholder={t("pages.knowledgeBases.tagsPlaceholder")} value={selectedTagIds} onOpenChange={setTagsOpen} onValueChange={setSelectedTagIds} />
               </Field>
-            </FieldGroup>
+            </DialogFormBody>
             <DialogFooter>
               <DialogClose render={<Button type="button" variant="outline" />}>{t("pages.knowledgeBases.cancel")}</DialogClose>
               <Button type="submit" loading={infoSaving}>{t("pages.knowledgeBases.save")}</Button>
@@ -664,14 +682,16 @@ export default function KbDetailPage() {
         </DialogContent>
       </Dialog>
       <Dialog open={folderDialogOpen} onOpenChange={(open) => { if (!folderSaving) setFolderDialogOpen(open) }}>
-        <DialogContent closeLabel={t("common.close")}>
+        <DialogContent>
           <form className="flex min-w-0 flex-col gap-6" onSubmit={handleSubmitFolder}>
             <DialogHeader>
               <DialogTitle>{t("pages.knowledgeBases.addFolder")}</DialogTitle>
             </DialogHeader>
             <Field>
               <FieldLabel htmlFor="kb-folder-name">{t("pages.knowledgeBases.folderName")}</FieldLabel>
-              <Input id="kb-folder-name" name="title" required autoFocus />
+              <ValidatedControl>
+                <Input id="kb-folder-name" name="title" required autoFocus />
+              </ValidatedControl>
             </Field>
             <DialogFooter>
               <DialogClose render={<Button type="button" variant="outline" />}>{t("pages.knowledgeBases.cancel")}</DialogClose>
@@ -681,30 +701,56 @@ export default function KbDetailPage() {
         </DialogContent>
       </Dialog>
       <Dialog open={documentDialogOpen} onOpenChange={(open) => { if (!documentSaving) handleDocumentDialogOpenChange(open) }}>
-        <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl" closeLabel={t("common.close")}>
+        <DialogContent data-form-layout="" className="sm:max-w-2xl">
           <form className="flex min-w-0 flex-col gap-6" onSubmit={handleSubmitDocument}>
             <DialogHeader>
               <DialogTitle>{editingDocument ? t("pages.knowledgeBases.editContentTitle") : t("pages.knowledgeBases.addContentTitle")}</DialogTitle>
               <DialogDescription>{editingDocument ? t("pages.knowledgeBases.editContentDescription") : t("pages.knowledgeBases.addContentDescription")}</DialogDescription>
             </DialogHeader>
-            <Tabs value={documentMode} onValueChange={(value) => { if (!documentSaving) { setDocumentMode(value as KbDocumentSource) } }}>
-              {!editingDocument && <TabsList className="w-full"><TabsTrigger value="text">{t("pages.knowledgeBases.textContent")}</TabsTrigger><TabsTrigger value="file">{t("pages.knowledgeBases.fileContent")}</TabsTrigger></TabsList>}
-              <TabsContent value="text">
-                <FieldGroup className="gap-4">
-                  <Field><FieldLabel htmlFor="kb-document-title">{t("pages.knowledgeBases.contentTitle")}</FieldLabel><Input id="kb-document-title" name="title" defaultValue={editingDocument?.title} required /></Field>
-                  <Field><FieldLabel htmlFor="kb-document-body">{t("pages.knowledgeBases.textContent")}</FieldLabel><Textarea id="kb-document-body" name="body" defaultValue={editingDocument?.content} required /></Field>
-                </FieldGroup>
-              </TabsContent>
-              <TabsContent value="file"><FieldGroup><Field><FieldLabel htmlFor="kb-document-file">{t("pages.knowledgeBases.selectFile")}</FieldLabel><Input id="kb-document-file" name="file" type="file" multiple accept={knowledgeFileAccept} disabled={documentSaving || fileImports.length > 0} required={fileImports.length === 0} /><FieldDescription>{t("pages.knowledgeBases.importDescription")}</FieldDescription></Field>
+            <DialogFormBody>
+              <Tabs value={documentMode} onValueChange={(value) => { if (!documentSaving) { setDocumentMode(value as KbDocumentSource) } }}>
+                {!editingDocument && <TabsList className="w-full"><TabsTrigger value="text">{t("pages.knowledgeBases.textContent")}</TabsTrigger><TabsTrigger value="file">{t("pages.knowledgeBases.fileContent")}</TabsTrigger></TabsList>}
+                <TabsContent value="text">
+                  <FieldGroup className="gap-4">
+                    <Field>
+                      <FieldLabel htmlFor="kb-document-title">
+                        {t("pages.knowledgeBases.contentTitle")}
+                      </FieldLabel>
+                      <ValidatedControl>
+                        <Input
+                          id="kb-document-title"
+                          name="title"
+                          defaultValue={editingDocument?.title}
+                          required
+                        />
+                      </ValidatedControl>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="kb-document-body">
+                        {t("pages.knowledgeBases.textContent")}
+                      </FieldLabel>
+                      <ValidatedControl>
+                        <Textarea
+                          id="kb-document-body"
+                          name="body"
+                          defaultValue={editingDocument?.content}
+                          required
+                        />
+                      </ValidatedControl>
+                    </Field>
+                  </FieldGroup>
+                </TabsContent>
+                <TabsContent value="file"><FieldGroup><Field><FieldLabel htmlFor="kb-document-file">{t("pages.knowledgeBases.selectFile")}</FieldLabel><Input id="kb-document-file" name="file" type="file" multiple accept={knowledgeFileAccept} disabled={documentSaving || fileImports.length > 0} required={fileImports.length === 0} /><FieldDescription>{t("pages.knowledgeBases.importDescription")}</FieldDescription></Field>
 
-              </FieldGroup></TabsContent>
-            </Tabs>
-            {fileImports.length > 0 && <ul className="flex flex-col gap-2" aria-live="polite">
-              {fileImports.map((item, index) => <li key={index} className="flex flex-col gap-1 text-sm">
-                <span>{item.file.name} — {t(`pages.knowledgeBases.importStage_${item.stage}`)}</span>
-                {item.error && <span className="text-destructive">{item.error}</span>}
-              </li>)}
-            </ul>}
+                </FieldGroup></TabsContent>
+              </Tabs>
+              {fileImports.length > 0 && <ul className="flex flex-col gap-2" aria-live="polite">
+                {fileImports.map((item, index) => <li key={index} className="flex flex-col gap-1 text-sm">
+                  <span className="break-all">{item.file.name} — {t(`pages.knowledgeBases.importStage_${item.stage}`)}</span>
+                  {item.error && <span className="text-destructive">{item.error}</span>}
+                </li>)}
+              </ul>}
+            </DialogFormBody>
             <DialogFooter>
               {documentSaving && documentMode === "file" && <Button type="button" variant="outline" onClick={() => importController.current?.abort()}>{t("pages.knowledgeBases.importCancel")}</Button>}
               <DialogClose render={<Button type="button" variant="outline" disabled={documentSaving} />}>{t("pages.knowledgeBases.cancel")}</DialogClose>
@@ -782,10 +828,10 @@ function formatFileSize(size: number) {
 function LearningStatusBadge({ status }: { status: KbDocumentStatus }) {
   const { t } = useTranslation()
   const displayStatus = status === "pending" ? "learning" : status
-  const icon = displayStatus === "learned" ? CheckmarkCircle02Icon : displayStatus === "learning" ? Loading03Icon : AlertCircleIcon
+  const StatusIcon = displayStatus === "learned" ? CircleCheckIcon : displayStatus === "learning" ? LoaderCircleIcon : CircleAlertIcon
   return (
     <Badge variant={displayStatus === "learned" ? "default" : displayStatus === "learning" ? "secondary" : "destructive"}>
-      <HugeiconsIcon className={displayStatus === "learning" ? "animate-spin" : undefined} icon={icon} data-icon="inline-start" />
+      <StatusIcon data-icon="inline-start" aria-hidden="true" className={displayStatus === "learning" ? "animate-spin motion-reduce:animate-none" : undefined} />
       {t(`pages.knowledgeBases.statuses.${displayStatus}`)}
     </Badge>
   )
@@ -832,7 +878,7 @@ function FolderDestinationOptions({ documents, selectedIds, value, onChange, dep
       {documents.filter((item) => item.node_type === "folder" && !blocked(item)).map((item) => (
         <div key={item.id}>
           <Button type="button" variant={value === item.id ? "secondary" : "ghost"} className="w-full justify-start" style={{ paddingInlineStart: 12 + depth * 16 }} onClick={() => onChange(item.id)}>
-            <HugeiconsIcon icon={Folder01Icon} data-icon="inline-start" />
+            <FolderIcon data-icon="inline-start" />
             <span className="truncate">{item.title}</span>
           </Button>
           {item.children?.length ? <FolderDestinationOptions documents={item.children} selectedIds={selectedIds} value={value} onChange={onChange} depth={depth + 1} /> : null}
@@ -858,19 +904,19 @@ type DocumentTreeActions = {
   onRestudyDocument: (document: KbDocument) => void
   onDeleteDocument: (document: KbDocument) => void
 }
-const documentFileIcons: Record<string, typeof File01Icon> = {
-  txt: Txt01Icon,
-  md: DocumentCodeIcon,
-  html: HtmlFile01Icon,
-  svg: Svg01Icon,
-  docx: Doc01Icon,
-  xls: Xls01Icon,
-  xlsx: Xls01Icon,
-  csv: Xls01Icon,
-  pptx: Ppt01Icon,
-  pdf: Pdf01Icon,
-  jpg: Image01Icon,
-  png: Image01Icon,
+const documentFileIcons: Record<string, typeof FileIcon> = {
+  txt: FileTextIcon,
+  md: FileCodeIcon,
+  html: FileCode2Icon,
+  svg: FileImageIcon,
+  docx: FileTextIcon,
+  xls: FileSpreadsheetIcon,
+  xlsx: FileSpreadsheetIcon,
+  csv: FileSpreadsheetIcon,
+  pptx: PresentationIcon,
+  pdf: FileTextIcon,
+  jpg: ImageIcon,
+  png: ImageIcon,
 }
 
 const DocumentTreeContext = createContext<DocumentTreeActions | null>(null)
@@ -882,6 +928,7 @@ const DocumentTreeRow = ({
   ...props
 }: TreeItemComponentProps<DocumentTreeItem>) => {
   const actions = useContext(DocumentTreeContext)
+  const DocumentIcon = documentFileIcons[item.file_type ?? ""] ?? FileIcon
   if (!actions) throw new Error("DocumentTreeRow must be used inside DocumentTreeContext")
   const {
     selectedDocumentId,
@@ -956,7 +1003,7 @@ const DocumentTreeRow = ({
             aria-label={t("pages.knowledgeBases.dragDocument")}
             {...(canManage && !props.disableSorting ? handleProps : {})}
           >
-            <HugeiconsIcon icon={DragDropVerticalIcon} />
+            <GripVerticalIcon />
           </button>
           <div className="flex min-w-0 items-center gap-2" style={{ paddingInlineStart: props.depth * 24 }}>
           {batchSelecting && (
@@ -980,17 +1027,17 @@ const DocumentTreeRow = ({
                     props.onCollapse?.()
                   }}
                 >
-                  <HugeiconsIcon icon={collapsed ? ArrowRight01Icon : ArrowDown01Icon} />
+                  {collapsed ? <ChevronRightIcon /> : <ChevronDownIcon />}
                 </Button>
               ) : (
                 <span className="size-7 shrink-0" />
               )}
-              <HugeiconsIcon className="shrink-0 text-muted-foreground" icon={Folder01Icon} />
+              <FolderIcon className="shrink-0 text-muted-foreground" />
             </>
           ) : (
             <>
               <span className="size-7 shrink-0" />
-              <HugeiconsIcon className="shrink-0 text-muted-foreground" icon={documentFileIcons[item.file_type ?? ""] ?? File01Icon} />
+              <DocumentIcon className="shrink-0 text-muted-foreground" />
             </>
           )}
           <div className="min-w-0 flex-1">
@@ -1035,25 +1082,25 @@ const DocumentTreeRow = ({
           {(canManage || item.node_type !== "folder") && !renaming && (
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button type="button" size="icon-sm" variant="ghost" aria-label={t("pages.knowledgeBases.columns.actions")} />}>
-                <HugeiconsIcon icon={MoreHorizontalIcon} />
+                <EllipsisIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuGroup>
                   {item.node_type !== "folder" && (
                     <DropdownMenuItem onClick={() => onOpenDocument(item)}>
-                      <HugeiconsIcon icon={ViewIcon} strokeWidth={2} />
+                      <EyeIcon />
                       {t("pages.knowledgeBases.view")}
                     </DropdownMenuItem>
                   )}
                   {canManage && (
                     <DropdownMenuItem onClick={() => onRenameDocument(item)}>
-                      <HugeiconsIcon icon={Edit02Icon} strokeWidth={2} />
+                      <PencilIcon />
                       {t("pages.knowledgeBases.rename")}
                     </DropdownMenuItem>
                   )}
                   {item.node_type !== "folder" && (
                     <DropdownMenuItem onClick={() => onRestudyDocument(item)}>
-                      <HugeiconsIcon icon={Loading03Icon} strokeWidth={2} />
+                      <RefreshCwIcon />
                       {t("pages.knowledgeBases.retryLearning")}
                     </DropdownMenuItem>
                   )}
@@ -1063,7 +1110,7 @@ const DocumentTreeRow = ({
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
                       <DropdownMenuItem variant="destructive" onClick={() => onDeleteDocument(item)}>
-                        <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
+                        <Trash2Icon />
                         {t("pages.knowledgeBases.delete")}
                       </DropdownMenuItem>
                     </DropdownMenuGroup>

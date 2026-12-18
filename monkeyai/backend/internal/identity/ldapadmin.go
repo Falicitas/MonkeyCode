@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
-	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strings"
+
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity/sqlc"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
+	"github.com/jackc/pgx/v5"
 )
 
 type directoryInput struct {
@@ -45,7 +48,12 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 		writeError(ctx, w, 409, "conflict", "配置已变化，请刷新")
 		return
 	}
-	disable := strings.HasSuffix(r.URL.Path, "/disable")
+	remove := strings.HasSuffix(r.URL.Path, "/delete")
+	disable := remove || strings.HasSuffix(r.URL.Path, "/disable")
+	if disable && state.Config.URL == "" {
+		writeError(ctx, w, 409, "conflict", "目录尚未配置")
+		return
+	}
 	if !disable {
 		if in.Password == "" {
 			if in.Replace || state.Config.URL != in.Config.URL || state.Config.StartTLS != in.Config.StartTLS || state.Config.CA != in.Config.CA || state.Config.BindDN != in.Config.BindDN {
@@ -80,8 +88,13 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 		if old.Revision != in.Revision {
 			return errors.New("配置已变化，请刷新")
 		}
-		if !disable {
-			if old.Revision > 0 && !in.Replace && (old.Config.URL != in.Config.URL || old.Config.ID != in.Config.ID) {
+		switch {
+		case remove:
+			e = sqlc.New(tx).DeleteDirectoryConfig(ctx)
+		case disable:
+			e = sqlc.New(tx).DisableDirectory(ctx)
+		default:
+			if old.Config.URL != "" && !in.Replace && (old.Config.URL != in.Config.URL || old.Config.ID != in.Config.ID) {
 				return errors.New("变更服务器或身份属性需显式更换目录")
 			}
 			if in.Replace && old.Enabled {
@@ -100,18 +113,15 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 			if !passwordEnabled {
 				return errors.New("请先启用本地密码登录以保留应急入口")
 			}
-			secret, e := directory.Seal(s.ldapDir, in.Password)
-			if e != nil {
+			secret, sealErr := directory.Seal(s.ldapDir, in.Password)
+			if sealErr != nil {
+				logging.ResponseDetail(ctx, "加密目录服务账号密码失败", sealErr)
 				return errors.New("无法保存目录密钥")
 			}
 			_, e = tx.Exec(ctx, `UPDATE ldap_connections SET enabled=true,config=$1,secret=$2,revision=revision+1,id=CASE WHEN $3 THEN gen_random_uuid() ELSE id END`, in.Config, secret, in.Replace)
-			if e != nil {
-				return e
-			}
-		} else {
-			if _, e = tx.Exec(ctx, "UPDATE ldap_connections SET enabled=false,revision=revision+1"); e != nil {
-				return e
-			}
+		}
+		if e != nil {
+			return e
 		}
 		if _, e = tx.Exec(ctx, "UPDATE user_identities SET directory_valid_until=NULL WHERE provider='ldap' AND deleted_at IS NULL"); e != nil {
 			return e
@@ -131,6 +141,9 @@ func (s *Service) ldapAdmin(w http.ResponseWriter, r *http.Request) {
 					return e
 				}
 			}
+		}
+		if remove {
+			return audit.Write(ctx, tx, audit.Event{ActorID: actor.ID, Action: "delete_ldap", Category: "security", TargetType: "ldap", TargetID: old.ID})
 		}
 		return audit.Write(ctx, tx, audit.Event{ActorID: actor.ID, Action: "configure_ldap", Category: "security", Params: map[string]bool{"enabled": !disable, "replace": in.Replace, "auto_bind_by_email": !disable && in.Config.AutoBind}})
 	})
@@ -154,6 +167,7 @@ func ensureLocalAdmin(ctx context.Context, tx pgx.Tx, exclude string) error {
 func ldapAdminError(ctx context.Context, w http.ResponseWriter, e error) {
 	var dbErr interface{ SQLState() string }
 	if errors.As(e, &dbErr) {
+		logging.ResponseDetail(ctx, "执行目录管理操作失败", e)
 		writeError(ctx, w, 409, "conflict", "目录操作冲突，请核实成员及绑定状态")
 		return
 	}
@@ -217,6 +231,9 @@ func (s *Service) ldapBind(w http.ResponseWriter, r *http.Request) {
 			return errors.New("本地成员已变化，请重新核对")
 		}
 		if e = ensureLocalAdmin(ctx, tx, id); e != nil {
+			return e
+		}
+		if e = sqlc.New(tx).RetireOtherDirectoryIdentities(ctx, sqlc.RetireOtherDirectoryIdentitiesParams{UserID: id, Issuer: v.ID}); e != nil {
 			return e
 		}
 		return convertDirectoryMember(ctx, tx, actor.ID, id, v.ID, email, p, "manual")

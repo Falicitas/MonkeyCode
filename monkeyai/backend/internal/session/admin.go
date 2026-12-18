@@ -95,7 +95,13 @@ func (s *Service) clearSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rollback(r.Context(), tx)
-	row, err := readSession(r.Context(), tx, id, false)
+	q := sqlc.New(tx)
+	// 宿主鉴权先锁用户；审计外键也按用户、根会话的顺序取锁。
+	if _, err = q.LockPurgeActor(r.Context(), operator.ID); err != nil {
+		resource.Fail(r.Context(), w, err)
+		return
+	}
+	parentID, err := q.LockPurgeTarget(r.Context(), id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		resource.Fail(r.Context(), w, resource.NotFound)
 		return
@@ -104,12 +110,11 @@ func (s *Service) clearSession(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	if row.ParentSessionID != nil {
+	if parentID != nil {
 		resource.Fail(r.Context(), w, invalidSession("只能从顶层会话清除统计数据"))
 		return
 	}
 	rootID := id
-	q := sqlc.New(tx)
 	ids, err := q.LockFamily(r.Context(), rootID)
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
@@ -129,6 +134,10 @@ func (s *Service) clearSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := purgeLegacy(r.Context(), tx, ids); err != nil {
+		resource.Fail(r.Context(), w, err)
+		return
+	}
 	if err := audit.Write(r.Context(), tx, audit.Event{ActorID: operator.ID, Action: "session.purge", Category: "security", TargetType: "session", TargetID: rootID, Params: map[string]any{"confirmed_session_id": id, "session_count": len(ids)}}); err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
@@ -138,4 +147,23 @@ func (s *Service) clearSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// 观察期结束后，分区删除不再同步旧表。通过原表视图清除残留内容，避免触发器重复计数。
+func purgeLegacy(ctx context.Context, tx pgx.Tx, ids []string) error {
+	q := sqlc.New(tx)
+	marker, err := q.LegacyMirrorMarker(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := q.SetMirrorMarker(ctx, "purge"); err != nil {
+		return err
+	}
+	if err := q.DeleteObservedLegacyTurns(ctx, ids); err != nil {
+		return err
+	}
+	return q.SetMirrorMarker(ctx, marker)
 }

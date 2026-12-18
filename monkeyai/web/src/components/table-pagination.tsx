@@ -1,5 +1,4 @@
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PageSizeSelect } from "@/components/page-size-select"
 import { Button } from "@/components/ui/button"
@@ -71,10 +70,7 @@ export function TablePagination({
           onClick={onPrevious}
           aria-label={t("pages.operationLogs.pagination.previous")}
         >
-          <HugeiconsIcon
-            icon={ArrowLeft01Icon}
-            className="[[dir=rtl]_&]:rotate-180"
-          />
+          <ChevronLeftIcon className="[[dir=rtl]_&]:rotate-180" />
         </Button>
         <Button
           type="button"
@@ -84,10 +80,7 @@ export function TablePagination({
           onClick={onNext}
           aria-label={t("pages.operationLogs.pagination.next")}
         >
-          <HugeiconsIcon
-            icon={ArrowRight01Icon}
-            className="[[dir=rtl]_&]:rotate-180"
-          />
+          <ChevronRightIcon className="[[dir=rtl]_&]:rotate-180" />
         </Button>
       </div>
     </div>

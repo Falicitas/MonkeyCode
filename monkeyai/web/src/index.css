@@ -7,6 +7,81 @@
 @tailwind utilities;
 
 @layer components {
+  [data-form-layout][data-slot="dialog-content"] {
+    @apply flex min-w-0 flex-col overflow-y-auto overscroll-contain;
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+  }
+  [data-form-layout] > form {
+    @apply flex min-h-0 min-w-0 flex-col gap-6;
+  }
+  [data-form-layout] [data-slot="dialog-header"] {
+    @apply shrink-0 pe-8;
+    overflow-wrap: anywhere;
+  }
+  [data-form-layout] [data-slot="dialog-footer"] {
+    @apply min-w-0 shrink-0 flex-wrap;
+  }
+  [data-form-layout] [data-slot="dialog-footer"] > button {
+    @apply h-auto min-h-9 max-w-full whitespace-normal py-1.5;
+    overflow-wrap: anywhere;
+  }
+  [data-form-scroll] > [data-slot="scroll-area-viewport"] {
+    @apply min-h-0 overscroll-contain;
+    scroll-padding-block: 2.5rem 2rem;
+  }
+  [data-form-scroll] [data-slot="select-value"] {
+    @apply min-w-0 overflow-hidden;
+  }
+  [data-form-scroll] :is([data-slot="field-label"], summary) {
+    overflow-wrap: anywhere;
+  }
+  [data-form-scroll][data-overflow-y-start]::before,
+  [data-form-scroll][data-overflow-y-end]::after {
+    content: "";
+    @apply pointer-events-none absolute inset-x-6 z-10 h-px bg-border;
+  }
+  [data-form-scroll]::before { top: 0; }
+  [data-form-scroll]::after { bottom: 0; }
+  [data-form-scroll] :is(input, textarea):user-invalid {
+    @apply border-destructive;
+  }
+  @media (max-width: 639px) {
+    [data-form-layout] [data-slot="dialog-footer"] {
+      @apply flex-row justify-end;
+    }
+    [data-form-layout] [data-slot="dialog-footer"] > button {
+      @apply grow;
+    }
+  }
+  /* Short landscape viewports need room for the fields as well as the actions. */
+  @media (max-height: 480px) {
+    [data-form-layout] > form, [data-form-scroll] {
+      flex-shrink: 0;
+    }
+  }
+
+  .usage-overview { container: overview / inline-size; }
+  @container overview (min-width: 78rem) {
+    .usage-overview > .overview-metrics {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-auto-rows: minmax(9rem, auto);
+    }
+  }
+  [data-statistics-page] .stat-value {
+    font-size: var(--text-stat);
+    line-height: var(--line-stat);
+    font-weight: var(--weight-semibold);
+  }
+  [data-slot="settings-group"] [data-slot="item-actions"] { margin-inline-start: auto; justify-content: flex-end; }
+
+  .other-settings [data-slot="settings-group"] > header {
+    @apply items-center;
+  }
+  .other-settings [data-slot="item"][aria-disabled="true"] > :not([data-slot="item-actions"]) {
+    @apply opacity-50;
+  }
+
   .account-user-link:is(:enabled, :any-link):hover,
   .account-user-link:is(:enabled, :any-link):focus-visible {
     @apply text-blue-600 dark:text-blue-400;
@@ -38,6 +113,21 @@
   }
 }
 
+@keyframes statistics-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-statistics-page] [data-slot="card"] {
+    animation: statistics-enter 260ms ease-out backwards;
+  }
+  [data-statistics-page] .grid > [data-slot="card"]:nth-child(2) { animation-delay: 40ms; }
+  [data-statistics-page] .grid > [data-slot="card"]:nth-child(n+3) { animation-delay: 80ms; }
+  .usage-overview > .grid > [data-slot="card"] { animation-delay: 50ms; }
+  .usage-overview > .grid:last-child > [data-slot="card"] { animation-delay: 90ms; }
+}
+
 @keyframes marquee-vertical {
   to {
     transform: translateY(calc(-100% - var(--gap)));
@@ -45,6 +135,17 @@
 }
 
 :root {
+  --text-meta: 12px;
+  --line-meta: 16px;
+  --text-body: 14px;
+  --line-body: 20px;
+  --text-title: 16px;
+  --line-title: 24px;
+  --text-stat: 24px;
+  --line-stat: 32px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
   --spacing: 0.25rem;
   --color-yellow-500: rgb(240 177 0);
   --color-emerald-500: rgb(0 188 125);
@@ -118,15 +219,15 @@
   --input: rgb(var(--input-rgb));
   --ring-rgb: 161 161 161;
   --ring: rgb(var(--ring-rgb));
-  --chart-1-rgb: 212 212 212;
+  --chart-1-rgb: 19 78 74;
   --chart-1: rgb(var(--chart-1-rgb));
-  --chart-2-rgb: 115 115 115;
+  --chart-2-rgb: 15 118 110;
   --chart-2: rgb(var(--chart-2-rgb));
-  --chart-3-rgb: 82 82 82;
+  --chart-3-rgb: 13 148 136;
   --chart-3: rgb(var(--chart-3-rgb));
-  --chart-4-rgb: 64 64 64;
+  --chart-4-rgb: 20 184 166;
   --chart-4: rgb(var(--chart-4-rgb));
-  --chart-5-rgb: 38 38 38;
+  --chart-5-rgb: 94 234 212;
   --chart-5: rgb(var(--chart-5-rgb));
   --radius: 0.625rem;
   --sidebar-rgb: 250 250 250;
@@ -193,15 +294,15 @@
   --input: rgb(var(--input-rgb) / 15%);
   --ring-rgb: 115 115 115;
   --ring: rgb(var(--ring-rgb));
-  --chart-1-rgb: 212 212 212;
+  --chart-1-rgb: 13 148 136;
   --chart-1: rgb(var(--chart-1-rgb));
-  --chart-2-rgb: 115 115 115;
+  --chart-2-rgb: 20 184 166;
   --chart-2: rgb(var(--chart-2-rgb));
-  --chart-3-rgb: 82 82 82;
+  --chart-3-rgb: 45 212 191;
   --chart-3: rgb(var(--chart-3-rgb));
-  --chart-4-rgb: 64 64 64;
+  --chart-4-rgb: 94 234 212;
   --chart-4: rgb(var(--chart-4-rgb));
-  --chart-5-rgb: 38 38 38;
+  --chart-5-rgb: 153 246 228;
   --chart-5: rgb(var(--chart-5-rgb));
   --sidebar-rgb: 23 23 23;
   --sidebar: rgb(var(--sidebar-rgb));

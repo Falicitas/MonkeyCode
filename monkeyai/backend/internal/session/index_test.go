@@ -94,7 +94,12 @@ func TestSessionIndexOwnerPolicyAndStaleness(t *testing.T) {
 		t.Fatal("离线状态错误")
 	}
 	policy.enabled = false
-	call("/sessions", 403)
+	for _, path := range []string{"/sessions", "/sessions/" + id} {
+		out := call(path, 403)
+		if detail, ok := out["error"].(map[string]any); !ok || detail["code"] != "reporting_disabled" {
+			t.Fatalf("%s 关闭上报时应返回 reporting_disabled，得到 %v", path, out)
+		}
+	}
 	if enabled, err := s.IndexEnabled(t.Context()); err != nil || enabled {
 		t.Fatal("禁止上报时不能发布目录能力")
 	}
@@ -116,12 +121,12 @@ func TestLiveSummaryRequiresCurrentBootAndEpoch(t *testing.T) {
 	}
 	seq := int64(1)
 	in := sessionInput{StateSeq: &seq, Runtime: live}
-	_, first, err := validateState(in, sessionRow{Session: Session{StateSeq: 0}})
+	_, first, err := validateState(in, sessionRow{Session: Session{StateSeq: 0}}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	in.Runtime = &liveSummary{BootID: resource.ID(), LeaseEpoch: 3}
-	_, second, err := validateState(in, sessionRow{Session: Session{StateSeq: 0}})
+	_, second, err := validateState(in, sessionRow{Session: Session{StateSeq: 0}}, true)
 	if err != nil || hex.EncodeToString(first) != hex.EncodeToString(second) {
 		t.Fatal("连接代次不应改变业务快照摘要")
 	}

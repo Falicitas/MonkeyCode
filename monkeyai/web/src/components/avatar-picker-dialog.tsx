@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react"
 import { useTranslation } from "react-i18next"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ImageUploadIcon, Loading03Icon } from "@hugeicons/core-free-icons"
+import { LoaderCircleIcon, ImageUpIcon } from "lucide-react"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -137,7 +136,6 @@ export function AvatarPickerDialog({
     >
       <DialogContent
         className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-md"
-        closeLabel={t("common.close")}
         showCloseButton={!saving}
         finalFocus={returnFocusRef}
       >
@@ -162,17 +160,10 @@ export function AvatarPickerDialog({
                     alt=""
                     className="min-h-0 w-full flex-1 rounded-md object-contain"
                   />
+                ) : reading ? (
+                  <LoaderCircleIcon className="size-8 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 ) : (
-                  <HugeiconsIcon
-                    icon={reading ? Loading03Icon : ImageUploadIcon}
-                    strokeWidth={1.5}
-                    className={
-                      reading
-                        ? "size-8 animate-spin motion-reduce:animate-none"
-                        : "size-8"
-                    }
-                    aria-hidden="true"
-                  />
+                  <ImageUpIcon className="size-8" strokeWidth={1.5} aria-hidden="true" />
                 )}
                 <span className="shrink-0 text-sm font-medium">
                   {t("accountSettings.chooseFile")}

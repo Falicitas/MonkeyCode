@@ -1,129 +1,129 @@
-import { Loading03Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
-import { useTranslation } from "react-i18next"
-import { Bar, BarChart, XAxis, YAxis } from "recharts"
-
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import type { ReactNode } from "react"
+import { Link } from "react-router-dom"
+import { ChevronRight, type LucideIcon } from "lucide-react"
+import { RollingCount } from "@/components/rolling-count"
 import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from "@/components/ui/chart"
+  StatisticsBarChart,
+  type StatisticsBarChartProps,
+} from "@/components/statistics-bar-chart"
+import { StatSkeleton } from "@/components/statistics-skeleton"
+import { useTranslation } from "react-i18next"
+import { buttonVariants } from "@/components/ui/button"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 
-export type StatisticsTrendPoint = { date: string; count: number }
+type Series = StatisticsBarChartProps["series"][number] & { value?: number }
 
-export function StatisticsTrendCard({
-  icon,
-  title,
-  valueLabel = title,
-  periodLabel,
-  points,
-  color,
-  barClassName,
-  loading,
-  formatValue,
-}: {
-  icon: IconSvgElement
+type Props = {
   title: string
-  valueLabel?: string
+  icon?: LucideIcon
   periodLabel: string
-  points?: StatisticsTrendPoint[]
-  color: string
-  barClassName: string
-  loading: boolean
-  formatValue?: (value: number) => string
-}) {
-  const { t } = useTranslation()
-  const config = { count: { label: valueLabel, color } } satisfies ChartConfig
+  points?: StatisticsBarChartProps["data"]
+  loading?: boolean
+  role?: "figure" | "region"
+  to?: string
+  hint?: ReactNode
+} & Pick<StatisticsBarChartProps, "formatValue" | "rightAxis" | "className"> &
+  ({ color: string } | { series: Series[] })
+
+export function StatisticsTrendCard(props: Props) {
+  const { t, i18n } = useTranslation()
+  const { icon: Icon, title, periodLabel, points, loading, to, hint } = props
+  const series: Series[] =
+    "series" in props
+      ? props.series
+      : [{ key: "count", label: title, color: props.color }]
+  const showLegend = series.length > 1 || series.some((s) => s.value != null)
   return (
-    <Card
-      className="min-w-0 gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70"
-      role="figure"
-      aria-label={title}
-    >
-      <CardHeader className="flex min-h-7 flex-row items-center gap-3 px-3 py-0">
-        <HugeiconsIcon
-          className="shrink-0 text-muted-foreground"
-          icon={icon}
-          size={16}
-          strokeWidth={1.75}
-        />
-        <CardTitle className="min-w-0 flex-1 font-mono text-sm font-medium uppercase tracking-wide text-muted-foreground">
+    <Card className="min-w-0" role={props.role ?? "figure"} aria-label={title}>
+      <CardHeader>
+        <CardTitle
+          className="flex items-center gap-2"
+          role="heading"
+          aria-level={2}
+        >
+          {Icon && <Icon className="size-4 shrink-0" aria-hidden="true" />}
           {title}
         </CardTitle>
-        <span className="ms-auto shrink-0 font-mono text-xs text-muted-foreground/70">
-          {periodLabel}
-        </span>
-      </CardHeader>
-      <CardContent
-        className="rounded-xl border border-border/60 bg-card p-4"
-        aria-busy={loading}
-      >
-        {loading ? (
-          <div className="flex h-32 items-center justify-center">
-            <span
-              role="status"
-              aria-label={t("statistics.loading")}
-              className="inline-flex items-center justify-center text-muted-foreground"
+        <CardDescription>{periodLabel}</CardDescription>
+        {to && (
+          <CardAction>
+            <Link
+              to={to}
+              aria-label={t("analytics.details", { title })}
+              title={t("analytics.details", { title })}
+              className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
             >
-              <HugeiconsIcon
-                icon={Loading03Icon}
-                className="animate-spin motion-reduce:animate-none"
-                size={20}
-                strokeWidth={1.75}
+              <ChevronRight
+                className="[[dir=rtl]_&]:rotate-180"
                 aria-hidden="true"
               />
-            </span>
-          </div>
-        ) : points ? (
-          <ChartContainer className="h-32 w-full" config={config}>
-            <BarChart
-              accessibilityLayer
-              data={points}
-              margin={{ left: 2, right: 2, top: 8, bottom: 0 }}
-            >
-              <XAxis dataKey="date" hide />
-              <YAxis
-                hide
-                domain={([min, max]: readonly [number, number]) =>
-                  min === 0 && max === 0
-                    ? [0, 1]
-                    : [Math.min(0, min), Math.max(0, max)]
-                }
-              />
-              <ChartTooltip
-                cursor={false}
-                content={
-                  <ChartTooltipContent
-                    valueFormatter={
-                      formatValue
-                        ? (value) =>
-                            typeof value === "number"
-                              ? formatValue(value)
-                              : String(value)
-                        : undefined
-                    }
-                  />
-                }
-              />
-              <Bar
-                dataKey="count"
-                fill="var(--color-count)"
-                className={barClassName}
-                maxBarSize={8}
-                minPointSize={3}
-                radius={[2, 2, 0, 0]}
-                isAnimationActive={false}
-              />
-            </BarChart>
-          </ChartContainer>
+            </Link>
+          </CardAction>
+        )}
+      </CardHeader>
+      <CardContent aria-busy={loading}>
+        {loading ? (
+          <StatSkeleton shape="chart" label={t("statistics.loading")} />
+        ) : points?.length ? (
+          <StatisticsBarChart
+            data={points}
+            series={series}
+            className={props.className}
+            rightAxis={props.rightAxis}
+            formatValue={props.formatValue}
+          />
         ) : (
-          <div className="flex h-32 items-center justify-center text-2xl text-muted-foreground">
-            —
+          <div
+            role="status"
+            className="grid h-52 place-items-center text-sm text-muted-foreground"
+          >
+            {t("statistics.empty")}
           </div>
         )}
       </CardContent>
+      {(showLegend || hint) && (
+        <CardFooter className="flex-col items-start gap-2">
+          {showLegend && (
+            <ul
+              aria-label={t("analytics.legend")}
+              className="flex flex-wrap gap-x-5 gap-y-2 font-medium leading-none"
+            >
+              {series.map(({ key, label, color, value }) => (
+                <li key={key} className="flex flex-wrap items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="size-2.5 rounded-sm"
+                    style={{ backgroundColor: color }}
+                  />
+                  {label}
+                  {value != null && (
+                    <strong
+                      className="tabular-nums"
+                      title={value.toLocaleString(i18n.language)}
+                    >
+                      <RollingCount value={value} locale={i18n.language} />
+                    </strong>
+                  )}
+                  {props.rightAxis?.key === key && (
+                    <span title={t("analytics.scaleHint")}>
+                      {t("analytics.scale", { factor: props.rightAxis.factor })}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {hint && <div className="text-muted-foreground">{hint}</div>}
+        </CardFooter>
+      )}
     </Card>
   )
 }

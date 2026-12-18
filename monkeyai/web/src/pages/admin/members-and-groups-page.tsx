@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import {
   useEffect,
   useMemo,
@@ -6,14 +7,14 @@ import {
   type FormEvent,
 } from "react"
 import {
-  Add01Icon,
-  ArrowDown01Icon,
+  ChevronDownIcon,
   MoveIcon,
+  PlusIcon,
   PowerIcon,
   PowerOffIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { SettingsPage } from "@/components/settings-layout"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -38,7 +39,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -54,7 +59,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -73,7 +78,6 @@ import {
   ItemFooter,
   ItemGroup,
   ItemMedia,
-  ItemSeparator,
   ItemTitle,
 } from "@/components/ui/item"
 import { useAuth } from "@/hooks/use-auth"
@@ -130,14 +134,16 @@ function SupervisorBadge({ groups }: { groups: string[] }) {
   return (
     <Tooltip>
       <Badge
-        variant="outline"
-        className="cursor-help border-amber-600/40 text-amber-600 dark:border-amber-400/40 dark:text-amber-400"
+        variant="secondary"
+        className="cursor-help"
         render={<TooltipTrigger render={<span />} tabIndex={0} />}
       >
         {t("pages.membersAndGroups.supervisorBadge")}
       </Badge>
       <TooltipContent className="break-words">
-        {t("pages.membersAndGroups.supervisorBadgeHint", { groups: groups.join(", ") })}
+        {t("pages.membersAndGroups.supervisorBadgeHint", {
+          groups: groups.join(", "),
+        })}
       </TooltipContent>
     </Tooltip>
   )
@@ -222,7 +228,9 @@ export function MembersAndGroupsPage() {
       .finally(() => {
         if (active) setLoading(false)
       })
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [loadRevision, showToast])
 
   const updateUser = async (
@@ -241,7 +249,9 @@ export function MembersAndGroupsPage() {
         }),
       })
       setUsers((current) =>
-        current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+        current.map((item) =>
+          item.id === updated.id ? { ...item, ...updated } : item
+        )
       )
       showToast({
         status: "success",
@@ -294,7 +304,9 @@ export function MembersAndGroupsPage() {
     try {
       await api<void>(`/api/admin/v1/users/${user.id}`, { method: "DELETE" })
       setUsers((current) => current.filter((item) => item.id !== user.id))
-      setSelectedMembers((current) => current.filter((item) => item.id !== user.id))
+      setSelectedMembers((current) =>
+        current.filter((item) => item.id !== user.id)
+      )
       reloadMembersAndGroups()
       setPendingMemberAction(null)
       showToast({
@@ -360,7 +372,7 @@ export function MembersAndGroupsPage() {
     keys: memberKeys,
     scrollElement: memberViewport,
     estimateSize: 112,
-    gap: 8,
+    gap: 0,
   })
   const { scrollToOffset: scrollMembersTo } = memberVirtualizer
   useEffect(() => {
@@ -399,7 +411,9 @@ export function MembersAndGroupsPage() {
           body: JSON.stringify({ name: user.name, role: user.role, status }),
         })
         setUsers((current) =>
-          current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+          current.map((item) =>
+            item.id === updated.id ? { ...item, ...updated } : item
+          )
         )
         succeeded += 1
       } catch (reason) {
@@ -596,7 +610,11 @@ export function MembersAndGroupsPage() {
         )
     : []
   return (
-    <section className="flex flex-1 flex-col p-4 pt-px md:h-[calc(100vh-5rem)] md:min-h-0 md:flex-none md:overflow-hidden">
+    <SettingsPage
+      title={t("pages.membersAndGroups.title")}
+      description={t("pages.membersAndGroups.description")}
+      workspace
+    >
       {pendingMove && (
         <div
           role="status"
@@ -675,7 +693,7 @@ export function MembersAndGroupsPage() {
                     }
                   >
                     {t("pages.membersAndGroups.treeSelection.actions")}
-                    <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} />
+                    <ChevronDownIcon />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuGroup>
@@ -683,14 +701,14 @@ export function MembersAndGroupsPage() {
                         disabled={moving || batchUpdatingStatus}
                         onClick={() => setPendingBatchStatus("active")}
                       >
-                        <HugeiconsIcon icon={PowerIcon} strokeWidth={2} />
+                        <PowerIcon />
                         {t("pages.membersAndGroups.enableMember")}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         disabled={moving || batchUpdatingStatus}
                         onClick={() => setPendingBatchStatus("disabled")}
                       >
-                        <HugeiconsIcon icon={PowerOffIcon} strokeWidth={2} />
+                        <PowerOffIcon />
                         {t("pages.membersAndGroups.disableMember")}
                       </DropdownMenuItem>
                       <DropdownMenuItem
@@ -700,7 +718,7 @@ export function MembersAndGroupsPage() {
                           setMoveSelection([...selectedMembers])
                         }}
                       >
-                        <HugeiconsIcon icon={MoveIcon} strokeWidth={2} />
+                        <MoveIcon />
                         {t("pages.membersAndGroups.moveAction")}
                       </DropdownMenuItem>
                     </DropdownMenuGroup>
@@ -717,7 +735,7 @@ export function MembersAndGroupsPage() {
             ) : (
               <ScrollArea
                 viewportRef={setGroupViewport}
-                className="-ms-1 -me-[var(--card-spacing)] h-96 min-h-0 min-w-0 flex-1 pe-[calc(var(--card-spacing)-4px)] md:h-auto"
+                className="-me-[var(--card-spacing)] -ms-1 h-96 min-h-0 min-w-0 flex-1 pe-[calc(var(--card-spacing)-4px)] md:h-auto"
               >
                 <MemberGroupTree
                   scrollElement={groupViewport}
@@ -773,7 +791,7 @@ export function MembersAndGroupsPage() {
                   setCreateOpen(true)
                 }}
               >
-                <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
+                <PlusIcon />
                 <span className="hidden lg:inline">
                   {t("pages.membersAndGroups.bulk.addMember")}
                 </span>
@@ -818,8 +836,7 @@ export function MembersAndGroupsPage() {
                         }}
                         role="listitem"
                         size="sm"
-                        variant="outline"
-                        className="gap-2"
+                        className="gap-2 rounded-none border-0 border-border aria-[posinset=1]:border-t-0 aria-[posinset]:border-t"
                         aria-busy={savingID === user.id}
                       >
                         <ItemMedia
@@ -850,25 +867,19 @@ export function MembersAndGroupsPage() {
                               {user.name}
                             </button>
                             {user.role === "admin" && (
-                              <Badge
-                                variant="outline"
-                                className="border-green-500/40 text-green-700 dark:border-green-400/40 dark:text-green-400"
-                              >
-                                {t(
-                                  "pages.membersAndGroups.bulk.administrator"
-                                )}
+                              <Badge variant="default">
+                                {t("pages.membersAndGroups.bulk.administrator")}
                               </Badge>
                             )}
                             {(user.supervised_groups?.length ?? 0) > 0 && (
                               <SupervisorBadge
-                                groups={user.supervised_groups.map((group) => group.name)}
+                                groups={user.supervised_groups.map(
+                                  (group) => group.name
+                                )}
                               />
                             )}
                             {isDisabled && (
-                              <Badge
-                                variant="outline"
-                                className="border-red-500/40 text-red-700 dark:border-red-400/40 dark:text-red-400"
-                              >
+                              <Badge variant="destructive">
                                 {t("pages.membersAndGroups.memberDisabled")}
                               </Badge>
                             )}
@@ -892,7 +903,6 @@ export function MembersAndGroupsPage() {
                             onDelete={queueMemberDeletion}
                           />
                         </ItemActions>
-                        <ItemSeparator className="my-0" />
                         <ItemFooter className="min-w-0 flex-wrap text-xs text-muted-foreground">
                           <span>
                             {t("pages.membersAndGroups.joinedAt", {
@@ -1000,8 +1010,8 @@ export function MembersAndGroupsPage() {
         }}
       >
         <DialogContent
-          className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-2xl"
-          closeLabel={t("common.close")}
+          data-form-layout=""
+          className="sm:max-w-2xl"
           showCloseButton={!creating && !batchSaving}
         >
           <DialogHeader>
@@ -1029,6 +1039,7 @@ export function MembersAndGroupsPage() {
             </DialogFooter>
           ) : (
             <Tabs
+              className={createdMembers.length ? "shrink-0" : "min-h-0"}
               value={createMode}
               onValueChange={(value) => {
                 if (!creating && !batchSaving)
@@ -1051,9 +1062,9 @@ export function MembersAndGroupsPage() {
                   </TabsTrigger>
                 </TabsList>
               )}
-              <TabsContent value="single" keepMounted className="pt-3">
-                <form className="flex flex-col gap-6" onSubmit={createUser}>
-                  <FieldGroup className="gap-4">
+              <TabsContent value="single" keepMounted className="min-h-0 flex-auto pt-3">
+                <form className="flex max-h-full min-h-0 flex-col gap-6" onSubmit={createUser}>
+                  <DialogFormBody>
                     <Field>
                       <FieldLabel htmlFor="new-user-role">
                         {t("pages.membersAndGroups.bulk.role")}
@@ -1097,57 +1108,63 @@ export function MembersAndGroupsPage() {
                       <FieldLabel htmlFor="new-user-name">
                         {t("pages.membersAndGroups.bulk.name")}
                       </FieldLabel>
-                      <Input
-                        id="new-user-name"
-                        value={newUser.name}
-                        onChange={(event) =>
-                          setNewUser((current) => ({
-                            ...current,
-                            name: event.target.value,
-                          }))
-                        }
-                        required
-                      />
+                      <ValidatedControl>
+                        <Input
+                          id="new-user-name"
+                          value={newUser.name}
+                          onChange={(event) =>
+                            setNewUser((current) => ({
+                              ...current,
+                              name: event.target.value,
+                            }))
+                          }
+                          required
+                        />
+                      </ValidatedControl>
                     </Field>
                     <Field>
                       <FieldLabel htmlFor="new-user-email">
                         {t("pages.membersAndGroups.bulk.email")}
                       </FieldLabel>
-                      <Input
-                        id="new-user-email"
-                        type="email"
-                        value={newUser.email}
-                        onChange={(event) =>
-                          setNewUser((current) => ({
-                            ...current,
-                            email: event.target.value,
-                          }))
-                        }
-                        required
-                      />
+                      <ValidatedControl>
+                        <Input
+                          id="new-user-email"
+                          type="email"
+                          value={newUser.email}
+                          onChange={(event) =>
+                            setNewUser((current) => ({
+                              ...current,
+                              email: event.target.value,
+                            }))
+                          }
+                          required
+                        />
+                      </ValidatedControl>
                     </Field>
                     {newUser.role === "admin" && (
                       <Field>
                         <FieldLabel htmlFor="new-user-password">
                           {t("pages.membersAndGroups.bulk.singlePassword")}
                         </FieldLabel>
-                        <Input
-                          id="new-user-password"
-                          type="password"
-                          autoComplete="new-password"
-                          minLength={12}
-                          value={newUser.password}
-                          onChange={(event) =>
-                            setNewUser((current) => ({
-                              ...current,
-                              password: event.target.value,
-                            }))
-                          }
-                          required
-                        />
+                        <ValidatedControl>
+                          <Input
+                            id="new-user-password"
+                            type="password"
+                            autoComplete="new-password"
+                            minLength={12}
+                            value={newUser.password}
+                            onChange={(event) =>
+                              setNewUser((current) => ({
+                                ...current,
+                                password: event.target.value,
+                              }))
+                            }
+                            required
+                          />
+                        </ValidatedControl>
                       </Field>
                     )}
-                  </FieldGroup>
+                  </DialogFormBody>
                   <DialogFooter>
                     <Button
                       type="button"
@@ -1173,7 +1190,7 @@ export function MembersAndGroupsPage() {
                   </DialogFooter>
                 </form>
               </TabsContent>
-              <TabsContent value="bulk" keepMounted className="pt-3">
+              <TabsContent value="bulk" keepMounted className="min-h-0 flex-auto pt-3">
                 {createOpen && (
                   <BulkAddMembersForm
                     groups={groups}
@@ -1297,6 +1314,6 @@ export function MembersAndGroupsPage() {
           </form>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </SettingsPage>
   )
 }

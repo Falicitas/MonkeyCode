@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { ImageUploadIcon, Loading03Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { LoaderCircleIcon, ImageUpIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { BrandLogo } from "@/components/brand-logo"
 import { Button } from "@/components/ui/button"
@@ -43,7 +42,7 @@ export function BrandLogoSettings({
     onValueChange({ file, previewURL: URL.createObjectURL(file) })
   }
   return (
-    <Field>
+    <Field className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
       <FieldLabel htmlFor="brand-logo-file">
         {t("pages.otherSettings.brandInfo.logo")}
       </FieldLabel>
@@ -85,14 +84,11 @@ export function BrandLogoSettings({
               loading && "opacity-100"
             )}
           >
-            <HugeiconsIcon
-              icon={loading ? Loading03Icon : ImageUploadIcon}
-              className={cn(
-                "size-6",
-                loading && "animate-spin motion-reduce:animate-none"
-              )}
-              strokeWidth={2}
-            />
+            {loading ? (
+              <LoaderCircleIcon className="size-6 animate-spin motion-reduce:animate-none" />
+            ) : (
+              <ImageUpIcon className="size-6" />
+            )}
           </span>
         </Button>
       </div>

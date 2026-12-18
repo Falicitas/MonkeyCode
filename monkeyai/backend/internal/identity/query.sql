@@ -1,3 +1,13 @@
+-- name: DeleteDirectoryConfig :exec
+UPDATE ldap_connections SET enabled=false, config='{}', secret=NULL, id=gen_random_uuid(), revision=revision+1;
+
+-- name: DisableDirectory :exec
+UPDATE ldap_connections SET enabled=false, revision=revision+1;
+
+-- name: RetireOtherDirectoryIdentities :exec
+UPDATE user_identities SET deleted_at=now(), updated_at=now()
+WHERE user_id=sqlc.arg(user_id)::uuid AND provider='ldap' AND issuer<>sqlc.arg(issuer)::text AND deleted_at IS NULL;
+
 -- name: LockEmailRegistrationSettings :exec
 SELECT key FROM settings WHERE key='authentication' FOR SHARE;
 

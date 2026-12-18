@@ -1,7 +1,6 @@
 import { useContext } from "react"
 import { useTranslation } from "react-i18next"
-import { UploadSquare01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { SquareArrowUpIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { VersionContext } from "@/lib/version-context"
@@ -37,12 +36,7 @@ export function VersionUpgradeButton({
       }
     >
       {showIcon && (
-        <HugeiconsIcon
-          icon={UploadSquare01Icon}
-          data-icon="inline-start"
-          strokeWidth={2}
-          aria-hidden="true"
-        />
+        <SquareArrowUpIcon data-icon="inline-start" aria-hidden="true" />
       )}
       {t("version.available")}
     </Button>

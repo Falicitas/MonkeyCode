@@ -1,6 +1,5 @@
 import type { ReactNode } from "react"
-import { ArrowRight01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ChevronRightIcon } from "lucide-react"
 import {
   Collapsible,
   CollapsibleContent,
@@ -27,26 +26,21 @@ export function CloudSection({
   return (
     <Collapsible
       defaultOpen
-      className="overflow-hidden rounded-xl bg-card shadow-xs ring-1 ring-foreground/10"
+      className="min-w-0 overflow-hidden rounded-xl bg-card text-card-foreground shadow-xs ring-1 ring-foreground/10"
     >
-      <div className="relative flex min-h-[3.25rem] flex-wrap items-center gap-3 py-2 pe-12 ps-4">
+      <div className="relative flex min-h-12 flex-wrap items-center gap-3 py-2 pe-12 ps-4">
         <CollapsibleTrigger
           aria-label={title}
-          className="group absolute inset-0 flex w-full items-center justify-end px-4 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
+          className="group absolute inset-0 flex w-full items-center justify-end rounded-md px-2 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
         >
-          <HugeiconsIcon
-            aria-hidden="true"
-            className="size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-            icon={ArrowRight01Icon}
-            strokeWidth={2}
-          />
+          <ChevronRightIcon aria-hidden="true" className="size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
         </CollapsibleTrigger>
         <span className="pointer-events-none relative min-w-0 flex-1 text-sm font-medium">
           {title}
         </span>
         {headerAction && <div className="relative ms-auto">{headerAction}</div>}
       </div>
-      <CollapsibleContent className="space-y-4 border-t p-4">
+      <CollapsibleContent className="space-y-4 border-t">
         {(description || action) && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             {description && (
@@ -89,10 +83,11 @@ export function CloudGrid({
       )}
       {!empty && (
         <div
-          className={cn(
-            "grid gap-4",
-            !singleColumn && "sm:grid-cols-2 xl:grid-cols-3"
-          )}
+          className={
+            singleColumn
+              ? "divide-y"
+              : "grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+          }
         >
           {children}
         </div>

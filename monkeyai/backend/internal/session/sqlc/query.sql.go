@@ -157,6 +157,15 @@ func (q *Queries) DeleteModelCalls(ctx context.Context, dollar_1 []string) error
 	return err
 }
 
+const deleteObservedLegacyTurns = `-- name: DeleteObservedLegacyTurns :exec
+DELETE FROM session_turns_original WHERE session_id=ANY($1::uuid[])
+`
+
+func (q *Queries) DeleteObservedLegacyTurns(ctx context.Context, dollar_1 []string) error {
+	_, err := q.db.Exec(ctx, deleteObservedLegacyTurns, dollar_1)
+	return err
+}
+
 const deleteSkillEvents = `-- name: DeleteSkillEvents :exec
 DELETE FROM session_skill_events WHERE session_id=ANY($1::uuid[])
 `
@@ -214,9 +223,27 @@ func (q *Queries) EnsureTurnMonths(ctx context.Context, atTime time.Time) (bool,
 	return column_1, err
 }
 
+const fillSnapshotResources = `-- name: FillSnapshotResources :exec
+UPDATE session_resource_snapshot_items i SET catalog_resource_id=m.id
+FROM jsonb_to_recordset($3::jsonb) AS m(kind text, resource_id text, id uuid)
+WHERE i.session_id=$1::uuid AND i.snapshot_id=ANY($2::text[])
+  AND i.kind=m.kind AND i.resource_id=m.resource_id AND i.catalog_resource_id IS NULL
+`
+
+type FillSnapshotResourcesParams struct {
+	SessionID string
+	Snapshots []string
+	Mappings  []byte
+}
+
+func (q *Queries) FillSnapshotResources(ctx context.Context, arg FillSnapshotResourcesParams) error {
+	_, err := q.db.Exec(ctx, fillSnapshotResources, arg.SessionID, arg.Snapshots, arg.Mappings)
+	return err
+}
+
 const getParent = `-- name: GetParent :one
 SELECT jsonb_build_object('owner',owner_user_id,'parent',parent_session_id,'purged',purged_at,'deleted',deleted_at) AS data
-FROM sessions WHERE id = $1::uuid
+FROM sessions WHERE id = $1::uuid FOR NO KEY UPDATE
 `
 
 func (q *Queries) GetParent(ctx context.Context, dollar_1 string) ([]byte, error) {
@@ -234,6 +261,7 @@ SELECT jsonb_build_object(
  'last_active_at',last_active_at,'ended_at',ended_at,'deleted_at',deleted_at,'purged_at',purged_at,
  'placeholder',placeholder,'started_provis',started_at_provisional,'clock_suspect',clock_suspect,
  'state_seq',state_seq,'state_hash',encode(state_hash,'base64'),'state_received_at',state_received_at,
+ 'state_hash_version',state_hash_version,
  'resources_id',resources_snapshot_id,'acked_turn',acked_turn,'facts_version',facts_version,
  'last_stop_reason',last_stop_reason,'active_seconds',active_seconds,
  'client_deleted_at',client_deleted_at,'reporting_enabled_at',reporting_enabled_at,'host_verified',host_verified
@@ -264,7 +292,8 @@ func (q *Queries) GetSnapshotItems(ctx context.Context, arg GetSnapshotItemsPara
 }
 
 const getTurnHash = `-- name: GetTurnHash :one
-SELECT report_hash FROM session_turns WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2) FOR UPDATE
+SELECT report_hash, report_hash_version
+FROM session_turns WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2) FOR UPDATE
 `
 
 type GetTurnHashParams struct {
@@ -272,11 +301,16 @@ type GetTurnHashParams struct {
 	TurnIndex int32
 }
 
-func (q *Queries) GetTurnHash(ctx context.Context, arg GetTurnHashParams) ([]byte, error) {
+type GetTurnHashRow struct {
+	ReportHash        []byte
+	ReportHashVersion *int16
+}
+
+func (q *Queries) GetTurnHash(ctx context.Context, arg GetTurnHashParams) (GetTurnHashRow, error) {
 	row := q.db.QueryRow(ctx, getTurnHash, arg.Column1, arg.TurnIndex)
-	var report_hash []byte
-	err := row.Scan(&report_hash)
-	return report_hash, err
+	var i GetTurnHashRow
+	err := row.Scan(&i.ReportHash, &i.ReportHashVersion)
+	return i, err
 }
 
 const hasSnapshot = `-- name: HasSnapshot :one
@@ -327,12 +361,53 @@ func (q *Queries) InsertPlaceholder(ctx context.Context, arg InsertPlaceholderPa
 	return err
 }
 
+const legacyMirrorMarker = `-- name: LegacyMirrorMarker :one
+SELECT coalesce(current_setting('monkeyai.turns_mirror', true), '')::text AS marker
+FROM session_turns_partition_state WHERE phase='partitioned' AND NOT mirror_legacy
+`
+
+func (q *Queries) LegacyMirrorMarker(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, legacyMirrorMarker)
+	var marker string
+	err := row.Scan(&marker)
+	return marker, err
+}
+
+const legacyTurnContent = `-- name: LegacyTurnContent :one
+SELECT title, title_source, input_text, input_text_truncated FROM session_turns
+WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2)
+`
+
+type LegacyTurnContentParams struct {
+	Column1   string
+	TurnIndex int32
+}
+
+type LegacyTurnContentRow struct {
+	Title              *string
+	TitleSource        *string
+	InputText          *string
+	InputTextTruncated bool
+}
+
+func (q *Queries) LegacyTurnContent(ctx context.Context, arg LegacyTurnContentParams) (LegacyTurnContentRow, error) {
+	row := q.db.QueryRow(ctx, legacyTurnContent, arg.Column1, arg.TurnIndex)
+	var i LegacyTurnContentRow
+	err := row.Scan(
+		&i.Title,
+		&i.TitleSource,
+		&i.InputText,
+		&i.InputTextTruncated,
+	)
+	return i, err
+}
+
 const listTurnFacts = `-- name: ListTurnFacts :many
 SELECT jsonb_build_object(
  'turn_index',t.turn_index,'started_at',t.started_at,'ended_at',ended_at,
  'stop_reason',stop_reason,'facts_version',facts_version,
  'resources_snapshot_id',resources_snapshot_id,'error_code',error_code
-) AS data FROM session_turn_times($1::uuid) AS k(turn_index,started_at) CROSS JOIN LATERAL (SELECT t.session_id, t.turn_index, t.facts_version, t.report_hash, t.input_seq, t.started_at, t.ended_at, t.received_at, t.stop_reason, t.error_code, t.recovered, t.model_id, t.thinking_enabled, t.thinking_effort, t.resources_snapshot_id, t.client_version, t.engine_version, t.input_tokens, t.output_tokens, t.cache_creation_input_tokens, t.cache_read_input_tokens, t.subagent_input_tokens, t.subagent_output_tokens, t.subagent_cache_creation_input_tokens, t.subagent_cache_read_input_tokens, t.context_used, t.context_window, t.input_kind, t.input_client_type, t.input_machine_id, t.command_skill_id, t.attachments, t.canvas_nodes, t.steers, t.files_created, t.files_updated, t.files_deleted, t.compactions, t.permissions_asked, t.permissions_allowed, t.permissions_denied, t.truncated, t.input_text, t.input_text_truncated, t.title, t.title_source FROM session_turns t WHERE t.session_id=$1::uuid AND t.turn_index=k.turn_index AND t.started_at=k.started_at OFFSET 0) t ORDER BY t.turn_index
+) AS data FROM session_turn_times($1::uuid) AS k(turn_index,started_at) CROSS JOIN LATERAL (SELECT t.session_id, t.turn_index, t.facts_version, t.report_hash, t.input_seq, t.started_at, t.ended_at, t.received_at, t.stop_reason, t.error_code, t.recovered, t.model_id, t.thinking_enabled, t.thinking_effort, t.resources_snapshot_id, t.client_version, t.engine_version, t.input_tokens, t.output_tokens, t.cache_creation_input_tokens, t.cache_read_input_tokens, t.subagent_input_tokens, t.subagent_output_tokens, t.subagent_cache_creation_input_tokens, t.subagent_cache_read_input_tokens, t.context_used, t.context_window, t.input_kind, t.input_client_type, t.input_machine_id, t.command_skill_id, t.attachments, t.canvas_nodes, t.steers, t.files_created, t.files_updated, t.files_deleted, t.compactions, t.permissions_asked, t.permissions_allowed, t.permissions_denied, t.truncated, t.input_text, t.input_text_truncated, t.title, t.title_source, t.expert_id, t.report_hash_version, t.snapshot_covered_types, t.usage_covered_types FROM session_turns t WHERE t.session_id=$1::uuid AND t.turn_index=k.turn_index AND t.started_at=k.started_at OFFSET 0) t ORDER BY t.turn_index
 `
 
 func (q *Queries) ListTurnFacts(ctx context.Context, dollar_1 string) ([][]byte, error) {
@@ -403,6 +478,28 @@ func (q *Queries) LockFamily(ctx context.Context, dollar_1 string) ([]string, er
 	return items, nil
 }
 
+const lockPurgeActor = `-- name: LockPurgeActor :one
+SELECT id FROM users WHERE id=$1::uuid FOR KEY SHARE
+`
+
+func (q *Queries) LockPurgeActor(ctx context.Context, dollar_1 string) (string, error) {
+	row := q.db.QueryRow(ctx, lockPurgeActor, dollar_1)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockPurgeTarget = `-- name: LockPurgeTarget :one
+SELECT parent_session_id FROM sessions WHERE id=$1::uuid FOR UPDATE
+`
+
+func (q *Queries) LockPurgeTarget(ctx context.Context, dollar_1 string) (*string, error) {
+	row := q.db.QueryRow(ctx, lockPurgeTarget, dollar_1)
+	var parent_session_id *string
+	err := row.Scan(&parent_session_id)
+	return parent_session_id, err
+}
+
 const lockReportingUser = `-- name: LockReportingUser :one
 SELECT id::text FROM users WHERE id = $1::uuid FOR NO KEY UPDATE
 `
@@ -422,6 +519,7 @@ SELECT jsonb_build_object(
  'last_active_at',last_active_at,'ended_at',ended_at,'deleted_at',deleted_at,'purged_at',purged_at,
  'placeholder',placeholder,'started_provis',started_at_provisional,'clock_suspect',clock_suspect,
  'state_seq',state_seq,'state_hash',encode(state_hash,'base64'),'state_received_at',state_received_at,
+ 'state_hash_version',state_hash_version,
  'resources_id',resources_snapshot_id,'acked_turn',acked_turn,'facts_version',facts_version,
  'last_stop_reason',last_stop_reason,'active_seconds',active_seconds,
  'client_deleted_at',client_deleted_at,'reporting_enabled_at',reporting_enabled_at,'host_verified',host_verified
@@ -433,6 +531,42 @@ func (q *Queries) LockSession(ctx context.Context, dollar_1 string) ([]byte, err
 	var data []byte
 	err := row.Scan(&data)
 	return data, err
+}
+
+const missingSnapshotResources = `-- name: MissingSnapshotResources :many
+SELECT DISTINCT kind, resource_id FROM session_resource_snapshot_items
+WHERE session_id=$1::uuid AND snapshot_id=ANY($2::text[])
+  AND catalog_resource_id IS NULL AND kind IN ('expert','skill','rule','connector','knowledge_base')
+`
+
+type MissingSnapshotResourcesParams struct {
+	SessionID string
+	Snapshots []string
+}
+
+type MissingSnapshotResourcesRow struct {
+	Kind       string
+	ResourceID string
+}
+
+func (q *Queries) MissingSnapshotResources(ctx context.Context, arg MissingSnapshotResourcesParams) ([]MissingSnapshotResourcesRow, error) {
+	rows, err := q.db.Query(ctx, missingSnapshotResources, arg.SessionID, arg.Snapshots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MissingSnapshotResourcesRow{}
+	for rows.Next() {
+		var i MissingSnapshotResourcesRow
+		if err := rows.Scan(&i.Kind, &i.ResourceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const purgeSessions = `-- name: PurgeSessions :exec
@@ -466,6 +600,22 @@ WHERE id=($1::jsonb->>'id')::uuid
 
 func (q *Queries) RecomputeSession(ctx context.Context, payload []byte) error {
 	_, err := q.db.Exec(ctx, recomputeSession, payload)
+	return err
+}
+
+const saveActualUsage = `-- name: SaveActualUsage :exec
+INSERT INTO session_turn_resource_usages(session_id,turn_index,resource_type,resource_id,use_count)
+SELECT $1::uuid, u.turn_index, u.type, u.id, u.use_count
+FROM jsonb_to_recordset($2::jsonb) AS u(turn_index integer, type text, id uuid, use_count integer)
+`
+
+type SaveActualUsageParams struct {
+	SessionID string
+	Rows      []byte
+}
+
+func (q *Queries) SaveActualUsage(ctx context.Context, arg SaveActualUsageParams) error {
+	_, err := q.db.Exec(ctx, saveActualUsage, arg.SessionID, arg.Rows)
 	return err
 }
 
@@ -506,7 +656,7 @@ func (q *Queries) SaveSkillEvent(ctx context.Context, payload []byte) error {
 	return err
 }
 
-const saveSnapshot = `-- name: SaveSnapshot :exec
+const saveSnapshot = `-- name: SaveSnapshot :execrows
 INSERT INTO session_resource_snapshots(session_id,snapshot_id,revision,state_version,items)
 VALUES (($1::jsonb->>'session_id')::uuid,$1::jsonb->>'snapshot_id',
  ($1::jsonb->>'revision')::bigint,($1::jsonb->>'state_version')::bigint,
@@ -514,15 +664,21 @@ VALUES (($1::jsonb->>'session_id')::uuid,$1::jsonb->>'snapshot_id',
 ON CONFLICT (session_id,snapshot_id) DO NOTHING
 `
 
-func (q *Queries) SaveSnapshot(ctx context.Context, payload []byte) error {
-	_, err := q.db.Exec(ctx, saveSnapshot, payload)
-	return err
+func (q *Queries) SaveSnapshot(ctx context.Context, payload []byte) (int64, error) {
+	result, err := q.db.Exec(ctx, saveSnapshot, payload)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const saveSnapshotItem = `-- name: SaveSnapshotItem :exec
 INSERT INTO session_resource_snapshot_items
 SELECT (jsonb_populate_record(NULL::session_resource_snapshot_items,$1::jsonb)).*
-ON CONFLICT (session_id,snapshot_id,resource_id) DO NOTHING
+ON CONFLICT (session_id,snapshot_id,resource_id) DO UPDATE
+SET catalog_resource_id=EXCLUDED.catalog_resource_id
+WHERE session_resource_snapshot_items.catalog_resource_id IS NULL
+  AND session_resource_snapshot_items.kind=EXCLUDED.kind AND EXCLUDED.catalog_resource_id IS NOT NULL
 `
 
 func (q *Queries) SaveSnapshotItem(ctx context.Context, payload []byte) error {
@@ -666,9 +822,18 @@ func (q *Queries) SetLiveSummary(ctx context.Context, arg SetLiveSummaryParams) 
 	return err
 }
 
+const setMirrorMarker = `-- name: SetMirrorMarker :exec
+SELECT set_config('monkeyai.turns_mirror', $1::text, true)
+`
+
+func (q *Queries) SetMirrorMarker(ctx context.Context, dollar_1 string) error {
+	_, err := q.db.Exec(ctx, setMirrorMarker, dollar_1)
+	return err
+}
+
 const setState = `-- name: SetState :exec
 UPDATE sessions SET state_seq=($1::jsonb->>'state_seq')::bigint,
- state_hash=decode($1::jsonb->>'state_hash','hex'),
+ state_hash=decode($1::jsonb->>'state_hash','hex'), state_hash_version=2,
  state_received_at=($1::jsonb->>'received_at')::timestamptz,
  updated_at=($1::jsonb->>'received_at')::timestamptz
 WHERE id=($1::jsonb->>'id')::uuid
@@ -677,6 +842,44 @@ WHERE id=($1::jsonb->>'id')::uuid
 func (q *Queries) SetState(ctx context.Context, payload []byte) error {
 	_, err := q.db.Exec(ctx, setState, payload)
 	return err
+}
+
+const snapshotSkillIDs = `-- name: SnapshotSkillIDs :many
+SELECT snapshot_id, resource_id, catalog_resource_id::text AS skill_id
+FROM session_resource_snapshot_items
+WHERE session_id=$1::uuid AND snapshot_id=ANY($2::text[])
+    AND kind='skill' AND catalog_resource_id IS NOT NULL
+`
+
+type SnapshotSkillIDsParams struct {
+	SessionID string
+	Snapshots []string
+}
+
+type SnapshotSkillIDsRow struct {
+	SnapshotID string
+	ResourceID string
+	SkillID    string
+}
+
+func (q *Queries) SnapshotSkillIDs(ctx context.Context, arg SnapshotSkillIDsParams) ([]SnapshotSkillIDsRow, error) {
+	rows, err := q.db.Query(ctx, snapshotSkillIDs, arg.SessionID, arg.Snapshots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SnapshotSkillIDsRow{}
+	for rows.Next() {
+		var i SnapshotSkillIDsRow
+		if err := rows.Scan(&i.SnapshotID, &i.ResourceID, &i.SkillID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const takeReportingRateLimit = `-- name: TakeReportingRateLimit :one

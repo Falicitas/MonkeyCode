@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -55,6 +58,7 @@ type State struct {
 	Previous    string      `json:"previous"`
 	Version     string      `json:"version"`
 	HasSecret   bool        `json:"has_secret"`
+	activeKind  string
 	secret      []byte
 }
 
@@ -66,6 +70,7 @@ func (s *Service) state(ctx context.Context) (State, error) {
 	}
 	v = State{Mode: row.Mode, Revision: row.Revision, Active: row.ActiveID, Previous: row.PreviousID, Version: row.Version, secret: row.Secret}
 	err = json.Unmarshal(row.Destination, &v.Destination)
+	v.activeKind = s.releaseKind(v.Destination, row.ActiveKind, row.ActiveRoot, row.ActiveID)
 	v.HasSecret = len(v.secret) > 0
 	return v, err
 }
@@ -143,6 +148,54 @@ func respond(w http.ResponseWriter, r *http.Request, data any, err error) {
 	}
 	resource.JSON(r.Context(), w, 200, data)
 }
+func (s *Service) instanceRoot() string {
+	if root := os.Getenv("MONKEYAI_CLIENT_DOWNLOAD_ROOT"); root != "" {
+		return root
+	}
+	return strings.TrimRight(s.public, "/") + publicObjects
+}
+
+// 历史包没有来源标记，只有一个可信根地址完整匹配时才允许同源自动发布。
+func (s *Service) releaseKind(d Destination, kind, root, id string) string {
+	if kind != "" {
+		return kind
+	}
+	instance := s.instanceRoot()
+	matchInstance := validEndpoint(instance, true) && strings.HasSuffix(instance, "/") && root == instance+id+"/"
+	oss, _, err := d.resolve()
+	matchOSS := err == nil && oss.Kind == "oss" && root == oss.Root+id+"/"
+	if matchInstance == matchOSS {
+		return "unknown"
+	}
+	if matchInstance {
+		return "instance"
+	}
+	return "oss"
+}
+
+func (s *Service) distribution(ctx context.Context) (resource.Object, error) {
+	v, err := sqlc.New(s.db).ReadDistribution(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var d Destination
+	if err := json.Unmarshal(v.Destination, &d); err != nil {
+		return nil, err
+	}
+	var releases []resource.Object
+	if err := json.Unmarshal(v.Releases, &releases); err != nil {
+		return nil, err
+	}
+	for _, r := range releases {
+		r["storage_kind"] = s.releaseKind(d, r.String("storage_kind"), r.String("root_url"), r.String("id"))
+		delete(r, "root_url")
+	}
+	return resource.Object{
+		"mode": v.Mode, "revision": v.Revision, "active": v.ActiveID, "previous": v.PreviousID,
+		"version": v.Version, "storage_kind": d.Kind, "releases": releases,
+	}, nil
+}
+
 func (s *Service) RegisterAdmin(r chi.Router) {
 	r.Route("/settings/object-storage", func(r chi.Router) {
 		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
@@ -178,23 +231,30 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 	})
 	r.Route("/client-distribution", func(r chi.Router) {
 		r.Get("/", func(w http.ResponseWriter, r *http.Request) {
-			v, e := s.state(r.Context())
-			respond(w, r, resource.Object{"mode": v.Mode, "revision": v.Revision, "active": v.Active, "previous": v.Previous, "version": v.Version, "storage_kind": v.Destination.Kind}, e)
+			v, e := s.distribution(r.Context())
+			respond(w, r, v, e)
 		})
 		r.Patch("/mode", func(w http.ResponseWriter, r *http.Request) {
 			var input struct {
 				Mode     string `json:"mode"`
+				Target   string `json:"target"`
 				Revision int64  `json:"revision"`
 			}
 			e := resource.Decode(w, r, &input)
 			if e == nil {
-				if input.Mode != "online" && input.Mode != "offline" {
+				if input.Target != "" {
+					if input.Mode != "offline" {
+						e = resource.Invalid("官方更新源不接受指定版本")
+					} else {
+						e = s.selectRelease(r.Context(), input.Revision, input.Target, true)
+					}
+				} else if input.Mode != "online" && input.Mode != "offline" {
 					e = resource.Invalid("更新模式无效")
 				} else {
 					var n int64
 					n, e = sqlc.New(s.db).SaveMode(r.Context(), sqlc.SaveModeParams{Mode: input.Mode, Revision: input.Revision})
 					if pgErr, ok := errors.AsType[*pgconn.PgError](e); ok && pgErr.ConstraintName == "client_distribution_offline_requires_release" {
-						e = resource.Invalid("请先上传并发布客户端资源包，再切换到离线源")
+						e = resource.Invalid("请先上传并发布客户端资源包，再切换到离线源").WithCause(e)
 					} else if e == nil && n != 1 {
 						e = resource.Conflict
 					}
@@ -206,28 +266,56 @@ func (s *Service) RegisterAdmin(r chi.Router) {
 		r.Post("/publish", s.importer(true))
 		r.Post("/rollback", func(w http.ResponseWriter, r *http.Request) {
 			var v struct {
-				Revision int64 `json:"revision"`
+				Revision int64  `json:"revision"`
+				Target   string `json:"target"`
 			}
-			ctx := r.Context()
 			e := resource.Decode(w, r, &v)
 			if e == nil {
-				cmd, err := sqlc.New(s.db).RollbackRelease(ctx, v.Revision)
-				e = err
-				if e == nil && cmd != 1 {
-					e = resource.Conflict
-				}
+				e = s.selectRelease(r.Context(), v.Revision, v.Target, false)
 			}
 			respond(w, r, struct{}{}, e)
 		})
+		r.Delete("/releases/{id}", func(w http.ResponseWriter, r *http.Request) {
+			id := chi.URLParam(r, "id")
+			revision, err := strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
+			if err == nil {
+				err = uuid.Validate(id)
+			}
+			if err != nil || revision < 1 {
+				respond(w, r, nil, resource.Invalid("无效的客户端包或修订号").WithCause(err))
+				return
+			}
+			n, err := sqlc.New(s.db).DeleteRelease(r.Context(), sqlc.DeleteReleaseParams{Target: id, Revision: revision})
+			if err == nil && n != 1 {
+				err = resource.Conflict
+			}
+			respond(w, r, struct{}{}, err)
+		})
 	})
 }
+
+// 旧客户端不传目标时仍回退到上一版本。显式选择更新源时，一并切换分发模式。
+func (s *Service) selectRelease(ctx context.Context, revision int64, target string, switchSource bool) error {
+	if target != "" {
+		if err := uuid.Validate(target); err != nil {
+			return resource.Invalid("无效的客户端包").WithCause(err)
+		}
+	}
+	n, err := sqlc.New(s.db).SelectRelease(ctx, sqlc.SelectReleaseParams{Revision: revision, Target: target, SwitchSource: switchSource})
+	if err == nil && n != 1 {
+		return resource.Conflict
+	}
+	return err
+}
+
 func (s *Service) importer(publish bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		var in struct {
-			Upload   string `json:"upload_id"`
-			SHA      string `json:"package_sha256"`
-			Revision int64  `json:"revision"`
+			Upload      string `json:"upload_id"`
+			Destination string `json:"destination"`
+			SHA         string `json:"package_sha256"`
+			Revision    int64  `json:"revision"`
 		}
 		if e := resource.Decode(w, r, &in); e != nil {
 			respond(w, r, nil, e)
@@ -245,6 +333,20 @@ func (s *Service) importer(publish bool) http.HandlerFunc {
 		}
 		if publish && st.Revision != in.Revision {
 			respond(w, r, nil, resource.Conflict)
+			return
+		}
+		// 单次发布可选用实例存储，保留已配置的外部存储及其加密凭据。
+		switch in.Destination {
+		case "":
+		case "instance":
+			st.Destination = Destination{Kind: "instance"}
+		case "oss":
+			if st.Destination.Kind != "oss" || !st.HasSecret {
+				respond(w, r, nil, resource.Invalid("请先配置外部对象存储"))
+				return
+			}
+		default:
+			respond(w, r, nil, resource.Invalid("无效的发布存储"))
 			return
 		}
 		var out resource.Object
@@ -295,11 +397,10 @@ func (s *Service) importer(publish bool) http.HandlerFunc {
 			links := p.Downloads(root)
 			downloads, _ := json.Marshal(links)
 			targets, _ := json.Marshal(m.Dist.Targets)
-			e = sqlc.New(tx).InsertRelease(ctx, sqlc.InsertReleaseParams{ID: id, Publisher: m.Publisher, ReleaseID: m.Release, Digest: m.SHA, Version: m.Dist.Version, RootUrl: root, Downloads: downloads, Targets: targets, ActorID: actor.ID})
+			e = sqlc.New(tx).InsertRelease(ctx, sqlc.InsertReleaseParams{ID: id, Publisher: m.Publisher, ReleaseID: m.Release, Digest: m.SHA, Version: m.Dist.Version, RootUrl: root, Downloads: downloads, Targets: targets, ActorID: actor.ID, StorageKind: st.Destination.Kind})
 			if e == nil {
-				cmd, err := sqlc.New(tx).Activate(ctx, sqlc.ActivateParams{Release: id, Revision: st.Revision})
-				e = err
-				if e == nil && cmd != 1 {
+				out["active"], e = sqlc.New(tx).PublishRelease(ctx, sqlc.PublishReleaseParams{Release: id, Revision: st.Revision, ActiveKind: st.activeKind})
+				if errors.Is(e, pgx.ErrNoRows) {
 					e = resource.Conflict
 				}
 			}
@@ -307,7 +408,9 @@ func (s *Service) importer(publish bool) http.HandlerFunc {
 				clean()
 				return e
 			}
-			out["active"] = id
+			out["id"] = id
+			out["mode"] = st.Mode
+			out["revision"] = st.Revision + 1
 			return nil
 		})
 		respond(w, r, out, e)

@@ -1,30 +1,33 @@
+import { SkeletonCard, MetricSkeletons } from "@/components/statistics-skeleton"
+import { statsColor } from "@/components/statistics-palette"
 import {
-  Activity01Icon,
-  AiChat02Icon,
-  Clock01Icon,
-  Coins01Icon,
-  DashboardSpeed01Icon,
-  Database02Icon,
-  GaugeIcon,
-  Loading03Icon,
-  TaskDone01Icon,
-  TokenCircleIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
+  Activity,
+  MessageSquare,
+  Clock,
+  Gauge,
+  ListCheck,
+  CircleDot,
+} from "lucide-react"
+import type { LucideIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent } from "@/components/ui/card"
+import { StatisticsMetricCard } from "@/components/statistics-metric-card"
 import { StatisticsTrendCard as TrendCard } from "@/components/statistics-trend-card"
-import { ModelMessageDistributionCard } from "@/components/model-message-distribution-card"
+import { StatisticsTimeRange } from "@/components/statistics-time-range"
+import { StatisticsBlock } from "@/components/statistics-block"
+import { StatisticsDistributionCard } from "@/components/statistics-distribution-card"
+import { modelDistribution } from "@/components/message-distribution"
+import { useState } from "react"
+import { ModelUsagePanel } from "@/components/model-usage-panel"
 import { StatisticsPeriodComparison as MetricComparison } from "@/components/statistics-period-comparison"
 import { useStatistics } from "@/hooks/use-statistics"
-import type { ModelOverview } from "@/lib/statistics"
-import { cn } from "@/lib/utils"
+import { formatStatCount, type ModelOverview } from "@/lib/statistics"
 
 const metricColors = {
-  good: "text-green-600 dark:text-green-400",
-  warning: "text-yellow-600 dark:text-yellow-400",
-  bad: "text-red-600 dark:text-red-400",
+  good: "text-[var(--success)]",
+  warning: "text-[var(--warning)]",
+  bad: "text-[var(--destructive)]",
 }
 
 function rateColor(value: number | null | undefined) {
@@ -45,176 +48,181 @@ function durationColor(
   return metricColors.bad
 }
 
-function formatCompactAmount(value: number, formatter: Intl.NumberFormat) {
-  const absolute = Math.abs(value)
-  const precision =
-    10 ** -(formatter.resolvedOptions().maximumFractionDigits ?? 0)
-  const fits = (scale: number) =>
-    value < 0
-      ? absolute < 1_000 * scale
-      : absolute <= (1_000 - precision) * scale
-  if (fits(1)) return formatter.format(value)
-  if (fits(1_000)) return `${formatter.format(value / 1_000)}K`
-  if (fits(1_000_000)) return `${formatter.format(value / 1_000_000)}M`
-  return `${formatter.format(value / 1_000_000_000)}B`
+function ModelHealth({ quality }: { quality?: ModelOverview["last_30m"] }) {
+  const { t, i18n } = useTranslation()
+  if (!quality || quality.rpm === 0) {
+    return (
+      <Card>
+        <CardContent role="status" className="text-muted-foreground">
+          {quality ? t("analytics.noCalls") : t("analytics.unavailable")}
+        </CardContent>
+      </Card>
+    )
+  }
+  const number = new Intl.NumberFormat(i18n.resolvedLanguage, {
+    maximumFractionDigits: 1,
+  })
+  const percent = (v: number | null) =>
+    v == null ? t("analytics.unobserved") : number.format(v) + "%"
+  const seconds = (v: number | null) =>
+    v == null
+      ? t("analytics.unobserved")
+      : t("pages.realtimeStatus.units.seconds", {
+          count: number.format(v / 1000),
+        })
+  return (
+    <div className="grid min-w-0 gap-3 lg:grid-cols-3">
+      <StatisticsMetricCard
+        label={t("analytics.performance")}
+        icon={ListCheck}
+        valueLabel={t("pages.realtimeStatus.metrics.modelSuccessRate")}
+        value={percent(quality.model_success_rate)}
+        valueClassName={rateColor(quality.model_success_rate)}
+        secondary={{
+          label: t("pages.realtimeStatus.metrics.cacheHitRate"),
+          value: percent(quality.cache_hit_rate),
+        }}
+      />
+      <StatisticsMetricCard
+        label={t("analytics.speed")}
+        icon={Clock}
+        valueLabel={t("analytics.firstToken")}
+        value={seconds(quality.avg_first_token_time)}
+        valueClassName={durationColor(quality.avg_first_token_time, 3000, 6000)}
+        secondary={{
+          label: t("analytics.responseTime"),
+          value: seconds(quality.avg_response_time),
+          valueClassName: durationColor(
+            quality.avg_response_time,
+            10000,
+            30000
+          ),
+        }}
+      />
+      <StatisticsMetricCard
+        label={t("analytics.throughput")}
+        icon={Gauge}
+        valueLabel={t("analytics.tpm")}
+        value={formatStatCount(quality.tpm, number)}
+        hint={"TPM · " + t("analytics.tpm")}
+        secondary={{
+          label: t("analytics.rpm"),
+          value: formatStatCount(quality.rpm, number),
+          hint: "RPM · " + t("analytics.rpm"),
+        }}
+      />
+    </div>
+  )
 }
 
 const METRICS = [
-  { key: "model_calls", labelKey: "modelCalls", icon: Activity01Icon },
-  { key: "input_tokens", labelKey: "inputTokens", icon: TokenCircleIcon },
-  { key: "output_tokens", labelKey: "outputTokens", icon: AiChat02Icon },
-  { key: "tpm", labelKey: "tpm", icon: DashboardSpeed01Icon },
-  { key: "rpm", labelKey: "rpm", icon: GaugeIcon },
-  { key: "cache_hit_rate", labelKey: "cacheHitRate", icon: Database02Icon },
-  { key: "avg_response_time", labelKey: "avgResponseTime", icon: Clock01Icon },
-  {
-    key: "avg_first_token_time",
-    labelKey: "avgFirstTokenTime",
-    icon: Clock01Icon,
-  },
-  {
-    key: "model_success_rate",
-    labelKey: "modelSuccessRate",
-    icon: TaskDone01Icon,
-  },
+  { key: "model_calls", labelKey: "modelCalls", icon: Activity },
+  { key: "input_tokens", labelKey: "inputTokens", icon: CircleDot },
+  { key: "output_tokens", labelKey: "outputTokens", icon: MessageSquare },
 ] as const satisfies readonly {
-  key: keyof ModelOverview["last_24h"] | keyof ModelOverview["last_30m"]
+  key: keyof ModelOverview["last_24h"]
   labelKey: string
-  icon: IconSvgElement
+  icon: LucideIcon
 }[]
-
-type MetricKey = (typeof METRICS)[number]["key"]
-
-const PERIOD_METRICS = new Set<MetricKey>([
-  "model_calls",
-  "input_tokens",
-  "output_tokens",
-])
-const SHORT_METRICS = new Set<MetricKey>([
-  "tpm",
-  "rpm",
-  "cache_hit_rate",
-  "avg_response_time",
-  "avg_first_token_time",
-  "model_success_rate",
-])
-
-function StatisticsLoader() {
-  const { t } = useTranslation()
-  return (
-    <span
-      role="status"
-      aria-label={t("statistics.loading")}
-      className="inline-flex items-center justify-center text-muted-foreground"
-    >
-      <HugeiconsIcon
-        icon={Loading03Icon}
-        className="animate-spin motion-reduce:animate-none"
-        size={20}
-        strokeWidth={1.75}
-        aria-hidden="true"
-      />
-    </span>
-  )
-}
-
-function RealtimeMetricCard({
-  icon,
-  label,
-  valueLabel,
-  valueClassName,
-  qualifier,
-  pendingLabel,
-  comparison,
-  loading,
-}: {
-  icon: IconSvgElement
-  label: string
-  valueLabel: string
-  valueClassName?: string
-  qualifier?: string
-  pendingLabel?: string
-  comparison?: { current?: number; previous?: number }
-  loading: boolean
-}) {
-  return (
-    <Card className="gap-2 bg-muted/40 p-2 shadow-none ring-1 ring-border/70">
-      <CardHeader className="flex min-h-7 flex-row items-center gap-3 px-3 py-0">
-        <HugeiconsIcon
-          className="shrink-0 text-muted-foreground"
-          icon={icon}
-          size={16}
-          strokeWidth={1.75}
-        />
-        <CardTitle className="min-w-0 flex-1 font-mono text-sm font-medium uppercase tracking-wide text-muted-foreground">
-          {label}
-        </CardTitle>
-        {qualifier && (
-          <span className="ms-auto shrink-0 font-mono text-xs text-muted-foreground/70">
-            {qualifier}
-          </span>
-        )}
-      </CardHeader>
-      <CardContent
-        className={cn(
-          "min-h-20 flex-row items-center rounded-xl border border-border/60 bg-card p-5",
-          loading ? "justify-center" : "justify-between"
-        )}
-        aria-busy={loading}
-      >
-        {loading ? (
-          <StatisticsLoader />
-        ) : (
-          <>
-            <p
-              className={cn(
-                "min-w-0 break-words text-2xl font-medium tabular-nums tracking-tight",
-                valueClassName
-              )}
-              title={pendingLabel}
-              aria-label={
-                pendingLabel ? `${label}: ${pendingLabel}` : undefined
-              }
-            >
-              {valueLabel}
-            </p>
-            {comparison && <MetricComparison {...comparison} />}
-          </>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
 
 export function RealtimeStatusPage({
   overviewOnly = false,
 }: {
   overviewOnly?: boolean
 }) {
+  return overviewOnly ? <ModelOverviewCards /> : <ModelPageBlocks />
+}
+const modelPath = "/api/admin/v1/statistics/models/overview?block="
+function ModelPageBlocks() {
+  const { t, i18n } = useTranslation()
+  const health = t("pages.realtimeStatus.sections.modelHealth")
+  const distribution = t(
+    "pages.sessionReporting.taskAnalysis.modelMessageDistribution"
+  )
+  const [days, setDays] = useState(30)
+  return (
+    <section className="flex w-full min-w-0 flex-col gap-6 px-4 py-5 sm:px-6">
+      <StatisticsTimeRange days={days} onChange={setDays} />
+      <StatisticsBlock<Pick<ModelOverview, "hours" | "days" | "previous_usage">>
+        path={modelPath + "usage"}
+        label={t("analytics.history")}
+        skeleton={
+          <div className="space-y-4">
+            <MetricSkeletons
+              columns="grid-cols-2 lg:grid-cols-4"
+              labels={[
+                "modelCalls",
+                "inputTokens",
+                "outputTokens",
+                "modelConsumption",
+              ].map((id) => t("pages.realtimeStatus.metrics." + id))}
+            />
+            <div className="grid gap-4 lg:grid-cols-2">
+              {[
+                t("analytics.callsTrend"),
+                t("analytics.creditsTrend"),
+                t("analytics.inputTrend"),
+                t("analytics.outputTrend"),
+              ].map((label) => (
+                <SkeletonCard key={label} shape="chart" label={label} />
+              ))}
+            </div>
+          </div>
+        }
+      >
+        {(data) => <ModelUsagePanel model={data} days={days} />}
+      </StatisticsBlock>
+      <StatisticsBlock<Pick<ModelOverview, "message_distributions">>
+        path={modelPath + "distribution"}
+        label={distribution}
+        skeleton={<SkeletonCard shape="distribution" label={distribution} />}
+      >
+        {(data) => (
+          <StatisticsDistributionCard
+            {...modelDistribution(
+              t,
+              i18n.resolvedLanguage ?? i18n.language,
+              days,
+              data.message_distributions?.[days]
+            )}
+          />
+        )}
+      </StatisticsBlock>
+      <section className="space-y-3" aria-label={health}>
+        <header className="flex flex-wrap items-baseline gap-2">
+          <h2 className="text-base font-semibold">{health}</h2>
+          <span className="text-xs text-muted-foreground">
+            {t("analytics.last30m")}
+          </span>
+        </header>
+        <StatisticsBlock<Pick<ModelOverview, "last_30m">>
+          path={modelPath + "quality"}
+          label={health}
+          skeleton={
+            <MetricSkeletons
+              columns="lg:grid-cols-3"
+              labels={[
+                t("analytics.performance"),
+                t("analytics.speed"),
+                t("analytics.throughput"),
+              ]}
+            />
+          }
+        >
+          {(data) => <ModelHealth quality={data.last_30m} />}
+        </StatisticsBlock>
+      </section>
+    </section>
+  )
+}
+function ModelOverviewCards() {
   const { i18n, t } = useTranslation()
   const locale = i18n.resolvedLanguage ?? i18n.language
-  const numberFormatter = new Intl.NumberFormat(locale)
-  const secondsFormatter = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  })
   const tokenFormatter = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
     maximumFractionDigits: 1,
-    roundingMode: "ceil",
   })
   const formatTrendAmount = (value: number) =>
-    formatCompactAmount(value, tokenFormatter)
-  const creditsFormatter = new Intl.NumberFormat(locale, {
-    maximumFractionDigits: 0,
-    roundingMode: "ceil",
-  })
-  const formatCreditsAmount = (value: number) =>
-    formatCompactAmount(value, creditsFormatter)
-  const percentFormatter = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  })
+    formatStatCount(value, tokenFormatter)
   const modelRequest = useStatistics<ModelOverview>(
     "/api/admin/v1/statistics/models/overview",
     0,
@@ -222,7 +230,6 @@ export function RealtimeStatusPage({
   )
   const model = modelRequest.data
   const summary = model?.last_24h
-  const quality = model?.last_30m
   const modelDays =
     model?.days?.length === 90 &&
     model.days.every(
@@ -237,14 +244,6 @@ export function RealtimeStatusPage({
     )
       ? model.days
       : undefined
-  const modelCreditsTrend = modelDays?.map((day) => ({
-    date: day.date,
-    count: Number(day.credits),
-  }))
-  const modelCallsTrend = modelDays?.map((day) => ({
-    date: day.date,
-    count: day.model_calls,
-  }))
   const modelInputTrend = modelDays?.map((day) => ({
     date: day.date,
     count: day.input_tokens,
@@ -253,173 +252,54 @@ export function RealtimeStatusPage({
     date: day.date,
     count: day.output_tokens,
   }))
-  const valueLabels: Partial<Record<MetricKey, string>> = {
-    ...(summary
-      ? {
-          model_calls:
-            summary.model_calls == null
-              ? "—"
-              : numberFormatter.format(summary.model_calls),
-          input_tokens:
-            summary.input_tokens == null
-              ? "—"
-              : formatCompactAmount(summary.input_tokens, tokenFormatter),
-          output_tokens:
-            summary.output_tokens == null
-              ? "—"
-              : formatCompactAmount(summary.output_tokens, tokenFormatter),
-        }
-      : {}),
-    ...(quality
-      ? {
-          tpm:
-            quality.tpm == null
-              ? "—"
-              : formatCompactAmount(quality.tpm, tokenFormatter),
-          rpm:
-            quality.rpm == null
-              ? "—"
-              : numberFormatter.format(Math.ceil(quality.rpm)),
-          cache_hit_rate:
-            quality.cache_hit_rate == null
-              ? "—"
-              : `${percentFormatter.format(quality.cache_hit_rate)}%`,
-          avg_response_time:
-            quality.avg_response_time == null
-              ? "—"
-              : t("pages.realtimeStatus.units.seconds", {
-                  count: secondsFormatter.format(
-                    quality.avg_response_time / 1000
-                  ),
-                }),
-          avg_first_token_time:
-            quality.avg_first_token_time == null
-              ? "—"
-              : t("pages.realtimeStatus.units.seconds", {
-                  count: secondsFormatter.format(
-                    quality.avg_first_token_time / 1000
-                  ),
-                }),
-          model_success_rate:
-            quality.model_success_rate == null
-              ? "—"
-              : `${percentFormatter.format(quality.model_success_rate)}%`,
-        }
-      : {}),
-  }
-
   const renderMetric = (metric: (typeof METRICS)[number]) => {
-    const source = SHORT_METRICS.has(metric.key) ? quality : summary
     return (
-      <RealtimeMetricCard
-        icon={metric.icon}
+      <StatisticsMetricCard
         key={metric.key}
-        label={t(`pages.realtimeStatus.metrics.${metric.labelKey}`)}
-        valueLabel={valueLabels[metric.key] ?? "—"}
+        icon={metric.icon}
+        label={t("pages.realtimeStatus.metrics." + metric.labelKey)}
+        value={
+          summary?.[metric.key] == null
+            ? "—"
+            : formatTrendAmount(summary[metric.key])
+        }
         loading={modelRequest.loading}
+        period={t("pages.realtimeStatus.period24h")}
         comparison={
-          metric.key === "model_calls" ||
-          metric.key === "input_tokens" ||
-          metric.key === "output_tokens"
-            ? {
-                current: summary?.[metric.key],
-                previous: model?.previous_24h?.[metric.key],
-              }
-            : undefined
-        }
-        valueClassName={
-          metric.key === "avg_first_token_time"
-            ? durationColor(quality?.avg_first_token_time, 3_000, 6_000)
-            : metric.key === "avg_response_time"
-              ? durationColor(quality?.avg_response_time, 10_000, 30_000)
-              : metric.key === "cache_hit_rate" ||
-                  metric.key === "model_success_rate"
-                ? rateColor(quality?.[metric.key])
-                : undefined
-        }
-        pendingLabel={
-          source &&
-          (source as Record<string, unknown>)[metric.key] === undefined
-            ? t("pages.realtimeStatus.pendingMetric")
-            : undefined
-        }
-        qualifier={
-          metric.key === "avg_response_time" ||
-          metric.key === "avg_first_token_time"
-            ? `${t("pages.realtimeStatus.period30m")} - ${t("pages.realtimeStatus.average")}`
-            : SHORT_METRICS.has(metric.key)
-              ? t("pages.realtimeStatus.period30m")
-              : PERIOD_METRICS.has(metric.key)
-                ? t("pages.realtimeStatus.period24h")
-                : undefined
+          <MetricComparison
+            current={summary?.[metric.key]}
+            previous={model?.previous_24h?.[metric.key]}
+          />
         }
       />
     )
   }
 
   return (
-    <section
-      className={cn(
-        "flex min-w-0 flex-col gap-4",
-        !overviewOnly && "flex-1 p-4 pt-0"
-      )}
-    >
+    <section className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-col gap-5">
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {METRICS.filter(
-            (metric) => !overviewOnly || PERIOD_METRICS.has(metric.key)
-          ).map(renderMetric)}
+          {METRICS.map(renderMetric)}
         </div>
-        {!overviewOnly && (
-          <ModelMessageDistributionCard
-            distribution={model?.message_distribution}
-            loading={modelRequest.loading}
-          />
-        )}
         <div className="flex flex-col gap-2">
           <div className="grid gap-5 lg:grid-cols-2">
-            {!overviewOnly && (
-              <>
-                <TrendCard
-                  icon={Coins01Icon}
-                  title={t("pages.realtimeStatus.metrics.modelConsumption")}
-                  periodLabel={t("pages.realtimeStatus.period90d")}
-                  points={modelCreditsTrend}
-                  loading={modelRequest.loading}
-                  formatValue={formatCreditsAmount}
-                  color="var(--color-yellow-500)"
-                  barClassName="fill-yellow-500"
-                />
-                <TrendCard
-                  icon={Activity01Icon}
-                  title={t("pages.realtimeStatus.callsTrend")}
-                  periodLabel={t("pages.realtimeStatus.period90d")}
-                  points={modelCallsTrend}
-                  loading={modelRequest.loading}
-                  color="var(--color-emerald-500)"
-                  barClassName="fill-emerald-500"
-                />
-              </>
-            )}
             <TrendCard
-              icon={TokenCircleIcon}
+              icon={CircleDot}
               title={t("pages.realtimeStatus.metrics.inputTokens")}
               periodLabel={t("pages.realtimeStatus.period90d")}
               points={modelInputTrend}
               loading={modelRequest.loading}
               formatValue={formatTrendAmount}
-              color="var(--color-emerald-400)"
-              barClassName="fill-emerald-400"
+              color={statsColor.input}
             />
             <TrendCard
-              icon={AiChat02Icon}
+              icon={MessageSquare}
               title={t("pages.realtimeStatus.metrics.outputTokens")}
               periodLabel={t("pages.realtimeStatus.period90d")}
               points={modelOutputTrend}
               loading={modelRequest.loading}
               formatValue={formatTrendAmount}
-              color="var(--color-emerald-600)"
-              barClassName="fill-emerald-600"
+              color={statsColor.output}
             />
           </div>
         </div>

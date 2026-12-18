@@ -385,31 +385,15 @@ CREATE INDEX image_jobs_session_idx
 
 ## 5. 设置和设备登记
 
-### 5.1 会话上报开关
+### 5.1 会话上报能力
 
-`GET /api/v1/settings` 的 `settings` 增加：
+GET /api/v1/settings 返回实际生效的策略。无配置时默认只采集统计：
 
-```json
-{
-  "session_reporting": {
-    "enabled": true,
-    "level": "stats"
-  }
-}
-```
+    {"session_reporting":{"enabled":true,"level":"stats","facts_version":2}}
 
-规则：
+保留已关闭的配置。关闭时拒绝会话 PUT、轮次 POST 和会话目录，网关忽略会话关联但不影响正常调用。统计模式不保存新上报的会话标题、轮次标题、标题来源、正文和截断标记，不清除已存在的历史记录。
 
-- 旧版本服务端未返回配置段时，客户端不发送会话上报和会话请求头；新版本服务端合成默认 `enabled=true`。管理员设置 `enabled=false` 后，客户端停止上报，服务端拒绝会话 PUT/轮次 POST，并在模型、MCP、生图网关忽略会话请求头、保持调用可用。
-- `level=stats`：启用第一期。
-- `level=full`：属于第二期能力；第一期服务端将其降级为 `stats`，不开放正文接口。
-- 未知 level 按 `stats` 处理。
-- 设备登记不受该开关影响。
-- 现有 ETag 轮询支持配置热更新。
-- 新版本服务端在缺少配置记录时合成默认值 `enabled=true, level=stats`，不需要依赖配置行预置；旧版本服务端缺少整个配置段时，客户端按关闭处理。
-- 需要同步扩展 settings 的数据库 key 约束、白名单、校验、管理端读写和 Agent 配置输出，不能只修改响应 JSON。
-
-服务端必须通过请求字段白名单强制第一期边界，不能只依赖客户端不发送内容。
+旧版即使配置为 full 也只向客户端下发 stats，升级后仍按 stats 处理。仅在完成数据采集授权后，管理员才可通过 PUT /api/admin/v1/settings/session_reporting 明确提交 `{"schema_version":1,"value":{"enabled":true,"level":"full","confirm_full":true}}` 开启正文采集。切回 stats 或关闭时不需要确认。facts_version 只代表支持的事实版本，不代表正文采集授权。
 
 ### 5.2 设备登记
 
@@ -786,7 +770,7 @@ ResolveSession(user_id, session_header, parent_header)
 
 - 空库执行 migration up、down、up 成功。
 - 现有数据库升级后旧统计和计费链路仍可运行。
-- settings 迁移后新服务端默认输出 `session_reporting.enabled=true, level=stats`，旧客户端忽略未知配置。
+- 未配置时默认仅上报统计，存量关闭配置保持关闭，完整上报需明确确认。
 - 首次会话 PUT 认领宿主后，无论后续元数据 PUT 与轮次 POST 谁先到达，最终派生列一致；未登记的会话不能直接 POST 轮次。
 - 并发首个网关调用只创建一个占位会话。
 - 轮次重复上传不重复计数；相同序号不同 hash 被拒绝。

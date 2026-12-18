@@ -61,8 +61,15 @@ try {
         }
       else if (p.endsWith("/branding")) body = { product_name: "MonkeyAI" }
       else if (p.endsWith("/license/status")) body = { state: "valid" }
+      else if (p.endsWith("/ldap"))
+        body = { enabled: false, revision: 0, config: {} }
       else if (p.endsWith("/settings"))
-        body = { settings: [{ key: "authentication", value: authentication }] }
+        body = {
+          settings: [
+            { key: "authentication", value: authentication },
+            { key: "email", value: {} },
+          ],
+        }
       else if (p.endsWith("/settings/authentication")) {
         authenticationWrites++
         if (holdAuthentication)
@@ -79,18 +86,19 @@ try {
         Object.assign(authentication, route.request().postDataJSON().value)
         body = { value: authentication }
       } else if (p.endsWith("/tags")) body = { items: [] }
-      else if (p.endsWith("/clients/overview"))
+      else if (p.endsWith("/endpoints/overview"))
         body = {
-          metric: "sessions",
+          metric: "devices",
           total: 10,
+          users: 3,
           distributions: {
             client_type: [{ value: "desktop", count: 10 }],
             platform: [{ value: "windows", count: 10 }],
             client_version: [{ value: "1.0", count: 10 }],
           },
         }
-      else if (p.endsWith("/session-reporting/clients"))
-        body = { items: [], next_cursor: null }
+      else if (p.endsWith("/endpoints"))
+        body = { items: [], page: 1, page_size: 50, has_next: false }
       else if (p.endsWith("/billing/entries"))
         body = {
           items: rows,
@@ -123,9 +131,13 @@ try {
   })
 
   await page.goto(`${baseURL}/`)
+  const windows = page.locator("#downloads button").filter({ hasText: "Windows" })
+  await windows.click()
   await page.waitForFunction(() =>
     document.querySelector('a[href="/downloads/windows.zip"]')
   )
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
   assert.equal(
     await page.evaluate(
       () => getComputedStyle(document.querySelector("header > div")).display
@@ -158,13 +170,25 @@ try {
         document.querySelectorAll("tbody tr"),
         (tr) => tr.getBoundingClientRect().height
       ),
+      cellsFit: Array.from(document.querySelectorAll("tbody td")).every((td) => {
+        const style = getComputedStyle(td)
+        return (
+          style.paddingTop === "4px" &&
+          style.paddingBottom === "4px" &&
+          td.scrollHeight <= td.clientHeight
+        )
+      }),
+      lastBorder: getComputedStyle(document.querySelector("tbody tr:last-child"))
+        .borderBottomWidth,
       background: getComputedStyle(document.body).backgroundColor,
       border: getComputedStyle(document.querySelector("tbody tr"))
         .borderBottomWidth,
     }))
     assert.equal(metrics.header, 48)
     assert.deepEqual(metrics.rows, [48, 48, 48])
+    assert.ok(metrics.cellsFit)
     assert.equal(metrics.border, "1px")
+    assert.equal(metrics.lastBorder, "1px")
     assert.equal(
       metrics.background,
       dark ? "rgb(10, 10, 10)" : "rgb(255, 255, 255)"
@@ -270,7 +294,7 @@ try {
     "row"
   )
   await page.evaluate(() => {
-    document.querySelector('[role="figure"]').style.width = "315px"
+    document.querySelector('[role="figure"]').style.width = "299px"
   })
   await page.waitForFunction(
     () =>
@@ -278,7 +302,7 @@ try {
       "false"
   )
   await page.evaluate(() => {
-    document.querySelector('[role="figure"]').style.width = "317px"
+    document.querySelector('[role="figure"]').style.width = "300px"
   })
   await page.waitForFunction(
     () =>

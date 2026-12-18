@@ -1,11 +1,8 @@
+import { SettingsTableArea } from "@/components/settings-layout"
+import { StatSkeleton } from "@/components/statistics-skeleton"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { useSearchParams } from "react-router-dom"
-import {
-  FilterHorizontalIcon,
-  Loading03Icon,
-  Search02Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ListFilter, Search } from "lucide-react"
 import { addDays } from "date-fns"
 import { useTranslation } from "react-i18next"
 import { useAppToast } from "@/components/animated-toast-provider"
@@ -13,10 +10,11 @@ import { LocalizedMessage } from "@/components/localized-message"
 import { translateMessage, uiError, type UiMessage } from "@/lib/ui-message"
 import { requestErrorToast } from "@/lib/request-error-toast"
 import { AccountDialog } from "@/components/billing/account-dialog"
+import { StatisticsGroupSelect } from "@/components/statistics-group"
+import { useGroupPath } from "@/hooks/use-statistics-group"
 import { ClientDistributionCards } from "@/components/client-distribution-cards"
 import { DatePickerField } from "@/components/date-picker-field"
 import { TablePagination } from "@/components/table-pagination"
-import { TableLoading } from "@/components/table-loading"
 import { TableLoadError } from "@/components/table-load-error"
 import { UserAvatar } from "@/components/user-avatar"
 import { Button } from "@/components/ui/button"
@@ -31,7 +29,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Table,
   TableBody,
@@ -165,7 +162,8 @@ export function ClientAnalysisPage() {
   const [searching, setSearching] = useState(false)
   const [hasSearched, setHasSearched] = useState(false)
   const [errorMessage, setError] = useState<UiMessage>()
-  const error = errorMessage === undefined ? undefined : translateMessage(t, errorMessage)
+  const error =
+    errorMessage === undefined ? undefined : translateMessage(t, errorMessage)
   const [accountUserID, setAccountUserID] = useState<string | null>(null)
   if (draftQuery !== query) {
     setDraftQuery(query)
@@ -183,13 +181,20 @@ export function ClientAnalysisPage() {
     draft.until && !Number.isNaN(Date.parse(draft.until))
       ? startOfLocalDay(new Date(new Date(draft.until).getTime() - 1))
       : undefined
-  const path = `${devicePaths.list}?${query}&page=${page}&page_size=${pageSize}`
-  const overviewPath = `${devicePaths.overview}?${query}`
+  const path = useGroupPath(
+    `${devicePaths.list}?${query}&page=${page}&page_size=${pageSize}`
+  )
+  const overviewPath = useGroupPath(`${devicePaths.overview}?${query}`)
   const overviewKey = `${overviewPath}:${revision}:${overviewRetry}`
   const overviewLoading = overviewResponse?.key !== overviewKey
   const overview = overviewLoading ? undefined : overviewResponse.data
-  const overviewErrorMessage = overviewLoading ? undefined : overviewResponse.error
-  const overviewError = overviewErrorMessage === undefined ? undefined : translateMessage(t, overviewErrorMessage)
+  const overviewErrorMessage = overviewLoading
+    ? undefined
+    : overviewResponse.error
+  const overviewError =
+    overviewErrorMessage === undefined
+      ? undefined
+      : translateMessage(t, overviewErrorMessage)
   const searchBusy = searching || (hasSearched && overviewLoading)
   const items = data?.items ?? []
   const displayedColumns = columns.filter((column) =>
@@ -212,7 +217,10 @@ export function ClientAnalysisPage() {
       })
       .catch((reason: Error) => {
         if (controller.signal.aborted) return
-        setOverviewResponse({ key: overviewKey, error: uiError(reason, "webUi.requestFailed") })
+        setOverviewResponse({
+          key: overviewKey,
+          error: uiError(reason, "webUi.requestFailed"),
+        })
         showToast(requestErrorToast(reason))
       })
     return () => controller.abort()
@@ -246,7 +254,11 @@ export function ClientAnalysisPage() {
         if (isSearch)
           showToast({
             status: "success",
-            title: <LocalizedMessage message={{ key: "pages.operationLogs.filters.searchSuccess" }} />,
+            title: (
+              <LocalizedMessage
+                message={{ key: "pages.operationLogs.filters.searchSuccess" }}
+              />
+            ),
           })
       })
       .catch((reason: Error) => {
@@ -355,7 +367,7 @@ export function ClientAnalysisPage() {
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-4 p-4 pt-px lg:h-[calc(100vh-5rem)] lg:flex-none lg:overflow-hidden">
+    <section className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 p-4 pt-px sm:px-6 lg:h-[calc(100vh-5rem)] lg:flex-none lg:overflow-hidden">
       <ClientDistributionCards
         data={overview}
         loading={overviewLoading}
@@ -504,6 +516,7 @@ export function ClientAnalysisPage() {
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+            <StatisticsGroupSelect />
             {visibleFields.has("last_active_at") && (
               <>
                 <DatePickerField
@@ -544,10 +557,7 @@ export function ClientAnalysisPage() {
               <DropdownMenuTrigger
                 render={<Button type="button" variant="outline" />}
               >
-                <HugeiconsIcon
-                  icon={FilterHorizontalIcon}
-                  data-icon="inline-start"
-                />
+                <ListFilter data-icon="inline-start" />
                 {t("common.more")}
               </DropdownMenuTrigger>
               <DropdownMenuOptionsContent align="start">
@@ -581,15 +591,7 @@ export function ClientAnalysisPage() {
               type="submit"
               disabled={loading || searchBusy || overviewLoading}
             >
-              <HugeiconsIcon
-                icon={searchBusy ? Loading03Icon : Search02Icon}
-                data-icon="inline-start"
-                className={
-                  searchBusy
-                    ? "animate-spin motion-reduce:animate-none"
-                    : undefined
-                }
-              />
+              <Search data-icon="inline-start" />
               {t("pages.operationLogs.filters.search")}
             </Button>
             <DropdownMenu>
@@ -628,10 +630,7 @@ export function ClientAnalysisPage() {
               </p>
             )}
           </form>
-          <ScrollArea
-            horizontal
-            className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-          >
+          <SettingsTableArea className="border-0">
             <Table
               className={cn(
                 !items.length && "h-full",
@@ -685,7 +684,7 @@ export function ClientAnalysisPage() {
                       className="h-full text-center text-muted-foreground"
                     >
                       {loading ? (
-                        <TableLoading />
+                        <StatSkeleton shape="rows" className="px-4" />
                       ) : error ? (
                         <TableLoadError
                           error={error}
@@ -699,7 +698,7 @@ export function ClientAnalysisPage() {
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </SettingsTableArea>
           <TablePagination
             page={page}
             pageSize={pageSize}

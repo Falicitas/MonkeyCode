@@ -115,7 +115,7 @@ func TestClientDistributionRoundTrip(t *testing.T) {
 		t.Fatal("拒绝切换时应保留原配置", state)
 	}
 	call("POST", oss+"/test", nil, 200)
-	publish := func(v, apk string) {
+	publish := func(v, apk string) map[string]any {
 		t.Helper()
 		mobile := []byte(fmt.Sprintf(`{"versions":{"%s":{"ios":{"appStoreUrl":"https://apps.apple.com/test"}}}}`, v))
 		objects := map[string][]byte{
@@ -154,11 +154,11 @@ func TestClientDistributionRoundTrip(t *testing.T) {
 			t.Fatal("发布失败不能产生成功导入记录")
 		}
 		in["package_sha256"] = prev["package_sha256"]
-		call("POST", base+"/publish", in, 200)
+		return call("POST", base+"/publish", in, 200)
 	}
-	publish("1.0.0", "first-build.apk")
+	standby := publish("1.0.0", "first-build.apk")
 	first := call("GET", base, nil, 200)
-	if first["mode"] != "online" {
+	if first["mode"] != "online" || standby["mode"] != "online" || standby["active"] != first["active"] || standby["id"] != first["active"] {
 		t.Fatal("发布资源包不应自动切换更新源", first)
 	}
 	call("PATCH", base+"/mode", map[string]any{"mode": "offline", "revision": first["revision"]}, 200)
@@ -191,7 +191,12 @@ func TestClientDistributionRoundTrip(t *testing.T) {
 	}
 	call("PATCH", base+"/mode", map[string]any{"mode": "online", "revision": first["revision"]}, 412)
 	call("POST", oss+"/test", nil, 200)
-	publish("1.0.1", "renamed.apk")
+	registered := publish("1.0.1", "renamed.apk")
+	if registered["mode"] != "offline" || registered["active"] != first["active"] || registered["id"] == first["active"] {
+		t.Fatal("跨存储发布只能登记版本", registered)
+	}
+	redirect("GET", android, firstAPK)
+	call("PATCH", base+"/mode", map[string]any{"mode": "offline", "target": registered["id"], "revision": registered["revision"]}, 200)
 	ext := call("GET", "/auth/branding", nil, 200)["client_updates"].(map[string]any)["feed_urls"].(map[string]any)
 	if ext["desktop"] != read.URL+"/client-dl/desktop/" || ext["mobile"] != read.URL+"/client-dl/mobile/" || ext["runtime"] != read.URL+"/client-dl/desktop/runtime/" {
 		t.Fatal(ext)

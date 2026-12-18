@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/reportcatalog"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/session/sqlc"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
@@ -45,7 +47,8 @@ func (s *Service) putSession(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	if err := s.checkReporting(r.Context()); err != nil {
+	full, err := s.checkReporting(r.Context())
+	if err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
@@ -100,11 +103,7 @@ func (s *Service) putSession(w http.ResponseWriter, r *http.Request) {
 		resource.Fail(r.Context(), w, err)
 		return
 	}
-	if err := validateSessionTimes(in, row); err != nil {
-		resource.Fail(r.Context(), w, err)
-		return
-	}
-	stateChanged, stateHash, err := validateState(in, row)
+	stateChanged, stateHash, err := validateState(in, row, full)
 	if err != nil {
 		resource.Fail(r.Context(), w, err)
 		return
@@ -124,6 +123,13 @@ func (s *Service) putSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if stateChanged {
+		if !full {
+			in.Title, in.TitleSource = nil, nil
+		}
+		if err := validateSessionTimes(in, row); err != nil {
+			resource.Fail(r.Context(), w, err)
+			return
+		}
 		payload, err := json.Marshal(resource.Object{
 			"id": id, "state_seq": *in.StateSeq,
 			"state_hash": hex.EncodeToString(stateHash), "received_at": now,
@@ -136,23 +142,28 @@ func (s *Service) putSession(w http.ResponseWriter, r *http.Request) {
 			resource.Fail(r.Context(), w, err)
 			return
 		}
-	}
-	payload, err := json.Marshal(resource.Object{
-		"id": id, "session_type": *in.SessionType, "client_type": in.Client.Type,
-		"client_version": in.Client.Version, "engine_version": in.Client.EngineVersion,
-		"runtime_version": in.Client.RuntimeVersion, "title": optionalString(in.Title),
-		"title_source": optionalString(in.TitleSource), "expert_id": optionalString(in.ExpertID),
-		"model_id": optionalString(in.ModelID), "mode": optionalString(in.Mode),
-		"workspace_kind": optionalString(in.WorkspaceKind), "started_at": in.StartedAt.Time,
-		"client_deleted_at": optionalTime(in.ClientDeletedAt), "received_at": now,
-	})
-	if err != nil {
-		resource.Fail(r.Context(), w, err)
-		return
-	}
-	if err := q.SaveSession(r.Context(), payload); err != nil {
-		resource.Fail(r.Context(), w, err)
-		return
+		// 会话级外键只关联后台专家，内置专家的归属记录在轮次上。
+		expertID := in.ExpertID
+		if expertID != nil && reportcatalog.IsBuiltinExpert(*expertID) {
+			expertID = nil
+		}
+		payload, err = json.Marshal(resource.Object{
+			"id": id, "session_type": *in.SessionType, "client_type": in.Client.Type,
+			"client_version": in.Client.Version, "engine_version": in.Client.EngineVersion,
+			"runtime_version": in.Client.RuntimeVersion, "title": optionalString(in.Title),
+			"title_source": optionalString(in.TitleSource), "expert_id": optionalString(expertID),
+			"model_id": optionalString(in.ModelID), "mode": optionalString(in.Mode),
+			"workspace_kind": optionalString(in.WorkspaceKind), "started_at": in.StartedAt.Time.Round(time.Microsecond),
+			"client_deleted_at": optionalTime(in.ClientDeletedAt), "received_at": now,
+		})
+		if err != nil {
+			resource.Fail(r.Context(), w, err)
+			return
+		}
+		if err := q.SaveSession(r.Context(), payload); err != nil {
+			resource.Fail(r.Context(), w, err)
+			return
+		}
 	}
 	row, err = readSession(r.Context(), tx, id, true)
 	if err != nil {
@@ -214,7 +225,7 @@ func validateSessionInput(in sessionInput) error {
 func validateSessionTimes(in sessionInput, row sessionRow) error {
 	started := row.StartedAt
 	if in.StartedAt != nil {
-		started = in.StartedAt.Time
+		started = in.StartedAt.Time.Round(time.Microsecond)
 		if !row.Placeholder && started.Before(row.StartedAt) {
 			return sessionFailure(http.StatusBadRequest, "time_order", "started_at 不能早于已记录时间")
 		}
@@ -225,27 +236,91 @@ func validateSessionTimes(in sessionInput, row sessionRow) error {
 	return nil
 }
 
-func validateState(in sessionInput, row sessionRow) (bool, []byte, error) {
+func stateDigest(in sessionInput, statsOnly bool) ([]byte, error) {
 	in.Runtime = nil
+	if statsOnly {
+		in.Title, in.TitleSource = nil, nil
+	}
 	data, err := json.Marshal(in)
 	if err != nil {
 		slog.With("error", err, "module", "session").Warn("校验会话状态失败")
-		return false, nil, invalidState("会话快照无法规范化").WithCause(err)
+		return nil, invalidState("会话快照无法规范化").WithCause(err)
+	}
+	if statsOnly {
+		// 区分按策略省略标题和完整上报时确实没有标题。
+		data = append([]byte("stats:"), data...)
 	}
 	digest := sha256.Sum256(data)
-	hash := digest[:]
-	switch {
-	case *in.StateSeq < row.StateSeq:
-		return false, nil, web.Reject(http.StatusConflict, "stale_state_seq", "state_seq 已过期").WithReferences(resource.Object{"state_seq": row.StateSeq})
-	case *in.StateSeq == row.StateSeq && row.StateHash == nil:
-		return true, hash, nil
-	case *in.StateSeq == row.StateSeq && !bytes.Equal(hash, row.StateHash):
-		return false, nil, conflict("state_conflict", "相同 state_seq 的 state_hash 不一致")
-	case *in.StateSeq == row.StateSeq:
-		return false, nil, nil
-	default:
-		return true, hash, nil
+	return digest[:], nil
+}
+
+// 完整上报含隐私字段时，原摘要后紧跟统计摘要。原有单摘要仍按原格式读取。
+func replayDigest(stored []byte, redacted bool) []byte {
+	if len(stored) != 2*sha256.Size {
+		return stored
 	}
+	if redacted {
+		return stored[sha256.Size:]
+	}
+	return stored[:sha256.Size]
+}
+
+func validateState(in sessionInput, row sessionRow, full bool) (bool, []byte, error) {
+	if *in.StateSeq < row.StateSeq {
+		return false, nil, web.Reject(http.StatusConflict, "stale_state_seq", "state_seq 已过期").WithReferences(resource.Object{"state_seq": row.StateSeq})
+	}
+	hasTitle := in.Title != nil || in.TitleSource != nil
+	if *in.StateSeq > row.StateSeq || row.StateHash == nil {
+		hash, err := stateDigest(in, !full)
+		if err == nil && full && hasTitle {
+			stats, err := stateDigest(in, true)
+			if err != nil {
+				return false, nil, err
+			}
+			hash = append(hash, stats...)
+		}
+		return err == nil, hash, err
+	}
+	if len(row.StateHash) == 2*sha256.Size {
+		redacted := !full && !hasTitle
+		hash, err := stateDigest(in, redacted)
+		if err != nil {
+			return false, nil, err
+		}
+		if bytes.Equal(hash, replayDigest(row.StateHash, redacted)) {
+			return false, nil, nil
+		}
+		return false, nil, conflict("state_conflict", "相同 state_seq 的 state_hash 不一致")
+	}
+	for _, statsOnly := range []bool{false, true} {
+		hash, err := stateDigest(in, statsOnly)
+		if err != nil {
+			return false, nil, err
+		}
+		if bytes.Equal(hash, row.StateHash) {
+			return false, nil, nil
+		}
+	}
+	if !full && row.StateHashVersion == nil {
+		type titleFields struct{ title, source *string }
+		// 早期统计摘要剔除了标题且没有标记。
+		candidates := []titleFields{{}}
+		if !hasTitle {
+			// 旧完整摘要只包含当次提交的字段，数据库却分别保留两列的上一次值。
+			candidates = []titleFields{{&row.Title, row.TitleSource}, {&row.Title, nil}, {nil, row.TitleSource}}
+		}
+		for _, fields := range candidates {
+			in.Title, in.TitleSource = fields.title, fields.source
+			hash, err := stateDigest(in, false)
+			if err != nil {
+				return false, nil, err
+			}
+			if bytes.Equal(hash, row.StateHash) {
+				return false, nil, nil
+			}
+		}
+	}
+	return false, nil, conflict("state_conflict", "相同 state_seq 的 state_hash 不一致")
 }
 
 func inputString(value *string) string {
@@ -279,6 +354,12 @@ func contains(values []string, value string) bool {
 }
 
 func turnHash(in turnInput, facts int32) ([]byte, error) {
+	// MonkeyAIX 已在 v1 上报开轮专家。保留其原始键参与摘要，缺省时 omitempty 保持老摘要。
+	if facts < 2 {
+		in.UsageCoverage = nil
+		in.ResourceUsage = nil
+		in.CoveredTypes = nil
+	}
 	data, err := json.Marshal(struct {
 		FactsVersion int32     `json:"facts_version"`
 		Turn         turnInput `json:"turn"`

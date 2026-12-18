@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/directory"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/member"
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"net/http/httptest"
 	"os"
@@ -160,6 +161,66 @@ func TestDirectoryAutoBind(t *testing.T) {
 	if u, err := login(entry, false); err != nil || u.ID != id {
 		t.Fatal("后续登录未按稳定 ID 匹配", err)
 	}
+}
+
+func TestDeleteDirectory(t *testing.T) {
+	db := emailDatabase(t)
+	ctx := t.Context()
+	service := newTestService(db, authenticationStub{json.RawMessage("{}")}, "").WithDirectory(t.TempDir())
+	service.writer = directoryTestWriter{testUserWriter{pool: db}}
+	admin, err := service.insertUser(ctx, "管理员", "admin@example.test", "admin", "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	service.RegisterAdmin(router)
+	remove := func(actor User, revision int64, want int) {
+		t.Helper()
+		body, _ := json.Marshal(directoryInput{Revision: revision})
+		request := httptest.NewRequest("POST", "/ldap/delete", strings.NewReader(string(body)))
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request.WithContext(context.WithValue(ctx, userContextKey{}, actor)))
+		if response.Code != want {
+			t.Fatalf("删除目录返回 %d，预期 %d：%s", response.Code, want, response.Body.String())
+		}
+	}
+	if _, err = db.Exec(ctx, `UPDATE ldap_connections SET enabled=true, revision=1, config='{"url":"ldaps://example.test","auto_register":true}', secret='fixture'`); err != nil {
+		t.Fatal(err)
+	}
+	before, err := loadDirectory(ctx, db, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := directory.Entry{Subject: "member", Name: "成员", Email: "member@example.test"}
+	user, err := service.directoryMember(ctx, before, entry, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = service.createBrowserSession(ctx, user.ID, "session", "ldap", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	remove(user, before.Revision, 403)
+	remove(admin, before.Revision-1, 409)
+	remove(admin, before.Revision, 200)
+	after, err := loadDirectory(ctx, db, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Enabled || after.ID == before.ID || after.Revision <= before.Revision || after.Config != (directory.Config{}) || after.secret != nil {
+		t.Fatal("目录未清空或仍在沿用旧身份")
+	}
+	var revoked bool
+	err = db.QueryRow(ctx, `SELECT ldap_managed($1)
+		AND NOT EXISTS (SELECT FROM browser_sessions WHERE user_id=$1 AND revoked_at IS NULL)
+		AND EXISTS (SELECT FROM audits WHERE action='delete_ldap' AND target_id=$2)`, user.ID, before.ID).Scan(&revoked)
+	if err != nil || !revoked {
+		t.Fatal("删除后应保留成员的目录限制、撤销会话并记录审计", err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE ldap_connections SET config='{"url":"ldaps://other.test"}', revision=revision+1`); err != nil {
+		t.Fatal(err)
+	}
+	remove(admin, before.Revision, 409)
+	remove(admin, after.Revision+1, 200)
 }
 
 func TestDirectoryLive(t *testing.T) {

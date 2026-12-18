@@ -29,7 +29,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import {
-  Card,
   CardHeader,
   CardFooter,
   CardTitle,
@@ -48,18 +47,19 @@ import {
 import { HostSetupDialog } from "@/components/environments/host-setup-dialog"
 import { SpecificationsDialog } from "@/components/environments/specifications-dialog"
 import { SystemImagesDialog } from "@/components/environments/system-images-dialog"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { Box, Cpu, Info } from "lucide-react"
 import {
-  Add01Icon,
-  MoreHorizontalIcon,
-  PlayIcon,
-  PauseIcon,
-  Edit02Icon,
-  Delete02Icon,
-  ArrowRight01Icon,
+  Box,
+  ChevronRightIcon,
+  Cpu,
   DotIcon,
-} from "@hugeicons/core-free-icons"
+  EllipsisIcon,
+  Info,
+  PauseIcon,
+  PencilIcon,
+  PlayIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -355,7 +355,7 @@ export function EngineHostsPage({
               disabled={busy}
               onClick={() => void create()}
             >
-              <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
+              <PlusIcon aria-hidden="true" />
               {text("add")}
             </Button>
           </div>
@@ -388,20 +388,19 @@ export function EngineHostsPage({
               ]),
             ].join(", ")
             return (
-              <Card
+              <article
                 key={host.id}
-                size="sm"
+                aria-label={label}
                 className={cn(
-                  "min-w-0",
-                  !host.enabled &&
-                    "bg-muted ring-gray-300 dark:bg-muted dark:ring-gray-700"
+                  "min-w-0 space-y-2 py-4 text-sm [--card-spacing:1rem]",
+                  !host.enabled && "bg-muted"
                 )}
               >
                 <CardHeader>
                   <div className="flex min-w-0 items-start gap-3">
                     <OSIcon name={system?.os_name} avatar />
                     <div className="min-w-0 flex-1">
-                      <CardTitle className="flex min-w-0 items-center gap-2">
+                      <CardTitle className="flex min-w-0 items-center gap-2 text-sm">
                         <button
                           type="button"
                           className="min-w-0 truncate text-start transition-colors hover:text-blue-600 dark:hover:text-blue-400"
@@ -427,11 +426,7 @@ export function EngineHostsPage({
                         <span className="shrink-0">
                           {system?.os_name || missingValue}
                         </span>
-                        <HugeiconsIcon
-                          icon={DotIcon}
-                          className="size-4 shrink-0"
-                          aria-hidden="true"
-                        />
+                        <DotIcon className="size-4 shrink-0" aria-hidden="true" />
                         <span
                           className="truncate"
                           title={addresses || text("ipPending")}
@@ -451,11 +446,7 @@ export function EngineHostsPage({
                           />
                         }
                       >
-                        <HugeiconsIcon
-                          icon={MoreHorizontalIcon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
+                        <EllipsisIcon aria-hidden="true" />
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuGroup>
@@ -468,11 +459,7 @@ export function EngineHostsPage({
                             }
                             onClick={() => void changeScheduling(host, true)}
                           >
-                            <HugeiconsIcon
-                              icon={PlayIcon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
+                            <PlayIcon aria-hidden="true" />
                             {text("enable")}
                           </DropdownMenuItem>
                           <DropdownMenuItem
@@ -484,11 +471,7 @@ export function EngineHostsPage({
                             }
                             onClick={() => void changeScheduling(host, false)}
                           >
-                            <HugeiconsIcon
-                              icon={PauseIcon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
+                            <PauseIcon aria-hidden="true" />
                             {text("disable")}
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
@@ -498,11 +481,7 @@ export function EngineHostsPage({
                             disabled={host.status !== "active" || busy}
                             onClick={() => setConfiguring(host)}
                           >
-                            <HugeiconsIcon
-                              icon={Edit02Icon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
+                            <PencilIcon aria-hidden="true" />
                             {t("environmentAdmin.configure")}
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => setChecking(host)}>
@@ -520,11 +499,7 @@ export function EngineHostsPage({
                               setDeleteError("")
                             }}
                           >
-                            <HugeiconsIcon
-                              icon={Delete02Icon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
+                            <Trash2Icon aria-hidden="true" />
                             {t("environmentAdmin.targets.deleted")}
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
@@ -532,12 +507,7 @@ export function EngineHostsPage({
                     </DropdownMenu>
                   </div>
                 </CardHeader>
-                <CardFooter
-                  className={cn(
-                    "min-w-0 flex-wrap gap-2 border-t",
-                    !host.enabled && "border-gray-300 dark:border-gray-700"
-                  )}
-                >
+                <CardFooter className="min-w-0 flex-wrap gap-2">
                   <ResourceAuthorizationBadge
                     grants={host.grants}
                     groupNames={authorizationNames}
@@ -566,7 +536,6 @@ export function EngineHostsPage({
                   {host.status !== "pending" && host.architecture && (
                     <Badge
                       variant="outline"
-                      className="border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-200"
                       title={text("architecture")}
                     >
                       {host.architecture}
@@ -632,7 +601,7 @@ export function EngineHostsPage({
                     </Tooltip>
                   )}
                 </CardFooter>
-              </Card>
+              </article>
             )
           })}
         </CloudGrid>
@@ -683,7 +652,6 @@ export function EngineHostsPage({
       >
         <DialogContent
           className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-2xl"
-          closeLabel={text("close")}
         >
           <DialogHeader>
             <DialogTitle>{text("details")}</DialogTitle>
@@ -706,11 +674,7 @@ export function EngineHostsPage({
                         <span>
                           {detail.report.system?.os_name || missingValue}
                         </span>
-                        <HugeiconsIcon
-                          icon={DotIcon}
-                          className="size-4 shrink-0"
-                          aria-hidden="true"
-                        />
+                        <DotIcon className="size-4 shrink-0" aria-hidden="true" />
                         <span
                           className="min-w-0 truncate"
                           title={detailAddresses || "—"}
@@ -740,12 +704,7 @@ export function EngineHostsPage({
                     <span className="font-medium">
                       {text("engineInformation")}
                     </span>
-                    <HugeiconsIcon
-                      icon={ArrowRight01Icon}
-                      strokeWidth={2}
-                      aria-hidden="true"
-                      className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                    />
+                    <ChevronRightIcon aria-hidden="true" className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
                   </CollapsibleTrigger>
                   <CollapsibleContent keepMounted className="border-t">
                     <dl className="divide-y">
@@ -807,12 +766,7 @@ export function EngineHostsPage({
                     className="group flex w-full items-center gap-3 rounded-t-lg px-4 py-3 text-start hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
                   >
                     <span className="font-medium">{text("resourceUsage")}</span>
-                    <HugeiconsIcon
-                      icon={ArrowRight01Icon}
-                      strokeWidth={2}
-                      aria-hidden="true"
-                      className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                    />
+                    <ChevronRightIcon aria-hidden="true" className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
                   </CollapsibleTrigger>
                   <CollapsibleContent keepMounted className="border-t">
                     <dl className="divide-y">
@@ -863,11 +817,7 @@ export function EngineHostsPage({
                                     )
                                   )}
                                 </span>
-                                <HugeiconsIcon
-                                  icon={DotIcon}
-                                  className="size-4 shrink-0 text-muted-foreground"
-                                  aria-hidden="true"
-                                />
+                                <DotIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                                 <span>
                                   {text("transmitRate")}{" "}
                                   {displayValue(
@@ -895,11 +845,7 @@ export function EngineHostsPage({
                                     )
                                   )}
                                 </span>
-                                <HugeiconsIcon
-                                  icon={DotIcon}
-                                  className="size-4 shrink-0 text-muted-foreground"
-                                  aria-hidden="true"
-                                />
+                                <DotIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                                 <span>
                                   {text("writeRate")}{" "}
                                   {displayValue(
@@ -939,12 +885,7 @@ export function EngineHostsPage({
                     className="group flex w-full items-center gap-3 rounded-t-lg px-4 py-3 text-start hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
                   >
                     <span className="font-medium">{text("systemDetails")}</span>
-                    <HugeiconsIcon
-                      icon={ArrowRight01Icon}
-                      strokeWidth={2}
-                      aria-hidden="true"
-                      className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                    />
+                    <ChevronRightIcon aria-hidden="true" className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
                   </CollapsibleTrigger>
                   <CollapsibleContent keepMounted className="border-t">
                     <dl className="divide-y">
@@ -1062,7 +1003,6 @@ export function EngineHostsPage({
       <Dialog open={open} onOpenChange={close}>
         <DialogContent
           className="min-w-0 [&>*]:min-w-0"
-          closeLabel={text("close")}
         >
           <DialogHeader>
             <DialogTitle>{text("add")}</DialogTitle>

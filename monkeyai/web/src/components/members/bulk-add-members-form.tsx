@@ -1,3 +1,4 @@
+import { DialogFormBody } from "@/components/form-dialog"
 import { useMemo, useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -169,168 +170,170 @@ export function BulkAddMembersForm({
 
   return (
     <form
-      className="flex flex-col gap-4"
+      className="flex max-h-full min-h-0 flex-col gap-6"
       onSubmit={rows === null ? preview : submit}
     >
-      {(rows === null || rows.length > 0) && (
-        <>
-          <Field>
-            <FieldLabel htmlFor="bulk-member-role">
-              {t(`${key}.role`)}
-            </FieldLabel>
-            <Select
-              items={{
-                user: t(`${key}.member`),
-                admin: t(`${key}.administrator`),
-              }}
-              value={role}
-              onValueChange={(value) => {
-                if (value === null) return
-                setRole(value as BulkMemberRole)
-                setRows(
-                  (current) =>
-                    current?.map((row) => ({ ...row, error: undefined })) ??
-                    null
-                )
-              }}
+      <DialogFormBody>
+        {(rows === null || rows.length > 0) && (
+          <>
+            <Field>
+              <FieldLabel htmlFor="bulk-member-role">
+                {t(`${key}.role`)}
+              </FieldLabel>
+              <Select
+                items={{
+                  user: t(`${key}.member`),
+                  admin: t(`${key}.administrator`),
+                }}
+                value={role}
+                onValueChange={(value) => {
+                  if (value === null) return
+                  setRole(value as BulkMemberRole)
+                  setRows(
+                    (current) =>
+                      current?.map((row) => ({ ...row, error: undefined })) ??
+                      null
+                  )
+                }}
+                disabled={saving}
+              >
+                <SelectTrigger id="bulk-member-role" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectItem value="user">{t(`${key}.member`)}</SelectItem>
+                  <SelectItem value="admin">
+                    {t(`${key}.administrator`)}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+            <MemberGroupSelect
+              id="bulk-member-groups"
+              groups={groups}
+              value={groupIDs}
+              onValueChange={setGroupIDs}
               disabled={saving}
-            >
-              <SelectTrigger id="bulk-member-role" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false}>
-                <SelectItem value="user">{t(`${key}.member`)}</SelectItem>
-                <SelectItem value="admin">
-                  {t(`${key}.administrator`)}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
-          <MemberGroupSelect
-            id="bulk-member-groups"
-            groups={groups}
-            value={groupIDs}
-            onValueChange={setGroupIDs}
-            disabled={saving}
-          />
-        </>
-      )}
-      {rows === null && (
-        <Field>
-          <FieldLabel htmlFor="bulk-member-emails">
-            {t(`${key}.emails`)}
-          </FieldLabel>
-          <Textarea
-            id="bulk-member-emails"
-            value={input}
-            onChange={(event) => {
-              setInput(event.target.value)
-              setInputError("")
-            }}
-            placeholder={t(`${key}.placeholder`)}
-            rows={6}
-            className="max-h-72 min-h-32 resize-y"
-          />
-          {inputError && (
-            <p className="text-sm text-destructive" role="alert">
-              {translateMessage(t, inputError)}
-            </p>
-          )}
-        </Field>
-      )}
-      {rows !== null && rows.length > 0 && (
-        <div className="flex flex-col gap-3">
-          <p className="text-sm font-medium">
-            {t(
-              hasSubmitted
-                ? "pages.membersAndGroups.creationResult.failedMembers"
-                : `${key}.memberList`
+            />
+          </>
+        )}
+        {rows === null && (
+          <Field>
+            <FieldLabel htmlFor="bulk-member-emails">
+              {t(`${key}.emails`)}
+            </FieldLabel>
+            <Textarea
+              id="bulk-member-emails"
+              value={input}
+              onChange={(event) => {
+                setInput(event.target.value)
+                setInputError("")
+              }}
+              placeholder={t(`${key}.placeholder`)}
+              rows={6}
+              className="max-h-72 min-h-32 resize-y"
+            />
+            {inputError && (
+              <p className="text-sm text-destructive" role="alert">
+                {translateMessage(t, inputError)}
+              </p>
             )}
-          </p>
-          {role === "admin" && (
-            <p className="text-xs text-muted-foreground">
-              {t(`${key}.adminPasswordHint`)}
+          </Field>
+        )}
+        {rows !== null && rows.length > 0 && (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm font-medium">
+              {t(
+                hasSubmitted
+                  ? "pages.membersAndGroups.creationResult.failedMembers"
+                  : `${key}.memberList`
+              )}
             </p>
-          )}
-          <div className="max-h-72 space-y-3 overflow-y-auto rounded-md border p-3">
-            {rows.map((row) => {
-              const issue = issues.get(row.id)
-              return (
-                <div
-                  key={row.id}
-                  className="space-y-1.5 border-b pb-3 last:border-b-0 last:pb-0"
-                >
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <Field>
-                      <FieldLabel htmlFor={`bulk-email-${row.id}`}>
-                        {t(`${key}.email`)}
-                      </FieldLabel>
+            {role === "admin" && (
+              <p className="text-xs text-muted-foreground">
+                {t(`${key}.adminPasswordHint`)}
+              </p>
+            )}
+            <div className="space-y-3 rounded-md border p-3">
+              {rows.map((row) => {
+                const issue = issues.get(row.id)
+                return (
+                  <div
+                    key={row.id}
+                    className="space-y-1.5 border-b pb-3 last:border-b-0 last:pb-0"
+                  >
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Field>
+                        <FieldLabel htmlFor={`bulk-email-${row.id}`}>
+                          {t(`${key}.email`)}
+                        </FieldLabel>
+                        <Input
+                          id={`bulk-email-${row.id}`}
+                          type="email"
+                          aria-invalid={
+                            issue === "invalidEmail" ||
+                            issue === "duplicateEmail" ||
+                            issue === "existingEmail"
+                          }
+                          value={row.email}
+                          disabled={saving}
+                          onChange={(event) =>
+                            updateRow(row.id, { email: event.target.value })
+                          }
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor={`bulk-name-${row.id}`}>
+                          {t(`${key}.name`)}
+                        </FieldLabel>
+                        <Input
+                          id={`bulk-name-${row.id}`}
+                          aria-invalid={issue === "missingName"}
+                          value={row.name}
+                          disabled={saving}
+                          onChange={(event) =>
+                            updateRow(row.id, { name: event.target.value })
+                          }
+                        />
+                      </Field>
+                    </div>
+                    {role === "admin" && (
                       <Input
-                        id={`bulk-email-${row.id}`}
-                        type="email"
+                        type="password"
+                        autoComplete="new-password"
+                        aria-label={t(`${key}.password`, {
+                          email: row.email,
+                        })}
+                        placeholder={t(`${key}.passwordPlaceholder`)}
+                        value={row.password}
                         aria-invalid={
-                          issue === "invalidEmail" ||
-                          issue === "duplicateEmail" ||
-                          issue === "existingEmail"
+                          issue === "passwordTooShort" ||
+                          issue === "duplicatePassword"
                         }
-                        value={row.email}
                         disabled={saving}
                         onChange={(event) =>
-                          updateRow(row.id, { email: event.target.value })
+                          updateRow(row.id, { password: event.target.value })
                         }
                       />
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor={`bulk-name-${row.id}`}>
-                        {t(`${key}.name`)}
-                      </FieldLabel>
-                      <Input
-                        id={`bulk-name-${row.id}`}
-                        aria-invalid={issue === "missingName"}
-                        value={row.name}
-                        disabled={saving}
-                        onChange={(event) =>
-                          updateRow(row.id, { name: event.target.value })
-                        }
-                      />
-                    </Field>
+                    )}
+                    {(issue || row.error) && (
+                      <p className="text-xs text-destructive">
+                        {issue ? t(`${key}.errors.${issue}`) : row.error}
+                      </p>
+                    )}
                   </div>
-                  {role === "admin" && (
-                    <Input
-                      type="password"
-                      autoComplete="new-password"
-                      aria-label={t(`${key}.password`, {
-                        email: row.email,
-                      })}
-                      placeholder={t(`${key}.passwordPlaceholder`)}
-                      value={row.password}
-                      aria-invalid={
-                        issue === "passwordTooShort" ||
-                        issue === "duplicatePassword"
-                      }
-                      disabled={saving}
-                      onChange={(event) =>
-                        updateRow(row.id, { password: event.target.value })
-                      }
-                    />
-                  )}
-                  {(issue || row.error) && (
-                    <p className="text-xs text-destructive">
-                      {issue ? t(`${key}.errors.${issue}`) : row.error}
-                    </p>
-                  )}
-                </div>
-              )
-            })}
+                )
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </DialogFormBody>
       {saving && progress && (
         <p role="status" className="text-sm text-muted-foreground">
           {t(`${key}.progress`, progress)}
         </p>
       )}
-      <DialogFooter className="mt-2">
+      <DialogFooter>
         {createdMembers.length > 0 && (
           <CopyCreatedMembersButton members={createdMembers} />
         )}

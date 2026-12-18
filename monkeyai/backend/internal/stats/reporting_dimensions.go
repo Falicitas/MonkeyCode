@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/reportcatalog"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/stats/sqlc"
 	"github.com/jackc/pgx/v5"
@@ -75,8 +76,22 @@ func (s *Service) reportingResources(w http.ResponseWriter, r *http.Request, sco
 	}
 	s.reportingRead(false, 500, func(ctx context.Context, tx pgx.Tx, f reportingFilter) (resource.Object, error) {
 		f.userQuery, f.resourceKind = userQuery, kind
+		if f.groupID != "" && scope.Viewer() != "" {
+			groups, err := sqlc.New(tx).ListStatisticsGroups(ctx, sqlc.ListStatisticsGroupsParams{
+				Viewer: scope.Viewer(), RootID: f.groupID,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if len(groups) == 0 {
+				return nil, resource.NotFound
+			}
+		}
 		// Reject cursors issued before resources were grouped by user.
 		f.fingerprint += ":resource-users-v1"
+		if scope.Group() != "" {
+			f.fingerprint += ":" + scope.Group()
+		}
 		if viewer := scope.Viewer(); viewer != "" {
 			f.fingerprint += ":" + viewer
 		}
@@ -98,6 +113,11 @@ func (s *Service) reportingResources(w http.ResponseWriter, r *http.Request, sco
 		}
 		if err := json.Unmarshal(data, &page); err != nil {
 			return nil, err
+		}
+		for _, item := range page.Items {
+			if name := reportcatalog.BuiltinName(item.String("kind"), item.String("resource_id")); name != "" {
+				item["resource_name"] = name
+			}
 		}
 		out := groupedItems(f, page.Items)
 		out["data_freshness_seconds"] = nil

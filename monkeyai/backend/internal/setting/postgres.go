@@ -65,7 +65,23 @@ func (p *Postgres) Put(ctx context.Context, record Record) (Record, error) {
 	if record.Key == "branding" {
 		return Record{}, ErrUnknownKey
 	}
-	row, err := sqlc.New(database.Reader(ctx, p.pool)).PutSetting(ctx, sqlc.PutSettingParams{
+	if record.Key == "authentication" {
+		var saved Record
+		err := p.changeLogin(ctx, func(q *sqlc.Queries) error {
+			var err error
+			saved, err = putSetting(ctx, q, record)
+			return err
+		})
+		if err != nil {
+			return Record{}, err
+		}
+		return saved, nil
+	}
+	return putSetting(ctx, sqlc.New(database.Reader(ctx, p.pool)), record)
+}
+
+func putSetting(ctx context.Context, q *sqlc.Queries, record Record) (Record, error) {
+	row, err := q.PutSetting(ctx, sqlc.PutSettingParams{
 		Key:             record.Key,
 		Value:           record.Value,
 		SchemaVersion:   int32(record.SchemaVersion),
@@ -76,6 +92,46 @@ func (p *Postgres) Put(ctx context.Context, record Record) (Record, error) {
 		return Record{}, fmt.Errorf("保存设置: %w", err)
 	}
 	return stored, nil
+}
+
+var errLastAdminLogin = errors.New("请至少保留一种可用的管理员登录方式")
+var errEmailRequired = errors.New("请先配置有效的发信服务，再启用邮箱验证码登录")
+
+func (p *Postgres) DeleteEmail(ctx context.Context, actor string) error {
+	return p.changeLogin(ctx, func(q *sqlc.Queries) error { return q.DeleteEmail(ctx, actor) })
+}
+
+func (p *Postgres) changeLogin(ctx context.Context, change func(*sqlc.Queries) error) error {
+	return pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		q := sqlc.New(tx)
+		if err := q.LockLoginSettings(ctx); err != nil {
+			return err
+		}
+		if err := change(q); err != nil {
+			return err
+		}
+		login, err := q.CheckAdminLogin(ctx)
+		if err != nil {
+			return err
+		}
+		if login.EmailEnabled {
+			row, err := q.GetSetting(ctx, "email")
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errEmailRequired
+			}
+			if err != nil {
+				return err
+			}
+			var cfg emailConfig
+			if json.Unmarshal(row.Value, &cfg) != nil || cfg.validate() != nil {
+				return errEmailRequired
+			}
+		}
+		if !login.Available {
+			return errLastAdminLogin
+		}
+		return nil
+	})
 }
 
 func (p *Postgres) CheckProxyRemoval(ctx context.Context, next json.RawMessage) error {

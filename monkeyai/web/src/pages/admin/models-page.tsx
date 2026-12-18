@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import {
   useEffect,
   useMemo,
@@ -7,24 +8,23 @@ import {
   type ReactNode,
 } from "react"
 import {
-  AiChat02Icon,
-  AiImageIcon,
-  ArrowRight01Icon,
-  CheckmarkSquare02Icon,
-  Copy01Icon,
-  Delete02Icon,
-  Edit02Icon,
-  Logout05Icon,
-  MoreHorizontalIcon,
+  BotMessageSquareIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  EllipsisIcon,
+  ImageIcon,
+  LogOutIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
-  PlusSignIcon,
-  Radar03Icon,
+  PlusIcon,
+  RadarIcon,
+  SquareCheckIcon,
   SquareIcon,
-  Tag01Icon,
-  UserGroupIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  TagIcon,
+  Trash2Icon,
+  UsersIcon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { LocalizedMessage } from "@/components/localized-message"
 import { translateMessage, uiError, type UiMessage } from "@/lib/ui-message"
@@ -101,7 +101,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -826,8 +825,8 @@ export function ModelsPage() {
               kind: "text",
               protocol: model.protocol,
               advanced_config: {
-                context_window_tokens: model.contextSizeK * 1000,
-                max_output_tokens: model.maxOutputTokensK * 1000,
+                context_window_tokens: Math.round(model.contextSizeK * 1000),
+                max_output_tokens: Math.round(model.maxOutputTokensK * 1000),
                 supports_vision: model.supportsVision,
                 supports_reasoning: model.supportsReasoning,
               },
@@ -1234,8 +1233,8 @@ export function ModelsPage() {
               kind: "text",
               protocol,
               advanced_config: {
-                context_window_tokens: contextSizeK * 1000,
-                max_output_tokens: maxOutputTokensK * 1000,
+                context_window_tokens: Math.round(contextSizeK * 1000),
+                max_output_tokens: Math.round(maxOutputTokensK * 1000),
                 supports_vision: supportsVision,
                 supports_reasoning: supportsReasoning,
                 reasoning: supportsReasoning ? toApiReasoning(reasoningDepth) : undefined,
@@ -1345,11 +1344,7 @@ export function ModelsPage() {
                           disabled={batchPending || remote.pending}
                         >
                           {t("resources.batch.actions")}
-                          <HugeiconsIcon
-                            icon={ArrowRight01Icon}
-                            data-icon="inline-end"
-                            className="rotate-90"
-                          />
+                          <ChevronRightIcon data-icon="inline-end" className="rotate-90" />
                         </Button>
                       }
                     />
@@ -1367,14 +1362,11 @@ export function ModelsPage() {
                             )
                           }
                         >
-                          <HugeiconsIcon
-                            icon={CheckmarkSquare02Icon}
-                            strokeWidth={2}
-                          />
+                          <SquareCheckIcon />
                           {t("resources.batch.selectAll")}
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => setSelectedIds([])}>
-                          <HugeiconsIcon icon={SquareIcon} strokeWidth={2} />
+                          <SquareIcon />
                           {t("resources.batch.clear")}
                         </DropdownMenuItem>
                       </DropdownMenuGroup>
@@ -1392,20 +1384,20 @@ export function ModelsPage() {
                               PauseIcon,
                               () => openBatchEnabled(false),
                             ],
-                            [t("resources.batch.tags"), Tag01Icon, openBatchTags],
+                            [t("resources.batch.tags"), TagIcon, openBatchTags],
                             [
                               t("resources.batch.authorization"),
-                              UserGroupIcon,
+                              UsersIcon,
                               openBatchAuthorization,
                             ],
                           ] as const
-                        ).map(([label, icon, action]) => (
+                        ).map(([label, Icon, action]) => (
                           <DropdownMenuItem
                             key={label}
                             disabled={selectedIds.length === 0}
                             onClick={action}
                           >
-                            <HugeiconsIcon icon={icon} strokeWidth={2} />
+                            <Icon />
                             {label}
                           </DropdownMenuItem>
                         ))}
@@ -1414,14 +1406,14 @@ export function ModelsPage() {
                           disabled={selectedModels.length === 0 || remote.loading}
                           onClick={openBatchDelete}
                         >
-                          <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
+                          <Trash2Icon />
                           {t("resources.modelBatchDelete.action")}
                         </DropdownMenuItem>
                       </DropdownMenuGroup>
                       <DropdownMenuSeparator />
                       <DropdownMenuGroup>
                         <DropdownMenuItem onClick={exitSelection}>
-                          <HugeiconsIcon icon={Logout05Icon} strokeWidth={2} />
+                          <LogOutIcon />
                           {t("resources.batch.exit")}
                         </DropdownMenuItem>
                       </DropdownMenuGroup>
@@ -1451,15 +1443,12 @@ export function ModelsPage() {
                       />
                     }
                   >
-                    <HugeiconsIcon
-                      icon={PlusSignIcon}
-                      data-icon="inline-start"
-                    />
+                    <PlusIcon data-icon="inline-start" />
                     {t("pages.models.add")}
                   </DialogTrigger>
                   <DialogContent
-                    className="flex max-h-[calc(100vh-2rem)] flex-col overflow-hidden sm:max-w-xl"
-                    closeLabel={t("common.close")}
+                    data-form-layout=""
+                    className="sm:max-w-xl"
                   >
                     <form
                       ref={formRef}
@@ -1493,7 +1482,7 @@ export function ModelsPage() {
                             : t("pages.models.dialogTitle")}
                         </DialogTitle>
                       </DialogHeader>
-                      <ScrollArea className="-m-1 flex min-h-0 min-w-0 flex-1 flex-col [&_[data-slot=scroll-area-scrollbar]]:translate-x-2.5 [[dir=rtl]_&_[data-slot=scroll-area-scrollbar]]:-translate-x-2.5 [&_[data-slot=scroll-area-viewport]]:flex-1 [&_[data-slot=scroll-area-viewport]]:space-y-6 [&_[data-slot=scroll-area-viewport]]:p-1">
+                      <DialogFormBody className="gap-6">
                         <Tabs
                           value={kind}
                           onValueChange={(value) => switchForm(value as ModelKind)}
@@ -1690,33 +1679,35 @@ export function ModelsPage() {
                               <FieldLabel htmlFor="model-base-url">
                                 {t("pages.models.baseUrl")}
                               </FieldLabel>
-                              <Input
-                                id="model-base-url"
-                                name="baseUrl"
-                                defaultValue={fieldDefaults.baseUrl ?? initialModel?.baseUrl}
-                                type="url"
-                                placeholder={t(
-                                  "pages.models.baseUrlPlaceholder"
-                                )}
-                                required
-                              />
+                              <ValidatedControl>
+                                <Input
+                                  id="model-base-url"
+                                  name="baseUrl"
+                                  defaultValue={
+                                    fieldDefaults.baseUrl ?? initialModel?.baseUrl
+                                  }
+                                  type="url"
+                                  placeholder={t("pages.models.baseUrlPlaceholder")}
+                                  required
+                                />
+                              </ValidatedControl>
                             </Field>
 
                             <Field>
                               <FieldLabel htmlFor="model-api-key">
                                 {t("pages.models.apiKey")}
                               </FieldLabel>
-                              <Input
-                                autoComplete="new-password"
-                                id="model-api-key"
-                                name="apiKey"
-                                defaultValue={fieldDefaults.apiKey ?? ""}
-                                placeholder={t(
-                                  "pages.models.apiKeyPlaceholder"
-                                )}
-                                type="password"
-                                required={!canReuseKey}
-                              />
+                              <ValidatedControl>
+                                <Input
+                                  autoComplete="new-password"
+                                  id="model-api-key"
+                                  name="apiKey"
+                                  defaultValue={fieldDefaults.apiKey ?? ""}
+                                  placeholder={t("pages.models.apiKeyPlaceholder")}
+                                  type="password"
+                                  required={!canReuseKey}
+                                />
+                              </ValidatedControl>
                             </Field>
                           </FieldGroup>
 
@@ -1802,18 +1793,20 @@ export function ModelsPage() {
                                           }
                                         )}
                                       </FieldLabel>
-                                      <Input
-                                        id={`image-rate-${quality}`}
-                                        inputMode="decimal"
-                                        required
-                                        value={imageRates[quality] ?? ""}
-                                        onChange={(event) =>
-                                          setImageRates((current) => ({
-                                            ...current,
-                                            [quality]: event.target.value,
-                                          }))
-                                        }
-                                      />
+                                      <ValidatedControl>
+                                        <Input
+                                          id={`image-rate-${quality}`}
+                                          inputMode="decimal"
+                                          required
+                                          value={imageRates[quality] ?? ""}
+                                          onChange={(event) =>
+                                            setImageRates((current) => ({
+                                              ...current,
+                                              [quality]: event.target.value,
+                                            }))
+                                          }
+                                        />
+                                      </ValidatedControl>
                                     </Field>
                                   ))}
                                 </FieldGroup>
@@ -1849,19 +1842,20 @@ export function ModelsPage() {
                                               { resolution }
                                             )}
                                           </FieldLabel>
-                                          <Input
-                                            id={`video-rate-${resolution}`}
-                                            inputMode="decimal"
-                                            required
-                                            value={videoRates[resolution] ?? ""}
-                                            onChange={(event) =>
-                                              setVideoRates((current) => ({
-                                                ...current,
-                                                [resolution]:
-                                                  event.target.value,
-                                              }))
-                                            }
-                                          />
+                                          <ValidatedControl>
+                                            <Input
+                                              id={`video-rate-${resolution}`}
+                                              inputMode="decimal"
+                                              required
+                                              value={videoRates[resolution] ?? ""}
+                                              onChange={(event) =>
+                                                setVideoRates((current) => ({
+                                                  ...current,
+                                                  [resolution]: event.target.value,
+                                                }))
+                                              }
+                                            />
+                                          </ValidatedControl>
                                         </Field>
                                       )
                                     )}
@@ -1938,11 +1932,7 @@ export function ModelsPage() {
                               <span className="font-medium">
                                 {t("pages.models.advancedOptions")}
                               </span>
-                              <HugeiconsIcon
-                                className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                                icon={ArrowRight01Icon}
-                                strokeWidth={2}
-                              />
+                              <ChevronRightIcon className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
                             </CollapsibleTrigger>
                             <CollapsibleContent
                               id="model-advanced-options"
@@ -1990,35 +1980,43 @@ export function ModelsPage() {
                                       <FieldLabel htmlFor="model-context-size">
                                         {t("pages.models.contextSize")} (K)
                                       </FieldLabel>
-                                      <Input
-                                        id="model-context-size"
-                                        min="1"
-                                        name="contextSizeK"
-                                        defaultValue={
-                                          fieldDefaults.contextSizeK ?? initialModel?.contextSizeK ?? 256
-                                        }
-                                        placeholder="256"
-                                        step="1"
-                                        type="number"
-                                        required
-                                      />
+                                      <ValidatedControl>
+                                        <Input
+                                          id="model-context-size"
+                                          min="1"
+                                          name="contextSizeK"
+                                          defaultValue={
+                                            fieldDefaults.contextSizeK ??
+                                            initialModel?.contextSizeK ??
+                                            256
+                                          }
+                                          placeholder="256"
+                                          step="0.001"
+                                          type="number"
+                                          required
+                                        />
+                                      </ValidatedControl>
                                     </Field>
                                     <Field>
                                       <FieldLabel htmlFor="model-max-output-tokens">
                                         {t("pages.models.maxOutputTokens")} (K)
                                       </FieldLabel>
-                                      <Input
-                                        id="model-max-output-tokens"
-                                        min="1"
-                                        name="maxOutputTokensK"
-                                        defaultValue={
-                                          fieldDefaults.maxOutputTokensK ?? initialModel?.maxOutputTokensK ?? 16
-                                        }
-                                        placeholder="16"
-                                        step="1"
-                                        type="number"
-                                        required
-                                      />
+                                      <ValidatedControl>
+                                        <Input
+                                          id="model-max-output-tokens"
+                                          min="1"
+                                          name="maxOutputTokensK"
+                                          defaultValue={
+                                            fieldDefaults.maxOutputTokensK ??
+                                            initialModel?.maxOutputTokensK ??
+                                            16
+                                          }
+                                          placeholder="16"
+                                          step="0.001"
+                                          type="number"
+                                          required
+                                        />
+                                      </ValidatedControl>
                                     </Field>
                                   </>
                                 )}
@@ -2030,25 +2028,30 @@ export function ModelsPage() {
                                     <FieldLabel htmlFor="model-multiplier">
                                       {t("pages.models.billingMultiplier")}
                                     </FieldLabel>
-                                    <Input
-                                      id="model-multiplier"
-                                      min="0.01"
-                                      step="0.01"
-                                      name="multiplier"
-                                      defaultValue={
-                                        fieldDefaults.multiplier ?? (initialModel?.type === "system" ? initialModel.multiplier : 1)
-                                      }
-                                      placeholder="1.0"
-                                      type="number"
-                                      required
-                                    />
+                                    <ValidatedControl>
+                                      <Input
+                                        id="model-multiplier"
+                                        min="0.01"
+                                        step="0.01"
+                                        name="multiplier"
+                                        defaultValue={
+                                          fieldDefaults.multiplier ??
+                                          (initialModel?.type === "system"
+                                            ? initialModel.multiplier
+                                            : 1)
+                                        }
+                                        placeholder="1.0"
+                                        type="number"
+                                        required
+                                      />
+                                    </ValidatedControl>
                                   </Field>
                                 )}
                               </FieldGroup>
                             </CollapsibleContent>
                           </Collapsible>
                         </FieldGroup>
-                      </ScrollArea>
+                      </DialogFormBody>
                       <DialogFooter>
                         <DialogClose
                           render={<Button type="button" variant="outline" />}
@@ -2073,7 +2076,7 @@ export function ModelsPage() {
           </>
         }
       >
-        <div className="space-y-4">
+        <div className="space-y-6">
           {(["text", "image", "video"] as const).map((kind) => {
             const kindModels = models.filter((model) => model.kind === kind)
             if (kindModels.length === 0) return null
@@ -2081,31 +2084,20 @@ export function ModelsPage() {
             return (
               <Collapsible
                 key={kind}
-                className="overflow-hidden rounded-lg border bg-card"
+                className="min-w-0"
                 defaultOpen
               >
-                <CollapsibleTrigger className="group flex w-full items-center gap-3 px-4 py-3 text-start hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50">
-                  <HugeiconsIcon
-                    icon={
-                      kind === "text"
-                        ? AiChat02Icon
-                        : AiImageIcon
-                    }
-                    strokeWidth={2}
-                  />
+                <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md px-1 py-2 text-start hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50">
+                  {kind === "text" ? <BotMessageSquareIcon /> : <ImageIcon />}
                   <span className="font-medium">
                     {t(`pages.models.${kind}Kind`)}
                   </span>
-                  <Badge className="ms-auto" variant="secondary">
+                  <Badge variant="secondary">
                     {kindModels.length}
                   </Badge>
-                  <HugeiconsIcon
-                    className="size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                    icon={ArrowRight01Icon}
-                    strokeWidth={2}
-                  />
+                  <ChevronRightIcon className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
                 </CollapsibleTrigger>
-                <CollapsibleContent className="border-t p-4">
+                <CollapsibleContent className="pt-2">
                   {kindModels.length > 0 ? (
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                       {kindModels.map((model) => {
@@ -2209,10 +2201,7 @@ export function ModelsPage() {
                                           />
                                         }
                                       >
-                                        <HugeiconsIcon
-                                          icon={MoreHorizontalIcon}
-                                          strokeWidth={2}
-                                        />
+                                        <EllipsisIcon />
                                       </DropdownMenuTrigger>
                                       <DropdownMenuContent align="end">
                                         <DropdownMenuGroup>
@@ -2222,10 +2211,7 @@ export function ModelsPage() {
                                               setModelEnabled(model.id, true)
                                             }
                                           >
-                                            <HugeiconsIcon
-                                              icon={PlayIcon}
-                                              strokeWidth={2}
-                                            />
+                                            <PlayIcon />
                                             {t("pages.models.enable")}
                                           </DropdownMenuItem>
                                           <DropdownMenuItem
@@ -2234,10 +2220,7 @@ export function ModelsPage() {
                                               setModelEnabled(model.id, false)
                                             }
                                           >
-                                            <HugeiconsIcon
-                                              icon={PauseIcon}
-                                              strokeWidth={2}
-                                            />
+                                            <PauseIcon />
                                             {t("pages.models.disable")}
                                           </DropdownMenuItem>
                                           {(model.kind === "text" ||
@@ -2247,10 +2230,7 @@ export function ModelsPage() {
                                                 setTextModelToTest(model)
                                               }
                                             >
-                                              <HugeiconsIcon
-                                                icon={Radar03Icon}
-                                                strokeWidth={2}
-                                              />
+                                              <RadarIcon />
                                               {t("modelUi.test")}
                                             </DropdownMenuItem>
                                           )}
@@ -2262,10 +2242,7 @@ export function ModelsPage() {
                                                   setModelToTest(model)
                                                 }
                                               >
-                                                <HugeiconsIcon
-                                                  icon={PlayIcon}
-                                                  strokeWidth={2}
-                                                />
+                                                <PlayIcon />
                                                 {t(
                                                   "pages.models.testGeneration"
                                                 )}
@@ -2276,10 +2253,7 @@ export function ModelsPage() {
                                               openModelForm(model, true)
                                             }
                                           >
-                                            <HugeiconsIcon
-                                              icon={Edit02Icon}
-                                              strokeWidth={2}
-                                            />
+                                            <PencilIcon />
                                             {t("pages.models.edit")}
                                           </DropdownMenuItem>
                                           <DropdownMenuItem
@@ -2287,10 +2261,7 @@ export function ModelsPage() {
                                               openModelForm(model, false)
                                             }
                                           >
-                                            <HugeiconsIcon
-                                              icon={Copy01Icon}
-                                              strokeWidth={2}
-                                            />
+                                            <CopyIcon />
                                             {t("pages.models.copy")}
                                           </DropdownMenuItem>
                                         </DropdownMenuGroup>
@@ -2302,10 +2273,7 @@ export function ModelsPage() {
                                               setModelPendingDeletion(model)
                                             }
                                           >
-                                            <HugeiconsIcon
-                                              icon={Delete02Icon}
-                                              strokeWidth={2}
-                                            />
+                                            <Trash2Icon />
                                             {t("pages.models.delete")}
                                           </DropdownMenuItem>
                                         </DropdownMenuGroup>

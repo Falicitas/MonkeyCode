@@ -47,7 +47,6 @@ export function MoveMembersDialog({
     >
       <DialogContent
         className="sm:max-w-lg"
-        closeLabel={t("common.close")}
         showCloseButton={!saving}
       >
         <form

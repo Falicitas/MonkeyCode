@@ -1,6 +1,5 @@
 import { useTranslation } from "react-i18next"
-import { Copy01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { CopyIcon } from "lucide-react"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -133,12 +132,7 @@ export function CreatedMembersResult({
                   disabled={!member.initial_password}
                   onClick={() => void copy([member], { passwordOnly: true })}
                 >
-                  <HugeiconsIcon
-                    icon={Copy01Icon}
-                    strokeWidth={2}
-                    className="size-4"
-                    aria-hidden="true"
-                  />
+                  <CopyIcon className="size-4" aria-hidden="true" />
                 </Button>
               </div>
             </div>
