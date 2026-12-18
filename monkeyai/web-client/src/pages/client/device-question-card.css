@@ -4,7 +4,9 @@ html [data-interaction='question'].question-card {
   align-items: flex-start;
   gap: 12px;
   min-width: 0;
-  margin: 8px min(48px, 6%) 8px 0;
+  margin-block: 8px;
+  margin-inline: 0 min(48px, 6%);
+  overflow-wrap: anywhere;
   padding: 20px;
   border: 1px solid color-mix(in oklab, var(--foreground) 7%, var(--background));
   border-radius: 16px;
@@ -22,6 +24,13 @@ html.dark [data-interaction='question'].question-card {
 
 .question-card-icon { flex: none; width: 18px; height: 18px; margin-top: 4px; color: var(--muted-foreground); }
 .question-card-content { display: flex; flex: 1; flex-direction: column; gap: 16px; min-width: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .question-card .question-step { animation: question-step-enter 140ms ease-out; }
+}
+@keyframes question-step-enter {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
 .question-heading { display: flex; align-items: flex-start; gap: 12px; }
 .question-card .question-title { font-size: var(--text-sm, 0.875rem); font-weight: 380; outline: none; }
 .question-counter { flex: none; padding-top: 3px; color: var(--muted-foreground); font-size: var(--text-xs, 0.75rem); font-variant-numeric: tabular-nums; }
@@ -78,11 +87,15 @@ html [data-interaction='question'].question-card .question-custom {
 }
 html [data-interaction='question'].question-card .question-custom:focus-visible { border-color: var(--ring); }
 .question-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
-.question-progress { display: flex; flex: none; align-items: center; gap: 6px; }
+.question-progress { display: flex; flex-wrap: wrap; max-width: calc(100% - 40px); align-items: center; gap: 6px; }
 .question-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--muted-foreground); opacity: 0.35; }
 .question-dot-current { background: var(--foreground); opacity: 1; }
 html [data-interaction='question'].question-card .question-actions [data-slot='button'] {
-  height: 32px;
+  min-height: 32px;
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-weight: 380;
   border-radius: 8px;
   box-shadow: none;
@@ -94,7 +107,7 @@ html [data-interaction='question'].question-card .question-actions .question-nav
 }
 .question-nav > svg { width: 16px; height: 16px; }
 html [data-interaction='question'].question-card .question-skip {
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 0 8px;
   color: var(--muted-foreground);
   font-size: var(--text-xs, 0.75rem);

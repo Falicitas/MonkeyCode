@@ -1,0 +1,28 @@
+.schedule-week {
+  scrollbar-gutter: stable;
+}
+
+.schedule-week :is(.week-heading, .week-timeline) {
+  grid-template-columns: 49px repeat(7, minmax(0, 1fr));
+}
+
+.schedule-week .week-empty {
+  display: none;
+}
+
+.schedule-week[data-single-day] .week-heading {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.schedule-week[data-single-day] .week-timeline {
+  grid-template-columns: 49px minmax(0, 1fr);
+}
+
+.schedule-week[data-single-day] .week-heading > span,
+.schedule-week[data-single-day] :is(.week-column, .week-now):not([data-selected]) {
+  display: none;
+}
+
+.schedule-week[data-single-day] .week-empty {
+  display: block;
+}

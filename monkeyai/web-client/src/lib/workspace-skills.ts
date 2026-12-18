@@ -39,7 +39,7 @@ async function requestSkills(token: string, query: string, init: RequestInit) {
   if (!response.ok) {
     if (response.status === 401) throw new SkillAuthorizationError("工作台授权已失效，请重新授权。")
     if (init.method === "DELETE" && (response.status === 412 || response.status === 428)) throw new Error("技能版本已变化，请重新打开详情核对后再删除。")
-    if (init.method === "DELETE" && response.status >= 500) throw new Error("删除结果未确认，请刷新技能库核对。")
+    if (init.method === "DELETE" && response.status >= 500) throw new Error("删除结果未确认，请刷新技能列表核对。")
     if (init.method === "PUT" && response.status >= 500) throw new Error("保存结果未确认，请重新打开详情核对。")
     if (response.status === 412 || response.status === 428) throw new Error("技能版本已变化，请复制未保存的内容，重新打开详情后再编辑。")
     if (init.method === "POST" && response.status >= 500) throw new SkillImportUnconfirmedError()
@@ -48,7 +48,7 @@ async function requestSkills(token: string, query: string, init: RequestInit) {
     if (typeof message === "string" && message.trim()) throw new Error(message.slice(0, 300))
     if (response.status === 409) throw new Error("技能导入冲突，请刷新列表后核对。")
     if (response.status === 403) throw new SkillAccessDeniedError("当前账号无权执行此操作。")
-    throw new Error("技能库请求失败（HTTP " + response.status + "）。")
+    throw new Error("技能请求失败（HTTP " + response.status + "）。")
   }
   return response
 }
@@ -161,7 +161,7 @@ export async function saveSkillContent(token: string, id: string, before: Awaite
   return "技能已更新。"
 }
 
-function invalidateSkillCatalog() {
+export function invalidateSkillCatalog() {
   catalogRevision++
   try { sessionStorage.setItem(catalogRevisionKey, String(catalogRevision)) } catch { /* 仅使用内存。 */ }
   for (const notify of subscribers) notify()
@@ -170,7 +170,7 @@ function invalidateSkillCatalog() {
 export async function deletePersonalSkill(token: string, id: string, etag: string) {
   if (!/^[a-f0-9-]{36}$/i.test(id) || !/^"[1-9][0-9]*"$/.test(etag)) throw new Error("无法确认技能版本。")
   const response = await requestSkills(token, "/" + id, { method: "DELETE", headers: { "If-Match": etag } })
-  if (response.status !== 204) throw new Error("删除结果未确认，请刷新技能库核对。")
+  if (response.status !== 204) throw new Error("删除结果未确认，请刷新技能列表核对。")
   invalidateSkillCatalog()
 }
 

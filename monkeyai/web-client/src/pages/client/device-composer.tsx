@@ -10,16 +10,20 @@ import {
   type ReactNode,
 } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { RotateCw } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { GoalIcon, GoalPanel, type GoalControl } from "./device-goal"
-import { ArrowUp02Icon, Cancel01Icon, Maximize01Icon, Minimize01Icon, StopIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import { ArrowUp02Icon, Cancel01Icon, Layers01Icon, Maximize01Icon, Minimize01Icon, RefreshIcon, StopIcon, Tick02Icon } from "@hugeicons/core-free-icons"
+import type { CanvasPick } from "@/lib/canvas-selection"
 import "./device-composer.css"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { PlanStep } from "@/lib/device-workspace"
+import type { ComposerKnowledge } from "@/lib/composer-knowledge"
 import type { DeviceChannel } from "@/lib/device-connection"
 import { DeviceQueue, type QueueActions, type QueueDispatch, type QueueEdit } from "./device-queue"
-import type { ChatArrival } from "./device-queue-row"
+import { QueueEditRun } from "./schedule-run-picker"
+import type { ChatArrival, QueueReview } from "./device-queue-row"
 import { DeviceTaskPlan } from "./device-task-plan"
 import { ComposerQuote } from "./composer-quotes"
 import { ComposerFile } from "./composer-file"
@@ -27,11 +31,30 @@ import type { ChatFileActions } from "./device-chat-files"
 import { validateFile, type DraftFile } from "@/lib/device-uploads"
 import type { MessageQuote } from "@/lib/device-message-quotes"
 import { DeviceModelPicker } from "./device-model-picker"
+import type { ModelPreference } from "./model-preference"
 import { insertSkill, leadingCommand, slashQuery, type ComposerSkill, type DraftSkill, type SkillChoices } from "@/lib/device-skills"
 import { useComposerSkillPlacement } from "./use-composer-skill-placement"
 import { WorkspaceSettings } from "./workspace-settings"
+import { useComposerExperts } from "./composer-experts"
+import { ComposerRules } from "./composer-rules"
+import { ComposerConnectors, type ChangeConnector } from "./composer-connectors"
+import { useConnectorAccess } from "./composer-connector-access"
+import type { ConnectorChange, ConnectorRecovery } from "@/lib/device-connectors"
+import type { ConnectorClient } from "@/lib/workspace-connectors"
+import type { PendingQuestion } from "@/lib/device-interactions"
+import type { RuleChoices } from "@/lib/device-rules"
+import { designId, expertFailure } from "@/lib/device-experts"
+import { supportsCategory, type DesignCategory } from "@/lib/device-design"
+import type { DesignTemplate } from "@/lib/design-templates"
+import { DesignExamples } from "./design-examples"
+import { DesignCategories } from "./design-categories"
+import { DesignResourcePicker } from "./design-resource-picker"
+import type { useSessionDesign } from "./use-session-design"
+import { preferenceTools, sessionStyleContext } from "@/lib/device-design-style"
+import { styleContext, type ResourceKind, type DesignResource } from "@/lib/design-resources"
 import { ComposerSkillPicker, type SkillPickerKeys } from "./composer-skill-picker"
 import { deviceSkillLibrary } from "@/lib/device-skill-library"
+import { useDeviceSelector } from "./device-skill-context"
 import {
   newModelSelection,
   type NewModelDraft,
@@ -53,7 +76,7 @@ type StopAttempt = {
   result: "waiting" | "unknown" | Awaited<ReturnType<typeof stopTurn>>
 }
 const stopFeedback = {
-  waiting: "正在请求设备停止所选轮次…",
+  waiting: "",
   stopped: "",
   expired: "所选轮次已不再运行，未停止其他轮次。",
   notStopped: "设备匹配到所选轮次，但未确认停止。",
@@ -72,8 +95,11 @@ const noSkillVersion = () => 0
 const ignoreActiveSkill = () => {}
 
 export type ComposerTranscript = {
+  connectorRequest?: PendingQuestion
+  connectorRecovery?: ConnectorRecovery
   opening?: boolean
   queueSource?: DeviceChannel
+  followUpRunning?: boolean
   onQueueRead?: () => void
   inputHistory?: readonly string[]
   replyActive?: boolean
@@ -86,9 +112,12 @@ export type ComposerTranscript = {
 
 export function DeviceComposer({
   focusRequest,
+  runContext,
   session,
   opening,
   queueSource,
+  queueReview,
+  followUpRunning,
   onQueueRead,
   inputHistory,
   replyActive,
@@ -102,11 +131,18 @@ export function DeviceComposer({
   workspaceControl,
   controlsChannel,
   choice,
-  knownExperts,
+  onDesignCategory,
+  onDesignTemplate,
+  onDesignResource,
+  sessionDesign,
+  canvasPicks,
+  onDismissCanvas,
+  onRecoverExpert,
   optionsDisabled,
   configuring,
   onOption,
   onModelConfirmed,
+  modelPreference,
   draft,
   editor: input,
   quotes,
@@ -122,7 +158,17 @@ export function DeviceComposer({
   onPickSkill,
   onAuthorizeSkills,
   skillChoices,
+  ruleChoices,
+  onClearRules,
+  connectorApi,
+  connectorChoices,
+  connectorRequest,
+  connectorRecovery,
+  onConnector,
+  onClearConnectors,
+  onResumeConnector,
   onSkillChoice,
+  knowledge,
   onSend,
   disabled,
   sending,
@@ -145,17 +191,25 @@ export function DeviceComposer({
   background,
 }: ComposerTranscript & {
   focusRequest: number
+  runContext?: { content: ReactNode; blocked: boolean; retrying?: boolean; protected?: boolean }
   session: string
   project: string
   projectUnavailable: boolean
   workspaceControl: ReactNode
   controlsChannel?: DeviceChannel
   choice?: ComposerConfig
-  knownExperts: string[]
+  onDesignCategory: (category: DesignCategory) => void
+  onDesignTemplate: (item?: DesignTemplate) => void
+  onDesignResource: (kind: ResourceKind, item?: DesignResource) => void
+  sessionDesign: ReturnType<typeof useSessionDesign>
+  canvasPicks: CanvasPick[]
+  onDismissCanvas: (id: string) => void
+  onRecoverExpert: () => void
   optionsDisabled: boolean
   configuring: boolean
-  onOption: (change: { mode: string } | { expertId: string }) => void
+  onOption: (change: { mode: string } | { expertId: string } | { ruleId: string; enabled: boolean }) => void
   onModelConfirmed: (next: NonNullable<Turn["modelState"]>) => void
+  modelPreference: ModelPreference
   draft: string
   editor: RefObject<HTMLTextAreaElement | null>
   quotes: MessageQuote[]
@@ -171,6 +225,14 @@ export function DeviceComposer({
   onPickSkill: (text: string, skill: DraftSkill) => void
   onAuthorizeSkills: () => void
   skillChoices?: SkillChoices
+  ruleChoices?: RuleChoices
+  onClearRules: () => void
+  connectorApi: ConnectorClient
+  connectorChoices?: ConnectorChange[]
+  onConnector: ChangeConnector
+  onClearConnectors: () => void
+  onResumeConnector: (onStart: () => void) => Promise<void>
+  knowledge: ComposerKnowledge
   onSkillChoice: (id: string, enabled: boolean) => void
   onSend: (selection?: Selection, enabling?: Promise<void>) => void
   disabled: boolean
@@ -183,6 +245,7 @@ export function DeviceComposer({
   pending?: string
   notice: string
   queueChannel?: DeviceChannel
+  queueReview?: QueueReview
   arrivals: readonly ChatArrival[]
   dispatch?: QueueDispatch
   onDispatch: (value: QueueDispatch | undefined) => void
@@ -194,7 +257,9 @@ export function DeviceComposer({
   background?: ReactNode
 }) {
   const hint = useId()
+  const runHint = useId()
   const { t } = useTranslation("goal")
+  const { t: scheduleText } = useTranslation("schedule")
   const picker = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
@@ -218,24 +283,42 @@ export function DeviceComposer({
   const library = useMemo(() => controlsChannel?.skillConfig && controlsChannel.canWrite ? deviceSkillLibrary(controlsChannel) : undefined, [controlsChannel])
   const skillVersion = useSyncExternalStore(library?.subscribe ?? noSkillUpdates, library?.snapshot ?? noSkillVersion)
   const [actionsOpen, setActionsOpen] = useState(false)
-  const skills = useMemo(() => library?.view(session, choice?.expertId ?? "", skillChoices), [library, session, choice?.expertId, skillChoices, skillVersion])
+  const connectors = useMemo(() => library?.connectors(session,choice?.expertId??"",connectorChoices,choice?.revision),[library,session,choice?.expertId,choice?.revision,connectorChoices,skillVersion])
+  const experts = useComposerExperts(library, session, choice?.expertId ?? "", choice?.revision, connectors)
+  const designRole = home && experts.view.roles.find(role => role.id === designId)
+  const designMode = designRole && !designRole.issue ? controlsChannel?.design?.mode() ?? false : false
+  const rules = useMemo(() => library?.rules(session, choice?.expertId ?? "", ruleChoices, choice?.revision), [library, session, choice?.expertId, choice?.revision, ruleChoices, skillVersion])
+  const hasDraftRules = !session && !!Object.keys(ruleChoices ?? {}).length
+  const refreshRules = () => { void library?.refreshRules(session).catch(() => {}) }
+  // 过渡视图只交给“更多操作”，不用于斜杠命令、授权核验或发送。
+  const preview = useMemo(() => library?.menuPreview(session, choice?.expertId ?? "", choice?.revision),
+    [library, session, choice?.expertId, choice?.revision, skillVersion])
+  const menuRules = rules && preview?.rules ? { ...rules, items: preview.rules, loading: true, error: "" } : rules
+  const menuConnectors = connectors && preview?.connectors
+    ? { ...connectors, ...preview.connectors, loading: true, error: "" } : connectors
   const skillKeys = useRef<SkillPickerKeys>(null)
   const [skillActive, setSkillActive] = useState<string>()
   const [cursor, setCursor] = useState<[number, number]>([0, 0])
   const [focused, setFocused] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [manageSkills, setManageSkills] = useState(false)
-  const [skillSettings, setSkillSettings] = useState(false)
+  const [settings, setSettings] = useState<"skills" | "experts" | "connectors" | "rules" | "knowledge">()
   const canBrowseSkills = !!controlsChannel?.canWrite && !edit
   const skillsAllowed = canBrowseSkills && !sending && pending === undefined && !awaiting && !expertSwitchPending && !configuring && !optionsDisabled
   const query = skillsAllowed && focused && !dismissed ? slashQuery(draft, ...cursor, goalControl.available) : null
   const manage = canBrowseSkills && manageSkills
   const skillOpen = query !== null || manage
-  // 配置视图包含完整技能目录，不让它与首屏历史争用设备通道。
-  const needsSkills = skillOpen || actionsOpen
-  useEffect(() => {
-    if (needsSkills) return library?.watch(session, choice?.revision)
-  }, [library, session, choice?.revision, needsSkills])
+  const plainHome = home && !choice?.expertId && !hasDraftRules && !connectorChoices?.length &&
+    !Object.keys(skillChoices ?? {}).length && knowledge.choices === undefined
+  const deferConfig = plainHome && !actionsOpen && !skillOpen
+  useEffect(() => library?.watch(session, choice?.revision, deferConfig), [library, session, choice?.revision, deferConfig])
+  const counts = useDeviceSelector(state => plainHome && library ? state.config?.counts : undefined)
+  const cached = useDeviceSelector(state => plainHome && library && state.source === "cache" ? state.config : undefined)
+  const summaries = useDeviceSelector(state => state.config?.display?.tool_use_summaries)
+  const needSkills = !deferConfig || counts?.skills === undefined
+  const skills = useMemo(() => needSkills ? library?.view(session, choice?.expertId ?? "", skillChoices) : undefined,
+    [needSkills, library, session, choice?.expertId, skillChoices, skillVersion])
+  const menuSkills = preview?.skills ? { catalog: preview.skills, loading: true, error: "" } : skills
   useEffect(() => {
     if (!skillOpen) return
     const leave = (event: Event) => {
@@ -244,7 +327,7 @@ export function DeviceComposer({
     document.addEventListener("pointerdown", leave, true); document.addEventListener("focusin", leave, true)
     return () => { document.removeEventListener("pointerdown", leave, true); document.removeEventListener("focusin", leave, true) }
   }, [skillOpen])
-  const skillPlacement = useComposerSkillPlacement(form, skillOpen, expanded)
+  const skillPlacement = useComposerSkillPlacement(form, skillOpen, expanded, mobile)
   const skillTarget = useMemo(() => ({}), [library, session, project, choice?.expertId])
   const currentSkillTarget = useRef<object | null>(null)
   const enabling = useRef<Promise<void> | undefined>(undefined)
@@ -302,7 +385,7 @@ export function DeviceComposer({
       throw error
     } finally { if (enabling.current === task) enabling.current = undefined }
   }
-  const hasEditorHeader = !!edit || (!previewingFiles && (!!quotes.length || !!files.length))
+  const hasEditorHeader = !!edit || (!previewingFiles && (!!quotes.length || !!files.length || !!canvasPicks.length))
   const queueState =
     dispatch?.channel === queueChannel && dispatch?.session === session
       ? dispatch
@@ -333,16 +416,46 @@ export function DeviceComposer({
   }
   const [modelBusy, setModelBusy] = useState(false)
   const inputBlocked = !!awaiting || expertSwitchPending
-  const canSend = !syncing && !inputBlocked && !modelBusy && !configuring && !queueState?.editingBusy && (edit ? !!queueState?.canSaveEdit : !disabled)
+  const designBusy = optionsDisabled || modelBusy || configuring || inputBlocked || experts.loading || pending !== undefined
+  const recovery = choice?.mode === "plan" ? undefined : connectorRecovery
+  const accessScope = useMemo(()=>({}),[skillTarget,connectorRequest,recovery?.call])
+  const access = useConnectorAccess({library,view:connectors,session,request:connectorRequest,recovery,change:onConnector,scope:accessScope,
+    disabled:!!(optionsDisabled||syncing||configuring||modelBusy||sending||compacting||expertSwitchPending||edit||awaiting&&!connectorRequest),
+    manage:()=>setSettings("connectors"),refreshExpert:()=>{if(choice?.expertId)void experts.refresh()},resume:onResumeConnector,authorize:onAuthorizeSkills})
+  const reply = !armed && !edit && (pending === undefined || runContext?.protected) ? runContext : undefined
+  const canSend = !syncing && !inputBlocked && !experts.blocked && !access.blocked && !reply?.blocked &&
+    !connectors?.writing && !connectors?.unconfirmed && !rules?.writing && !rules?.unconfirmed &&
+    !modelBusy && !configuring && !queueState?.editingBusy &&
+    (edit ? !!queueState?.canSaveEdit : !disabled && !knowledge.sendIssue)
   function submit(fromPlainEnter = false) {
     if (!canSend || composing.current || (skillOpen && !fromPlainEnter)) return
     if (edit) queue.current?.save()
-    else onSend(selection, enabling.current)
+    else onSend(inheritModel ? { mediaModels: selection?.mediaModels } : selection, enabling.current)
   }
   const running = turn?.status === "running" || !!activeDispatch
   // 状态推送可早于包含执行 ID 的历史快照；只用于显示，停止动作仍校验原快照里的目标。
   const displayStatus = taskStatus ?? turn?.status
   const displayRunning = displayStatus === "running" || !!activeDispatch
+  const designRead = controlsChannel?.readDesign
+  const designControls = choice?.expertId === designId && controlsChannel?.design?.available() && designRead &&
+    (home || sessionDesign.enabled) && (
+      !home && (sessionDesign.phase === "check" || sessionDesign.phase === "unavailable") ? (
+        <Button type="button" variant="ghost" size="xs" className="dc-chip dc-design-resource"
+          aria-label="核对设计偏好" disabled={designBusy || running || displayRunning} onClick={sessionDesign.refresh}>
+          <HugeiconsIcon icon={RefreshIcon} size={14} aria-hidden="true" /><span className="dc-design-name">核对设计偏好</span>
+        </Button>
+      ) : !home && sessionDesign.phase === "saving" ? <Spinner small /> : (
+        (["style", "design-system"] as const).map(kind => (
+          <DesignResourcePicker key={kind} kind={kind} read={designRead}
+            context={kind === "style" ? (home ? styleContext(choice.designCategory) : sessionStyleContext(sessionDesign.type)) : undefined}
+            selected={(home ? choice.designPreferences : sessionDesign.preferences)?.[kind]}
+            disabled={designBusy || syncing || running || displayRunning || !!edit || (!home &&
+              (sessionDesign.phase !== "ready" || !controlsChannel.design?.supports(preferenceTools[kind])))}
+            onSelect={onDesignResource} />
+        ))
+      )
+    )
+  const updating = !!(configuring || modelBusy || syncing) && !displayRunning && !running && !awaiting && !sending
   const skillReadOnlyHint = displayRunning ? "本轮回复结束或停止后，可修改设置。"
     : configuring || modelBusy ? "正在应用设置，完成后可修改。"
     : !skillsAllowed || compacting || queueState?.editingBusy ? "当前操作完成后，可修改设置。" : undefined
@@ -375,9 +488,15 @@ export function DeviceComposer({
   const stopLock = useRef(false)
   const catalog = useDeviceModelCatalog(controlsChannel)
   const [modelDraft, setModelDraft] = useState<NewModelDraft>({})
+  const [lastModel] = useState(() => session ? undefined : modelPreference.read())
+  // 未手动改选时由设备继承服务端专家的默认模型，不把界面上的回退模型写成显式选择。
+  const inheritModel = !session && experts.view.listed?.server && !modelDraft.model
   const selection = session
     ? undefined
-    : newModelSelection(catalog.models, modelDraft)
+    : newModelSelection(catalog.models, {
+        ...modelDraft,
+        model: modelDraft.model ?? (experts.model || lastModel),
+      })
   function changeModelDraft(change: Selection) {
     const model = change.model ?? selection?.model
     setModelDraft((prior) => ({
@@ -440,35 +559,42 @@ export function DeviceComposer({
     }
   }, [inputText, expanded, input, hasEditorHeader, armed])
   useEffect(() => {
-    if (!mobile && !opening) input.current?.focus({ preventScroll: true })
+    if (!mobile && !opening && !queueReview) input.current?.focus({ preventScroll: true })
   }, [session, project, mobile, opening, focusRequest, input, edit?.id])
   const hasPlan = !!plan?.length
-  const activity = composerActivity({ awaiting, dispatch: activeDispatch, submission, status: displayStatus, goal: currentGoal, compacting, configuring: configuring || modelBusy })
-  const activityLabel = awaiting && syncing ? "正在同步会话…" : activity && activityLabels[activity]
+  const activity = composerActivity({ awaiting, dispatch: activeDispatch, submission, status: displayStatus, goal: currentGoal, compacting })
+  const activityLabel = awaiting && syncing ? scheduleText("loading") :
+    activity === "awaitingApproval" || activity === "awaitingInput" ? scheduleText("activity." + activity) : activity && activityLabels[activity]
   const backgroundSlot = !displayRunning && background
   const suppressActivity = hasInputStage || (activity === "running" && replyActive) ||
     (submittingInChat && (activity === "uploading" || activity === "preparing" || activity === "running"))
-  const toolSummary = !!toolProgress && !suppressActivity
+  const toolSummary = summaries !== false && !!toolProgress && !suppressActivity
   const label = suppressActivity ? undefined : toolSummary && (!activity || activity === "running") ? toolProgress : activityLabel
   const staticDot = toolSummary ? !displayRunning || activity !== "running" : !!awaiting || activity === "error" || activity === "interrupted"
-  const sendBusy = !!submission || (!!session && !!(syncing || compacting || configuring || modelBusy || queueState?.editingBusy))
+  const checkingExpert = experts.blocked && (experts.checking || experts.loading)
+  const sendBusy = !!submission || configuring || modelBusy || checkingExpert ||
+    (!!session && !!(syncing || compacting || queueState?.editingBusy))
   const showStop = canStop && !hasInput && !edit && !submission
   const showStopLink = canStop && !goal && !showStop
   const stopLabel = goal ? t("pause") : "停止"
   const stopTitle = stopLabel + (expanded ? "" : " · Esc")
-  const sendLabel = armed ? t("start") : edit ? "保存" : home ? "开始" : running ? "加入待发送" : "发送"
-  const canSendNext = running && !armed && !edit && !inputBlocked && !sending && !modelBusy && !configuring && !waiting && pending === undefined && !hasInput && !quotes.length && queueState?.canSendNext
-  const keyboardHint = syncing ? "正在同步会话…"
-    : inputBlocked ? (awaiting ? activityLabel : "专家切换待确认")
-    : edit ? (mobile ? "点勾号保存修改" : "Enter 保存修改 · Esc 取消")
+  const sendLabel = armed ? t("start") : edit ? scheduleText("save") : home ? "开始" : reply ? scheduleText(reply.retrying ? "retryFollowUp" : "replyAction") : running ? "加入待发送" : "发送"
+  const canSendNext = running && !followUpRunning && !armed && !edit && !reply?.blocked && !inputBlocked && !sending && !sendBusy && !waiting && pending === undefined && !hasInput && !quotes.length && queueState?.canSendNext
+  const keyboardHint = awaiting ? activityLabel
+    : edit ? (mobile ? null : "Enter · " + scheduleText("save") + " / Esc · " + scheduleText("cancel"))
+    : reply && !canSendNext ? null
     : mobile ? (showStop ? "点按钮" + stopLabel : "换行后，点箭头发送。")
     : recallEnabled && !draft ? "↑ 浏览输入历史 · Enter 发送"
     : canSendNext ? "Enter 插队发送下一条待发送消息"
     : running ? "Enter 加入待发送" + (canStop ? " · Esc " + stopLabel : "")
     : "Enter 发送 · Shift Enter 换行"
-  const noticeLine = (notice || skillIssue) && (
+  const failure = expertFailure(notice)
+  const knowledgeSaving = !!knowledge.sendIssue && library?.knowledge(session, "").saving
+  const message = failure?.message || notice || skillIssue || (!knowledgeSaving && knowledge.sendIssue)
+  const noticeLine = message && (
     <p role="status" className="dw-feedback">
-      {notice || skillIssue}
+      {message}
+      {failure?.section && <Button type="button" variant="link" size="xs" onClick={() => setSettings(failure.section)}>{failure.section === "connectors" ? "管理连接器" : "管理专家"}</Button>}
     </p>
   )
   const permission = (
@@ -484,6 +610,8 @@ export function DeviceComposer({
       {home && workspaceControl}
       <p
         id={hint}
+        data-muted-hint={!browsing && !expanded && !projectUnavailable && !awaiting && !sendBusy &&
+          (expertSwitchPending || !!knowledge.sendIssue) || undefined}
         className={awaiting && label && !backgroundSlot && !browsing && !expanded ? "sr-only" : "dw-footnote"}
         data-browsing={!!browsing || undefined}
         data-warning={(home && projectUnavailable) || undefined}
@@ -506,7 +634,9 @@ export function DeviceComposer({
   )
   return (
     <>
-      {skillSettings && <WorkspaceSettings startAt="skills" onClose={() => { setSkillSettings(false); requestAnimationFrame(() => input.current?.focus({ preventScroll: true })) }} />}
+      {access.dialog}
+      {settings && <WorkspaceSettings startAt={settings} onClose={() => { if (settings === "connectors") access.refresh(); setSettings(undefined); requestAnimationFrame(() => input.current?.focus({ preventScroll: true })) }} />}
+      {!!session && experts.view.deleted && <p role="status" className="mb-2 text-sm text-muted-foreground">当前选择的专家已被删除</p>}
       {(backgroundSlot || hasPlan || label || showStopLink) && (
         <div className="dc-composer-status" inert={expanded}>
           <div className="dc-composer-status-content">
@@ -515,7 +645,7 @@ export function DeviceComposer({
                 key={displayRunning ? "running" : "rest"}
                 plan={plan}
                 running={displayRunning}
-                activity={activity === "running" || activity === "configuring" ? undefined : activityLabel}
+                activity={activity === "running" ? undefined : activityLabel}
               />
             ) : label && (
               <div className="dc-composer-activity" data-activity={activity} data-tool-summary={toolSummary || undefined} role="status" aria-live="polite" aria-atomic="true">
@@ -621,11 +751,18 @@ export function DeviceComposer({
         }}
       >
         {!home && noticeLine}
-        {expertSwitchPending && <p role="status" className="dw-feedback">上次专家切换的结果尚未确认。确认状态前暂停发送。</p>}
+        {access.feedback}
+        {rules?.unconfirmed && !rules.loading && <div className="dw-feedback"><Button type="button" size="xs" variant="link" onClick={refreshRules}>重新确认会话规则</Button></div>}
+        {!session && !checkingExpert && experts.problem && <div role="status" className="dw-feedback flex flex-wrap items-center gap-2">
+          <span>{experts.problem}</span>
+          <Button type="button" size="xs" variant="link" onClick={() => setSettings(experts.repair ? "connectors" : "experts")}>{experts.repair ? "管理连接器" : "管理专家"}</Button>
+          <Button type="button" size="xs" variant="link" loading={experts.loading} onClick={() => void experts.refresh()}>刷新</Button>
+          <Button type="button" size="xs" variant="outline" disabled={optionsDisabled || displayRunning || configuring || modelBusy || inputBlocked} onClick={() => onOption({expertId:""})}>改用通用助理</Button>
+        </div>}
         {skillOpen && controlsChannel && <ComposerSkillPicker key={JSON.stringify([session, project, choice?.expertId, manage])} keys={skillKeys} id={skillList}
           channel={controlsChannel} session={session} query={query ?? ""} style={skillPlacement}
           library={library} view={skills} manage={manage} choices={skillChoices} onChoice={onSkillChoice} onUseCommand={openSkills}
-          readOnlyHint={manage ? skillReadOnlyHint : undefined} onManage={() => { setManageSkills(false); setDismissed(true); setSkillSettings(true) }}
+          readOnlyHint={manage ? skillReadOnlyHint : undefined} onManage={() => { setManageSkills(false); setDismissed(true); setSettings("skills") }}
           onSelectSkills={() => { setDismissed(true); setManageSkills(true) }}
           onActive={setSkillActive} onAuthorize={onAuthorizeSkills} onDismiss={closeSkills}
           onGoal={!manage && goalControl.available ? () => armGoal(true) : undefined}
@@ -652,16 +789,23 @@ export function DeviceComposer({
               edit={edit}
               onEdit={setEdit}
               channel={queueSource}
+              review={!opening && queueSource === queueChannel ? queueReview : undefined}
               onRead={onQueueRead}
               arrivals={arrivals}
               session={session}
               blocked={queueSource !== queueChannel || sending || pending !== undefined || expertSwitchPending}
               running={running}
+              followUpRunning={followUpRunning}
               fileActions={fileActions}
               onViewSource={(q) => { setExpanded(false); onViewSource(q) }}
               onDispatch={onDispatch}
             />
           )}
+          {reply && <div id={runHint} className="min-w-0 shrink-0">{reply.content}</div>}
+          {edit?.original.scheduleRun && <div id={runHint} className="min-w-0 shrink-0">
+            <QueueEditRun key={edit.editId} source={queueSource === queueChannel ? queueSource?.schedules : undefined}
+              session={session} original={edit.original.scheduleRun} />
+          </div>}
           <div className="dc-editor" data-with-header={hasEditorHeader || undefined} data-goal-armed={armed || undefined}>
             {dragging && (
               <div className="dc-file-drop" aria-hidden="true">
@@ -687,8 +831,8 @@ export function DeviceComposer({
               />
             </Button>
             {edit && <div className="dc-editing" role="status">
-              <span>编辑待发送消息{edit.original.quoted ? " · 保留引用" : ""}</span>
-              <Button type="button" size="icon-xs" variant="ghost" aria-label="取消编辑" title="取消编辑"
+              <span className="min-w-0 [overflow-wrap:anywhere]">{scheduleText("queue.editMessage")}{edit.original.quoted && " · " + scheduleText("queue.keepQuotes")}</span>
+              <Button type="button" size="icon-xs" variant="ghost" aria-label={scheduleText("cancel")} title={scheduleText("cancel")}
                 disabled={!queueState?.canCancelEdit}
                 onClick={() => queue.current?.cancel()}>
                 <HugeiconsIcon icon={Cancel01Icon} size={13} aria-hidden="true" />
@@ -711,6 +855,17 @@ export function DeviceComposer({
             )}
             {!edit && hasEditorHeader && (
               <div className="dq-quotes" aria-label="已添加的附件与引用">
+                {canvasPicks.map(node => (
+                  <div key={node.id} className="dq-quote" role="group" aria-label={"画布作品：" + node.title}>
+                    <span className="dq-quote-icon"><HugeiconsIcon icon={Layers01Icon} size={16} aria-hidden="true" /></span>
+                    <span className="dq-quote-title flex-1" title={[node.title, node.preview].filter(Boolean).join("\n")}>{node.title}</span>
+                    <Button type="button" variant="ghost" size="icon-xs" className="dq-quote-remove" disabled={sending || pending !== undefined}
+                      aria-label={"移除画布引用：" + node.title} onClick={() => {
+                        onDismissCanvas(node.id)
+                        input.current?.focus({ preventScroll: true })
+                      }}><HugeiconsIcon icon={Cancel01Icon} size={12} aria-hidden="true" /></Button>
+                  </div>
+                ))}
                 {files.map((f) => (
                   <ComposerFile
                     key={f.id}
@@ -750,14 +905,14 @@ export function DeviceComposer({
             <textarea
               ref={input}
               rows={2}
-              aria-label={armed ? t("label") : edit ? "编辑待发送消息" : "任务内容"}
-              aria-describedby={hint}
+              aria-label={armed ? t("label") : edit ? scheduleText("queue.editMessage") : reply ? scheduleText("runFollowUp") : "任务内容"}
+              aria-describedby={reply || edit?.original.scheduleRun ? runHint + " " + hint : hint}
               aria-autocomplete="list"
               aria-controls={skillOpen ? skillList : undefined}
               aria-activedescendant={skillOpen && !manage ? skillActive : undefined}
               placeholder={armed ? t("placeholder") : home ? "描述你想完成的任务…" : "继续这条会话…"}
               value={inputText}
-              readOnly={queueState?.editingBusy || goalControl.starting || (sending && (!session || !!files.length))}
+              readOnly={reply?.protected || queueState?.editingBusy || goalControl.starting || (sending && (!session || !!files.length))}
               onPaste={(e) => {
                 const pasted = Array.from(e.clipboardData.files)
                 if (pasted.length) {
@@ -874,28 +1029,57 @@ export function DeviceComposer({
               }}
             />
           </div>
-          <div className="dw-tools">
+          <div className="dw-tools" data-actions-open={actionsOpen || undefined}>
             <ComposerTools
               onActionsOpen={setActionsOpen}
-              session={session}
-              channel={controlsChannel}
+              designControls={designControls}
+              connectorCount={menuConnectors && !menuConnectors.error ? counts?.connectors ?? menuConnectors.connections.filter(c=>c.selected).length : undefined}
+              connectorPanel={canBrowseSkills ? close => <ComposerConnectors
+                cached={cached}
+                key={JSON.stringify([session,project,choice?.expertId])} view={menuConnectors} library={library} session={session} api={connectorApi} updating={updating}
+                hint={skillReadOnlyHint || (running || syncing ? "当前操作完成后，可修改设置。" : undefined)}
+                onChange={onConnector} onConfigure={item=>{close();access.configure(item)}}
+                onClear={!session && connectorChoices?.length ? onClearConnectors : undefined}
+                onAuthorize={()=>{close();onAuthorizeSkills()}} onManage={()=>{close();setSettings("connectors")}}/> : undefined}
+              ruleCount={menuRules && !menuRules.error ? counts?.rules ?? menuRules.items.filter(item => item.selected).length : undefined}
+              rulePanel={canBrowseSkills ? close => <ComposerRules
+                key={JSON.stringify([session, project, choice?.expertId])}
+                library={library} session={session} updating={updating}
+                view={menuRules} hint={skillReadOnlyHint || (running || syncing ? "当前操作完成后，可修改设置。" : undefined)}
+                onRefresh={refreshRules} onChange={(ruleId, enabled) => onOption({ruleId, enabled})}
+                onClear={hasDraftRules ? onClearRules : undefined}
+                onManage={() => { close(); setManageSkills(false); setDismissed(true); setSettings("rules") }}
+                onAuthorize={() => { close(); onAuthorizeSkills() }}
+              /> : undefined}
+              expertPicker={{
+                id: choice ? experts.view.id : undefined, view: experts.view, client: experts.client, loading: experts.loading,
+                onOpen: () => library?.loadForMenu(),
+                updating, onRecover: expertSwitchPending && !sendBusy && !sending && controlsChannel?.canWrite ? onRecoverExpert : undefined,
+                disabled: optionsDisabled || modelBusy || configuring || displayRunning || running || inputBlocked || compacting || !!edit || pending !== undefined,
+                onRefresh: library ? experts.refresh : undefined,
+                onAuthorize: !library && controlsChannel?.canWrite ? onAuthorizeSkills : undefined,
+                onSelect: expertId => { onOption({expertId}); requestAnimationFrame(() => input.current?.focus({preventScroll:true})) },
+                onManage: () => { setManageSkills(false); setDismissed(true); setSettings("experts") },
+              }}
               onGoal={goalControl.available && !currentGoal && !displayRunning && !running && !inputBlocked && !edit &&
                 !sending && !modelBusy && !configuring && pending === undefined ? () => armGoal() : undefined}
               goalChip={currentGoal && <span className="dc-goal-chip" title={t("mode")}><GoalIcon /><span>{t("mode")}</span></span>}
               skillPanel={canBrowseSkills && controlsChannel ? close => (<ComposerSkillPicker key={JSON.stringify([session, project, choice?.expertId, manage])} embedded keys={null} id={skillList}
-          channel={controlsChannel} session={session} query=""
-          library={library} view={skills} manage choices={skillChoices} onChoice={onSkillChoice} onUseCommand={() => { close(); openSkills() }}
-          readOnlyHint={skillReadOnlyHint} onManage={() => { close(); setManageSkills(false); setDismissed(true); setSkillSettings(true) }}
+          channel={controlsChannel} session={session} query="" cached={cached}
+          library={library} view={menuSkills} manage updating={updating} choices={skillChoices} onChoice={onSkillChoice} onUseCommand={() => { close(); openSkills() }}
+          readOnlyHint={skillReadOnlyHint} onManage={() => { close(); setManageSkills(false); setDismissed(true); setSettings("skills") }}
           onSelectSkills={() => { setDismissed(true); setManageSkills(true) }}
           onActive={ignoreActiveSkill} onAuthorize={onAuthorizeSkills} onDismiss={close}
           onChoose={chooseSkill} onCompact={() => positionEditor(insertSkill(draft, "compact"), 9)} />) : undefined}
-              skillCount={skills?.catalog?.catalog.filter(s => !s.fixed && s.enabled).length}
-              choice={choice}
-              knownExperts={knownExperts}
-              disabled={optionsDisabled || modelBusy}
-              configuring={configuring}
-              running={running || !!awaiting}
-              onExpert={(expertId) => onOption({ expertId })}
+              skillCount={menuSkills?.catalog?.catalog.filter(s => !s.fixed && s.enabled).length ?? counts?.skills}
+              knowledgeMenu={close => ({
+                scopeKey: JSON.stringify([knowledge.user, session, project, choice?.expertId]),
+                knowledge, library, session, choice, preview: preview?.knowledge, updating,
+                readOnlyHint: !controlsChannel ? "正在连接设备，暂时只能浏览。" : !controlsChannel.canWrite ? "当前连接只读，无法修改选库。"
+                  : expertSwitchPending ? "正在确认专家切换，暂时不能修改选库。" : running || syncing ? "当前操作完成后，可修改选库。" : skillReadOnlyHint,
+                onAuthorize: controlsChannel && !sending && !configuring && !edit ? () => { close(); onAuthorizeSkills() } : undefined,
+                onManage: () => { close(); setManageSkills(false); setDismissed(true); setSettings("knowledge") },
+              })}
               fileHint={
                 armed ? undefined : onAuthorizeFiles
                   ? "添加附件（需授权）"
@@ -921,7 +1105,9 @@ export function DeviceComposer({
                   session={session}
                   snapshot={turn?.modelState}
                   draft={selection}
+                  inherited={inheritModel}
                   onDraft={changeModelDraft}
+                  onModelSelected={modelPreference.select}
                   blocked={
                     running
                       ? "running"
@@ -961,13 +1147,11 @@ export function DeviceComposer({
                   disabled={!canSend || skillOpen}
                   aria-label={sendLabel}
                   aria-busy={sendBusy}
-                  title={mobile ? sendLabel : sendLabel + " · Enter"}
+                  title={sendBusy ? undefined : !edit && knowledge.sendIssue ? knowledge.sendIssue : mobile ? sendLabel : sendLabel + " · Enter"}
                 >
-                  {sendBusy ? (
-                    <Spinner />
-                  ) : (
-                    <HugeiconsIcon icon={edit ? Tick02Icon : ArrowUp02Icon} size={19} strokeWidth={2} aria-hidden="true" />
-                  )}
+                  {reply?.retrying ? <RotateCw size={18} aria-hidden="true" /> :
+                    <HugeiconsIcon icon={edit ? Tick02Icon : ArrowUp02Icon} size={19} strokeWidth={2} aria-hidden="true" />}
+                  {sendBusy && <span className="dc-item-progress"><Spinner /></span>}
                 </Button>
               )}
             </div>
@@ -982,6 +1166,19 @@ export function DeviceComposer({
           </p>
         )}
       </form>
+      {home && !expanded && (choice?.designCategory || designMode) && (
+        <DesignCategories
+          mode={designMode}
+          selected={choice?.designCategory}
+          disabled={designBusy}
+          onSelect={onDesignCategory}
+        />
+      )}
+      {home && !expanded && choice?.designCategory && supportsCategory(designMode, choice.designCategory) &&
+        controlsChannel?.readDesign && controlsChannel.design?.supports("design_catalog_detail") && (
+          <DesignExamples key={choice.designCategory} category={choice.designCategory} read={controlsChannel.readDesign}
+            selected={choice.designTemplate} disabled={designBusy} onSelect={onDesignTemplate} />
+        )}
     </>
   )
 }

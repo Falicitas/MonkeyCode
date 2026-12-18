@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react"
-import { DeviceSkillContext } from "./device-skill-context"
+import { DeviceSkillContext, useDeviceSettings } from "./device-skill-context"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { BookOpen01Icon, PlusSignIcon, RefreshIcon } from "@hugeicons/core-free-icons"
 import { Badge } from "@/components/ui/badge"
@@ -14,7 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { List, LayoutGrid, ListFilter, MoreHorizontal } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { failedSkillPackages, skillDisplayText, localSkillRows, skillPageReader, defaultSkillIds, listFilteredSkills, listSkillTags, untaggedSkillFilter, type SkillTag } from "@/lib/workspace-skills"
+import { skillDisplayText, skillPageReader, listFilteredSkills, listSkillTags, untaggedSkillFilter, type SkillTag } from "@/lib/workspace-skills"
 import { deletePersonalSkill, readPersonalSkillContent, saveSkillContent } from "@/lib/workspace-skills"
 import { UserMarkdownBody } from "./user-markdown-body"
 import { SkillSharingDialog } from "./skill-sharing-dialog"
@@ -23,6 +23,7 @@ import { folderSkillPackage, manualSkillPackage } from "@/lib/manual-skill-packa
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover"
 
 const sources = { team: "团队", mine: "我创建的", shared: "他人分享" } as const
+const noLocalSkills: SkillPage["skills"] = []
 
 function SkillDetails({ user, skill, personal, canWrite, close, saved }: { user: string; skill: SkillPage["skills"][number]; personal: boolean; canWrite: boolean; close(): void; saved(receipt: string): void }) {
   const device = useContext(DeviceSkillContext)
@@ -54,7 +55,7 @@ function SkillDetails({ user, skill, personal, canWrite, close, saved }: { user:
     if (!grant) { setSaveError("工作台授权已失效。"); return }
     lock.current = true; setSaving(true); setSaveError("")
     try { await deletePersonalSkill(grant.token, skill.id, body.etag); saved("技能已删除。") }
-    catch (reason) { setSaveError(message(reason, "删除结果未确认，请关闭详情并刷新技能库核对。")) }
+    catch (reason) { setSaveError(message(reason, "删除结果未确认，请关闭详情并刷新技能列表核对。")) }
     finally { lock.current = false; setSaving(false) }
   }
   async function save() {
@@ -160,7 +161,9 @@ function PersonalSkills({ user }: { user: string }) {
   const [importError, setImportError] = useState("")
   const [receipt, setReceipt] = useState("")
   const [busy, setBusy] = useState(false)
-  const refresh = () => setRevision(n => n + 1)
+  const { library, settings } = useDeviceSettings(device)
+  useEffect(() => { void device?.defaultViews?.connect() }, [device])
+  const refresh = () => { library?.refreshSettings(); setRevision(n => n + 1) }
   const [policy, setPolicy] = useState<{ write: string; share: string } | "loading" | "unknown">("loading")
   useEffect(() => {
     const c = new AbortController(), grant = restoreDeviceGrant(user)
@@ -176,19 +179,20 @@ function PersonalSkills({ user }: { user: string }) {
   }, [user, revision])
   const canWrite = policy !== "loading" && (policy === "unknown" || policy.write !== "deny")
   const canShare = policy !== "loading" && (policy === "unknown" || policy.share !== "deny")
-  const [defaults, setDefaults] = useState<Set<string>>()
+  const defaults = settings?.skills?.defaults
   // 面板打开时的默认值只决定排序；开关与筛选始终读取设备最新状态。
   const defaultOrder = useRef<{ device: typeof device; ids: Set<string> } | null>(null)
-  const [local, setLocal] = useState<SkillPage["skills"]>([])
+  const local = settings?.skills?.local ?? noLocalSkills
   const [onlyDefaults, setOnlyDefaults] = useState(false)
-  const [prefIssue, setPrefIssue] = useState("")
-  const [changing, setChanging] = useState(false)
-  const prefLock = useRef(false)
-  const [failedPackages, setFailedPackages] = useState<Set<string>>(new Set())
+  const selectedDefaults = onlyDefaults ? defaults : undefined
+  const prefIssue = settings && (settings.failed || (!settings.cached && !defaults)) ? "未能读取默认技能，请刷新。" : ""
+  const pending = settings?.skills?.pending
+  const issues = settings?.skills?.issues
+  const failedPackages = settings?.skills?.failed
   const [retrying, setRetrying] = useState("")
   const retryLock = useRef(false)
   async function retryPackage(id: string) {
-    if (retryLock.current || !device?.skillConfig || !defaults?.has(id) || !failedPackages.has(id)) return
+    if (retryLock.current || !device?.skillConfig || !defaults?.has(id) || !failedPackages?.has(id)) return
     retryLock.current = true; setRetrying(id)
     try {
       await device.request("_monkeyai/resources/skills/retry", { id })
@@ -197,29 +201,14 @@ function PersonalSkills({ user }: { user: string }) {
     finally { retryLock.current = false; setRetrying("") }
   }
   useEffect(() => {
-    const c = new AbortController()
-    setDefaults(undefined); setPrefIssue(""); setLocal([]); setFailedPackages(new Set())
-    if (!device?.skillConfig) { setOnlyDefaults(false); return }
-    void device.skillConfig(false, c.signal).then(config => { if (!c.signal.aborted) {
-      const ids = defaultSkillIds(config)
-      if (defaultOrder.current?.device !== device) defaultOrder.current = { device, ids }
-      setDefaults(ids); setLocal(localSkillRows(config)); setFailedPackages(failedSkillPackages(config))
-    } }).catch(() => {
-      if (!c.signal.aborted) setPrefIssue("未能读取默认技能，请刷新。")
-    })
-    return () => c.abort()
-  }, [device, revision])
-  async function changeDefault(id: string, enabled: boolean) {
-    if (prefLock.current || !device?.skillConfig || !device.canWrite || !defaults) return
-    prefLock.current = true; setChanging(true); setPrefIssue("")
-    try {
-      await device.request("_monkeyai/resources/preferences/change", { change: { kind: "resource", id: id.startsWith("skill/local/") ? id : "skill/server/" + id, enabled } })
-      const values = defaultSkillIds(await device.skillConfig(false))
-      if (device.connectionSignal?.aborted) return
-      setDefaults(values)
-      if (values.has(id) !== enabled) setPrefIssue("设备尚未确认此次修改，请刷新核对。")
-    } catch { if (!device.connectionSignal?.aborted) { setDefaults(undefined); setPrefIssue("未确认默认设置，请刷新核对。") } }
-    finally { prefLock.current = false; setChanging(false) }
+    setOnlyDefaults(false)
+  }, [device])
+  useEffect(() => {
+    if (defaults && !settings?.cached && defaultOrder.current?.device !== device) defaultOrder.current = { device, ids: defaults }
+  }, [device, defaults, settings?.cached])
+  async function changeDefault(skill: SkillPage["skills"][number], enabled: boolean) {
+    if (!device || !library || !defaults || settings?.cached || prefIssue) return
+    await library.changeSkillDefault(skill.id, enabled).catch(() => { /* 错误随对应技能行展示 */ })
   }
 
   const directoryToken = grant?.token
@@ -245,11 +234,11 @@ function PersonalSkills({ user }: { user: string }) {
     const grant = restoreDeviceGrant(user)
     setNeedsAuth(!grant)
     if (!grant) {
-      setListError("请先完成工作台授权，再使用技能库。")
+      setListError("请先完成工作台授权，再使用技能。")
       return
     }
-    if (onlyDefaults && !defaults) return
-    const reading = listFilteredSkills(grant.token, page, controller.signal, source, search, tags, onlyDefaults ? defaults : undefined, readers.current[source], local, defaultOrder.current?.device === device ? defaultOrder.current?.ids : undefined)
+    if (onlyDefaults && !selectedDefaults) return
+    const reading = listFilteredSkills(grant.token, page, controller.signal, source, search, tags, selectedDefaults, readers.current[source], local, defaultOrder.current?.device === device ? defaultOrder.current?.ids : undefined)
     void reading.then(data => {
       if (controller.signal.aborted) return
       const lastPage = Math.max(1, Math.ceil(data.total_count / skillPageSize))
@@ -261,7 +250,7 @@ function PersonalSkills({ user }: { user: string }) {
       setListError(message(reason, "无法读取技能，请刷新后重试。"))
     })
     return () => controller.abort()
-  }, [user, directoryToken, overview, queryKey, page, revision, source, search, tags, onlyDefaults, defaults, local, device])
+  }, [user, directoryToken, overview, queryKey, page, revision, source, search, tags, onlyDefaults, selectedDefaults, local, device])
 
   async function confirmImport() {
     if (sending.current || !canWrite) return
@@ -304,7 +293,7 @@ function PersonalSkills({ user }: { user: string }) {
       } else if (reason instanceof SkillImportUnconfirmedError) {
         setManual(null)
         setFile(null); setReceipt(reason.message); setSource("mine"); setSearch(""); setPage(1); refresh()
-      } else setImportError(message(reason, "连接中断，无法确认是否导入。请先刷新技能库查看结果。"))
+      } else setImportError(message(reason, "连接中断，无法确认是否导入。请先刷新技能列表查看结果。"))
     } finally {
       sending.current = false
       setBusy(false)
@@ -319,9 +308,9 @@ function PersonalSkills({ user }: { user: string }) {
   const pages = catalog ? Math.ceil(catalog.total_count / skillPageSize) : 0
   return <section className="flex min-w-0 flex-col gap-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-2xl font-semibold">技能库</h2>
+      <h2 className="text-2xl font-semibold">技能</h2>
       <div className="flex gap-1.5">
-        <Button variant="ghost" size="icon-sm" aria-label="刷新技能库" title="刷新技能库" onClick={refresh}>
+        <Button variant="ghost" size="icon-sm" aria-label="刷新技能" title="刷新技能" onClick={refresh}>
           <HugeiconsIcon icon={RefreshIcon} size={16} aria-hidden="true" />
         </Button>
         <input ref={node => { folderPicker.current = node; node?.setAttribute("webkitdirectory", "") }} type="file" hidden multiple aria-label="选择技能文件夹" onChange={async e => {
@@ -383,12 +372,14 @@ function PersonalSkills({ user }: { user: string }) {
               {skill.tags.slice(0, 3).map(tag => <Button key={tag.id} type="button" size="xs" variant="secondary" className="max-w-full rounded-full" aria-pressed={tags.includes(tag.id)} onClick={() => toggleTag(tag.id)}><span className="truncate">{tag.name}</span></Button>)}
               {skill.tags.length > 3 && <span className="text-xs text-muted-foreground">+{skill.tags.length - 3}</span>}
             </div>}</div>
-          {defaults?.has(skill.id) && failedPackages.has(skill.id) && <div className="flex items-center gap-1 text-xs"><span>技能包准备失败</span><Button size="xs" variant="outline" disabled={!!retrying} onClick={() => void retryPackage(skill.id)}>重试</Button></div>}
+          {defaults?.has(skill.id) && !pending?.has(skill.id) && failedPackages?.has(skill.id) && <div className="flex items-center gap-1 text-xs"><span>技能包准备失败</span><Button size="xs" variant="outline" disabled={!!retrying || !!prefIssue} onClick={() => void retryPackage(skill.id)}>重试</Button></div>}
           {source === "mine" && !skill.id.startsWith("skill/local/") && <DropdownMenu modal={false}>
             <DropdownMenuTrigger aria-label={"管理「" + skillDisplayText(skill).title + "」"} render={<Button variant="ghost" size="icon-xs" />}><MoreHorizontal /></DropdownMenuTrigger>
             <DropdownMenuContent align="end"><DropdownMenuItem onClick={() => setViewing(skill)}>技能详情</DropdownMenuItem><DropdownMenuItem onClick={() => setSharing(skill)}>分享技能</DropdownMenuItem></DropdownMenuContent>
           </DropdownMenu>}
-          {defaults && skill.has_effective_content !== false && <Switch size="sm" className="self-center" aria-label={"默认启用「" + skill.name + "」"} title="在此设备的新会话中默认启用" disabled={changing} checked={defaults.has(skill.id)} onCheckedChange={v => void changeDefault(skill.id, v)} />}
+          {issues?.get(skill.id) === "failed" && <span role="status" className="self-center text-xs text-destructive">未保存，请重试</span>}
+          {issues?.get(skill.id) === "unknown" && <Button size="xs" variant="outline" className="self-center" onClick={() => void library?.retryDefault("skill", skill.id)}>核对状态</Button>}
+          {defaults && skill.has_effective_content !== false && <Switch size="sm" className="self-center" aria-label={"默认启用「" + skill.name + "」"} title="在此设备的新会话中默认启用" aria-busy={settings?.cached && !prefIssue || pending?.has(skill.id)} disabled={settings?.cached || pending?.has(skill.id) || issues?.get(skill.id) === "unknown" || !!prefIssue} checked={defaults.has(skill.id)} onCheckedChange={v => void changeDefault(skill, v)} />}
           {skill.review_status === "pending" && <Badge variant="outline">{skill.has_effective_content ? "更新待审核" : "待审核"}</Badge>}
           {skill.review_status === "rejected" && <Badge variant="outline">{skill.has_effective_content ? "更新未通过" : "审核未通过"}</Badge>}
         </li>)}</ul>}

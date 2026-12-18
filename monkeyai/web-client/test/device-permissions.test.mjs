@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate as settle } from "node:timers/promises"
 import { createDeviceInteractions } from "../src/lib/device-interactions.ts"
+import locales from "../src/i18n/schedule.json" with { type: "json" }
 
 const direct = "session/request_permission",
   reference = "_monkeyai/session/interaction/request"
@@ -159,6 +160,64 @@ test("撤回、断线和其他端先处理不会误授权，迟到正文不能�
   box.cancel({ sessionId: "s", requestId: "request", toolCallId: "call" })
   assert.deepEqual(replies[1], [5, released])
   assert.equal(box.current("s"), undefined)
+})
+
+test("定时工具审批绑定当前投递，等待正文、撤销、换请求和断线均不能切换整段对话信任", async () => {
+  const { box, replies } = setup({ read: async () => ({ ...body, params: { ...versioned,
+    toolCall: { ...params.toolCall, name: "mcp__desktop_schedules__CronCreate", rawInput: { prompt: "设备内容" } } } }) })
+  box.receive(1, reference, ref)
+  const first = box.current("s")
+  assert.equal(first.canTrust(), false)
+  first.load()
+  assert.equal(first.canTrust(), false)
+  await settle()
+  const loaded = box.current("s")
+  assert.equal(loaded.canTrust(), true)
+  assert.equal(loaded.attemptedOption(), undefined)
+  box.receive(2, direct, { ...params, toolCall: { toolCallId: "second", name: "CronDelete" } })
+  box.cancel(ref)
+  assert.equal(loaded.canTrust(), false)
+  const second = box.current("s")
+  assert.equal(second.canTrust(), true)
+  box.clear()
+  assert.equal(second.canTrust(), false)
+  assert.deepEqual(replies, [[1, released]])
+})
+
+test("定时审批结果未知时锁定原选项，不允许通过完全信任改变原拒绝，切回后仍复用原答复号", async () => {
+  const calls = [], pending = Promise.withResolvers()
+  const { box } = setup({ request: async (_, input) => {
+    calls.push(input)
+    if (calls.length === 1) return pending.promise
+    return { ...ref, answerId: input.answerId, state: "resolved" }
+  } })
+  box.receive(3, direct, { ...versioned, toolCall: { ...params.toolCall, name: "mcp__desktop_schedules__CronDelete" } })
+  const ask = box.current("s")
+  assert.equal(ask.canTrust(), true)
+  const decision = ask.select("no:3")
+  assert.equal(ask.canTrust(), false)
+  assert.equal(ask.attemptedOption(), "no:3")
+  pending.reject(new Error("timeout"))
+  await assert.rejects(decision, /timeout/)
+  const restored = box.current("s")
+  assert.equal(restored.canTrust(), false)
+  assert.equal(restored.attemptedOption(), "no:3")
+  await assert.rejects(restored.select("once:1"), /重试原回答/)
+  assert.equal(calls.length, 1)
+  await restored.select("no:3")
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1], calls[0])
+  assert.equal(box.current("s"), undefined)
+})
+
+test("审批卡十语分开表达单次允许、拒绝、整段信任和原决定重试", () => {
+  for (const [lang, { approval }] of Object.entries(locales)) {
+    for (const key of ["permissionTitle", "permissionDetails", "permissionSubmitting", "allow", "reject", "executionTool",
+      "trustConversation", "trustConversationHint", "retryDecision", "parameters", "noParameters", "copyParameters", "copyName", "showAll", "emptyContent"])
+      assert.ok(approval[key]?.trim(), lang + ":" + key)
+    assert.equal(new Set([approval.allow, approval.reject, approval.trustConversation, approval.retryDecision]).size, 4)
+  }
+  assert.match(locales["zh-CN"].approval.trustConversationHint, /等待确认.*一并获准/)
 })
 
 test("未知或歧义审批格式不入队、不回传授权", () => {

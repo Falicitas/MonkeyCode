@@ -323,6 +323,27 @@ test("目标回执独立于普通轮次序号：保留准备中的停止标识�
   assert.equal(sidebar.get(s).result, "success")
 })
 
+test("目标设置首次挂载取消后立即重挂，新面板仍能收到同一次配置读取的结果", async () => {
+  const first = new AbortController(), next = new AbortController()
+  let reads = 0
+  const channel = {
+    connectionSignal: new AbortController().signal,
+    async skillConfig(sync, signal) {
+      assert.equal(sync, false)
+      reads++
+      await Promise.resolve()
+      signal.throwIfAborted()
+      return { goals: { default_token_budget: 50000 } }
+    },
+  }
+  const canceled = assert.rejects(readGoalBudget(channel, first.signal), { name: "AbortError" })
+  first.abort()
+  const current = readGoalBudget(channel, next.signal)
+  await canceled
+  assert.equal(await current, 50000)
+  assert.equal(reads, 1)
+})
+
 test("预算只接受正安全整数，兼容本地数字；清空恢复系统默认，版本回执须读到足够新的配置", async () => {
   for (const value of ["１２３", "\u200f١٢٣", "۱۲۳", " 123 "]) assert.equal(parseGoalBudget(value), 123)
   for (const value of ["0", "-1", "2.3", "1e3", "5,000", "9007199254740992"]) assert.equal(parseGoalBudget(value), undefined)

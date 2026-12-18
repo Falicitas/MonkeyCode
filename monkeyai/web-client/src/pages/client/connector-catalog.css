@@ -1,0 +1,535 @@
+/*
+ * [INPUT]: 依赖连接器目录的局部类名、设置分组/分隔线变量和卡片排版。
+ * [OUTPUT]: 连接器目录、来源切换、标签筛选与开关样式；命名皮肤仅给双列卡片铺底，紧凑行保留分隔线。
+ * [POS]: 连接器目录局部样式；复用桌面设置的卡片与控件表面变量。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 guidelines.md
+ */
+.connector-directory {
+  container: connector-directory / inline-size;
+}
+.connector-directory button:enabled { cursor: pointer; }
+
+.connector-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.connector-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: min(100%, 180px);
+  flex: 1;
+  container: connector-heading / inline-size;
+}
+.connector-title {
+  max-width: calc(100% - 30px);
+  flex-shrink: 0;
+  margin: 0;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+@container connector-heading (max-width: 340px) {
+  .connector-title { flex-shrink: 1; min-width: 0; }
+}
+.connector-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.connector-header-actions button[data-variant="secondary"] { height: 30px; }
+
+.connector-toolbar-block { display: grid; gap: 12px; min-width: 0; }
+.connector-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+.connector-directory .connector-toolbar [data-slot="tabs-list"] {
+  background: var(--settings-group);
+  border-radius: 9px;
+}
+.connector-directory .connector-toolbar [data-slot="tabs-trigger"] {
+  gap: 7px;
+  border-radius: 8px;
+  padding-inline: 10px;
+  font-size: 12px;
+  font-weight: var(--font-weight-medium);
+}
+.connector-source-indicator {
+  position: absolute;
+  z-index: -1;
+  inset: 0 auto auto 0;
+  width: var(--active-tab-width);
+  height: var(--active-tab-height);
+  transform: translate(var(--active-tab-left), var(--active-tab-top));
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .connector-source-indicator {
+    transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), height 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+/* 首次测量前沿用标签自身的选中态，避免首帧丢失选中背景。 */
+.connector-directory .connector-toolbar .connector-source-indicator:not([hidden]) ~ [data-slot="tabs-trigger"][data-active] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.connector-directory .connector-toolbar [data-slot="tabs-trigger"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: var(--emboss-focus-offset, 2px);
+}
+.connector-category-count {
+  display: inline-block;
+  min-width: 1.5em;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.connector-toolbar-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.connector-directory .connector-search {
+  min-width: 0;
+  width: 190px;
+  height: 34px;
+  flex-shrink: 1;
+  border-color: transparent;
+  border-radius: 8px;
+  background: var(--settings-group);
+  box-shadow: none;
+}
+.connector-search:not(:focus-within) { box-shadow: none; }
+.connector-search input { font-size: 12px; }
+.connector-directory .connector-search:focus-within {
+  border-color: var(--ring);
+  outline: 2px solid var(--ring);
+  outline-offset: var(--emboss-focus-offset, 2px);
+  box-shadow: none;
+}
+.connector-layout-toggle {
+  display: flex;
+  gap: 2px;
+  border-inline-start: 1px solid var(--settings-divider);
+  padding-inline-start: 8px;
+}
+.connector-layout-toggle .connector-layout-button {
+  width: 29px;
+  height: 29px;
+  color: var(--muted-foreground);
+}
+.connector-layout-toggle .connector-layout-button[aria-pressed="true"] {
+  color: var(--foreground);
+  background: var(--settings-group);
+}
+.connector-filter-trigger {
+  position: relative;
+  color: var(--muted-foreground);
+}
+.connector-filter-trigger[data-active] {
+  color: var(--foreground);
+  background: var(--settings-group);
+}
+.connector-filter-dot {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.connector-active-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+.connector-directory .connector-active-filters > [data-slot="button"][data-variant="secondary"] {
+  height: auto;
+  min-height: 24px;
+  padding: 4px 8px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: var(--settings-group);
+  color: var(--foreground);
+  box-shadow: none;
+  font-size: 12px;
+}
+.connector-active-filters > [data-slot="button"][data-variant="ghost"] {
+  height: 26px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.connector-empty {
+  display: flex;
+  min-height: 260px;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+}
+
+:root:is([data-theme="century-blue"], [data-theme="textured-gray"]) .connector-directory .connector-toolbar [data-slot="tabs-list"] {
+  box-shadow: inset 0 0 0 1px var(--workspace-divider, var(--border));
+  background: transparent;
+}
+:root[data-theme] .connector-directory .connector-source-indicator,
+:root[data-theme] .connector-directory .connector-toolbar .connector-source-indicator[hidden] ~ [data-slot="tabs-trigger"][data-active] {
+  border-color: transparent;
+  background: var(--settings-control);
+  box-shadow: inset 0 0 0 1px var(--workspace-divider, var(--border));
+}
+:root:is([data-theme="century-blue"], [data-theme="textured-gray"]) .connector-directory .connector-search {
+  background: transparent;
+}
+:root:is([data-theme="century-blue"], [data-theme="textured-gray"]) .connector-directory .connector-layout-toggle .connector-layout-button[aria-pressed="true"] {
+  background: transparent;
+}
+
+/* ---- 卡片与列表复用同一组节点，切换布局不重建 --- */
+.connector-resource-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.connector-directory[data-layout="list"] .connector-resource-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.connector-resource {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr auto;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--settings-divider);
+  border-radius: 14px;
+  background: var(--settings-surface);
+  transition: border-color 150ms, background-color 150ms;
+}
+.connector-resource:is(:hover, :focus-within) { border-color: var(--border); }
+.connector-resource button:not(:disabled):not([aria-disabled="true"]) { cursor: pointer; }
+.connector-resource button:disabled { cursor: not-allowed; }
+.connector-resource button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.connector-resource .connector-resource-icon {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--settings-group);
+  color: var(--muted-foreground);
+}
+.connector-resource .connector-resource-icon::after { display: none; }
+.connector-resource .connector-resource-icon [data-slot="avatar-fallback"] {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.connector-resource-identity { grid-column: 2; grid-row: 1; align-self: center; min-width: 0; }
+.connector-resource-name { min-width: 0; margin: 0; }
+.connector-resource .connector-resource-open {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  color: var(--foreground);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+.connector-resource .connector-resource-open:hover { text-decoration: none; }
+.connector-resource .connector-resource-open:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.connector-resource-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+.connector-resource-content {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.connector-resource-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+.connector-resource-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.connector-resource-tags [data-slot="badge"] {
+  max-width: 100%;
+  border-color: transparent;
+  background: var(--settings-group);
+  color: var(--muted-foreground);
+  font-weight: var(--font-weight-normal);
+}
+.connector-resource-tags [data-slot="badge"]:enabled:hover { color: var(--foreground); }
+.connector-resource-footer {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+  min-height: 24px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.connector-resource-owner {
+  display: flex;
+  flex: 1 1 80px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.connector-resource-owner > span { font-size: inherit; }
+.connector-resource-sharing {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.connector-resource-access {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.connector-resource-access:empty { display: none; }
+.connector-resource .connector-resource-access [data-slot="button"] {
+  height: auto;
+  min-height: 24px;
+  max-width: 100%;
+  white-space: normal;
+  font-size: inherit;
+  text-decoration: none;
+  box-shadow: none;
+}
+.connector-resource .connector-resource-access [data-slot="button"]:not([data-needs-setup]) {
+  padding: 0;
+  color: var(--muted-foreground);
+}
+.connector-resource .connector-resource-access [data-slot="button"]:not([data-needs-setup]):is(:hover, :focus-visible) {
+  color: var(--foreground);
+}
+.connector-resource-actions {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: start;
+  justify-self: end;
+}
+.connector-resource-actions { display: inline-flex; align-items: center; gap: 2px; }
+.connector-resource-actions button { color: var(--muted-foreground); }
+.connector-resource-default {
+  display: flex;
+  align-items: center;
+  padding-inline: 4px;
+}
+
+/* 冰川蓝的 input 色为透明；未开启的开关和空心选择框仍需有可见轮廓。 */
+:root[data-theme="century-blue"] :is(.connector-filters, .connector-access-dialog)
+  :is([data-slot="radio-group-item"], [data-slot="checkbox"]):not([data-checked]):not([aria-invalid="true"]) {
+  border-color: #717171;
+  background: var(--background);
+  box-shadow: none;
+}
+:root[data-theme] :is(.connector-directory, .connector-filters, .connector-editor-dialog, .connector-access-card, .dc-connector-menu) [data-slot="switch"] {
+  box-shadow: none;
+}
+:root[data-theme="century-blue"] :is(.connector-directory, .connector-filters, .connector-editor-dialog, .connector-access-card, .dc-connector-menu) [data-slot="switch"][data-unchecked] {
+  background: var(--emboss-well);
+}
+:root[data-theme] :is(.connector-directory, .connector-filters, .connector-editor-dialog, .connector-access-card, .dc-connector-menu) [data-slot="switch"][data-checked] [data-slot="switch-thumb"] {
+  background: var(--primary-foreground);
+}
+:root[data-theme] :is(.connector-directory, .connector-filters, .connector-editor-dialog, .connector-access-card, .dc-connector-menu) [data-slot="switch"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: var(--emboss-focus-offset, 2px);
+}
+
+.connector-directory[data-layout="list"] .connector-resource {
+  grid-template-columns: 32px minmax(0, 1fr) 224px auto;
+  grid-template-rows: auto auto;
+  column-gap: 16px;
+  row-gap: 3px;
+  padding: 14px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--settings-divider);
+  border-radius: 0;
+}
+.connector-directory[data-layout="list"] .connector-resource:is(:hover, :focus-within) {
+  border-radius: 10px;
+  background: var(--settings-group);
+}
+.connector-directory[data-layout="list"] .connector-resource .connector-resource-icon {
+  grid-row: 1 / -1;
+  align-self: start;
+  margin-top: 2px;
+}
+.connector-directory[data-layout="list"] .connector-resource-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.connector-directory[data-layout="list"] .connector-resource .connector-resource-open {
+  font-size: 14px;
+  line-height: 22px;
+}
+.connector-directory[data-layout="list"] .connector-resource-statuses { margin-top: 0; }
+.connector-directory[data-layout="list"] .connector-resource-content { grid-column: 2; }
+.connector-directory[data-layout="list"] .connector-resource-description {
+  -webkit-line-clamp: 1;
+  font-size: 13px;
+  line-height: 20px;
+}
+.connector-directory[data-layout="list"] .connector-resource-footer {
+  grid-column: 3;
+  grid-row: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 64px) minmax(0, 1fr) 28px;
+  gap: 20px;
+  align-self: center;
+}
+.connector-directory[data-layout="list"] .connector-resource-owner {
+  grid-column: 1;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.connector-directory[data-layout="list"] .connector-resource-access {
+  grid-column: 2;
+  justify-self: end;
+  text-align: end;
+}
+.connector-directory[data-layout="list"] .connector-resource-default { grid-column: 3; }
+.connector-directory[data-layout="list"] .connector-resource-actions {
+  grid-column: 4;
+  grid-row: 1 / -1;
+  align-self: center;
+}
+
+/* 两种皮肤的卡片底色不能覆盖紧凑列表的行底、分隔线和悬停态。 */
+:root:is([data-theme="century-blue"], [data-theme="textured-gray"]) .connector-directory[data-layout="cards"] .connector-resource {
+  border-color: transparent;
+  background: var(--settings-group);
+}
+:root:is([data-theme="century-blue"], [data-theme="textured-gray"]) .connector-directory[data-layout="cards"] .connector-resource .connector-resource-icon {
+  background: var(--settings-surface);
+}
+:root[data-theme="century-blue"] .connector-directory[data-layout="list"] .connector-resource {
+  border-bottom-color: oklch(0.9 0.006 250);
+}
+
+@container connector-directory (max-width: 640px) {
+  .connector-directory .connector-resource-list { grid-template-columns: minmax(0, 1fr); }
+  .connector-directory .connector-toolbar-controls { width: 100%; margin: 0; }
+  .connector-directory .connector-search { flex: 1; width: auto; }
+  .connector-directory[data-layout="list"] .connector-resource {
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto;
+    column-gap: 10px;
+    padding-inline: 4px;
+  }
+  .connector-directory[data-layout="list"] .connector-resource-content { grid-column: 2 / -1; }
+  .connector-directory[data-layout="list"] .connector-resource-footer {
+    grid-column: 2 / -1;
+    grid-row: 3;
+    display: flex;
+    gap: 8px 16px;
+    padding-top: 4px;
+  }
+  .connector-directory[data-layout="list"] .connector-resource-actions {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: start;
+  }
+}
+@container connector-directory (max-width: 400px) {
+  .connector-directory .connector-header-actions { margin-inline-start: 0; }
+  .connector-directory .connector-toolbar > [data-slot="tabs-list"] {
+    width: 100%;
+    height: auto;
+    min-height: 36px;
+    align-items: stretch;
+  }
+  .connector-directory .connector-toolbar [data-slot="tabs-trigger"] {
+    min-width: 0;
+    height: auto;
+    min-height: 30px;
+    gap: 4px;
+    padding-inline: 6px;
+    font-size: 12px;
+    line-height: 16px;
+    white-space: normal;
+    text-align: center;
+  }
+  .connector-directory .connector-resource-footer { column-gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .connector-resource { transition: none; }
+}

@@ -68,8 +68,18 @@
   line-height: 1.5;
 }
 .dc-goal + .dw-frame { position: relative; }
-.dw-composer[data-expanded] .dc-goal + .dw-frame { background: var(--card); }
-:root[data-theme] .dw-composer[data-expanded] .dc-goal + .dw-frame { background: var(--composer-paper); }
+/* 展开时由输入框外层绘制整张卡片，目标栏不再叠在编辑区背后。 */
+.dw-composer[data-expanded] .dc-goal {
+  margin: 0;
+  padding: 0 var(--composer-inset);
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  background: transparent;
+  font-size: 12px;
+  animation: none;
+}
+.dw-composer[data-expanded] .dc-goal-row { padding: 8px 0; }
+.dw-composer[data-expanded] .dc-goal-edit { padding-inline: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .dc-goal { animation: dc-goal-enter 520ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 }

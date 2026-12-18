@@ -397,7 +397,11 @@
   outline-offset: 2px;
 }
 .dc-latest[data-pending-interaction] {
-  padding-inline: 14px;
+  max-width: 100%;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 14px;
+  white-space: normal;
 }
 .dc-markdown {
   font-size: 16px;

@@ -1,4 +1,8 @@
 /* 与客户端共用“项目导航 / 900px 阅读列 / 底部输入”的布局，不模拟原生窗口装饰。 */
+/* 工作区自行滚动，空白区域下拉不交给浏览器刷新。 */
+html:has(.dw-shell), body:has(.dw-shell) {
+  overscroll-behavior-y: none;
+}
 .dw-shell {
   position: fixed;
   inset: 0;
@@ -115,6 +119,165 @@
 }
 .df-panel:focus { outline: none; }
 .df-panel[hidden] { display: none; }
+.dc-canvas-stage {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  background-color: color-mix(in oklab, var(--muted) 34%, var(--background));
+  background-image: radial-gradient(circle, color-mix(in oklab, var(--muted-foreground) 24%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.dc-canvas-stage:active { cursor: grabbing; }
+.dc-canvas-navigation {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+}
+.dc-canvas-navigation > [role=group] > button {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 6%, var(--background));
+  box-shadow: none;
+}
+.dc-canvas-navigation > [role=group] > button:is(:hover:not(:disabled), [aria-pressed=true], [aria-expanded=true]) {
+  background: color-mix(in oklab, var(--foreground) 14%, var(--background));
+}
+.dc-minimap {
+  display: block;
+  height: auto;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--muted) 76%, var(--background));
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%), inset 0 0 0 1px var(--border);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.dc-minimap:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.dc-minimap[data-hover] { cursor: pointer; }
+.dc-minimap[data-drag] { cursor: grabbing; }
+.dc-minimap rect { pointer-events: none; vector-effect: non-scaling-stroke; }
+.dc-minimap-window { fill: var(--background); stroke: color-mix(in oklab, var(--foreground) 40%, transparent); }
+.dc-minimap-node { fill: color-mix(in oklab, var(--foreground) 28%, var(--muted)); }
+.dc-minimap g[data-hover] .dc-minimap-node,
+.dc-minimap g[data-state=focused] .dc-minimap-node { fill: color-mix(in oklab, var(--foreground) 55%, var(--muted)); }
+.dc-minimap g[data-state=finished] .dc-minimap-node { fill: color-mix(in oklab, var(--foreground) 48%, var(--muted)); stroke: var(--background); }
+.dc-minimap g[data-state=running] .dc-minimap-node { fill: color-mix(in oklab, var(--foreground) 68%, var(--muted)); }
+.dc-minimap-pulse { fill: none; stroke: var(--foreground); transform-box: fill-box; transform-origin: center; animation: dc-map-pulse 1.6s ease-out infinite; }
+@keyframes dc-map-pulse { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(1.4); } }
+@media (prefers-reduced-motion: reduce) {
+  .dc-minimap-pulse { animation: none; opacity: .5; transform: scale(1.16); }
+}
+.dc-artwork { position: absolute; }
+.dc-whiteboard .tiptap { min-height: 100%; padding: 24px; outline: none; font-size: 16px; line-height: 1.7; overflow-wrap: anywhere; }
+:is(.dc-board-body, .dc-whiteboard) :is(p, pre, blockquote) { margin-bottom: .65em; }
+:is(.dc-board-body, .dc-whiteboard) :is(h1,h2,h3) { margin-bottom: .6em; font-weight: var(--font-weight-semibold); line-height: 1.5; }
+:is(.dc-board-body, .dc-whiteboard) h1 { font-size: 1.4em; }
+:is(.dc-board-body, .dc-whiteboard) h2 { font-size: 1.2em; }
+:is(.dc-board-body, .dc-whiteboard) h3 { font-size: 1.1em; }
+:is(.dc-board-body, .dc-whiteboard) :is(ul, ol) { padding-inline-start: 1.5em; margin-block: .5em; }
+:is(.dc-board-body, .dc-whiteboard) ul { list-style: disc; }
+:is(.dc-board-body, .dc-whiteboard) ol { list-style: decimal; }
+:is(.dc-board-body, .dc-whiteboard) table { border-collapse: collapse; }
+:is(.dc-board-body, .dc-whiteboard) :is(th, td) { border: 1px solid var(--border); padding: .3em; }
+.dc-canvas-item { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; box-shadow: 0 2px 6px #0001; cursor: zoom-in; }
+.dc-artwork .dc-artwork-preview {
+  position: absolute;
+  right: 0;
+  top: 0;
+  transform-origin: top right;
+  opacity: 0;
+  pointer-events: none;
+  background: rgb(48 48 48 / 55%);
+  backdrop-filter: blur(8px);
+  color: white;
+  transition-property: opacity, background-color;
+}
+.dc-artwork:is(:hover, :focus-within, [data-selected]) .dc-artwork-preview { opacity: 1; pointer-events: auto; }
+.dc-artwork .dc-artwork-menu { right: auto; left: 0; transform-origin: top left; }
+.dc-artwork[data-compact] .dc-artwork-menu { top: auto; bottom: 0; transform-origin: bottom left; }
+.dc-artwork .dc-artwork-preview:is(:hover, :focus-visible) { background: rgb(48 48 48 / 80%); }
+@media (hover: none) {
+  .dc-artwork:not([data-compact]) .dc-artwork-preview { opacity: 1; pointer-events: auto; }
+}
+.dc-canvas-item[aria-pressed] { cursor: pointer; }
+.dc-canvas-item[data-movable] { cursor: move; }
+.dc-canvas-resize, .dc-canvas-rotate {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: nwse-resize;
+}
+.dc-canvas-resize::before, .dc-canvas-rotate::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: inset 0 0 0 1px #111;
+}
+.dc-canvas-rotate {
+  top: 50%;
+  bottom: auto;
+  transform-origin: left center;
+  cursor: grab;
+}
+.dc-canvas-rotate::before { margin-left: 14px; }
+.dc-canvas-rotate::after {
+  content: "";
+  position: absolute;
+  height: 1px;
+  width: 14px;
+  left: 0;
+  background: var(--foreground);
+}
+.dc-canvas-rotate:active { cursor: grabbing; }
+.dc-crop-guide {
+  position: absolute;
+  box-shadow: inset 0 0 0 2px #ff7a16, 0 0 0 10000px rgb(0 0 0 / 48%);
+  background-image: linear-gradient(to right, #fffb 1px, transparent 1px), linear-gradient(to bottom, #fffb 1px, transparent 1px);
+  background-size: calc(100% / 3) calc(100% / 3);
+}
+.dc-crop-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  touch-action: none;
+  transform: translate(-50%, -50%);
+}
+.dc-crop-handle::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 1px solid white;
+  border-radius: 2px;
+  background: #ff7a16;
+  box-shadow: 0 1px 4px #0004;
+}
+.dc-crop-handle:focus-visible { outline: 2px solid var(--ring); }
+@media (any-pointer: coarse) {
+  .dc-crop-handle { width: 36px; height: 36px; }
+}
+.dc-canvas-resize[aria-disabled="true"], .dc-canvas-rotate[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+@media (pointer: coarse) {
+  .dc-canvas-resize, .dc-canvas-rotate { width: 36px; height: 36px; }
+  .dc-canvas-rotate::after { width: 20px; }
+}
+.dc-canvas-item:hover, .dc-canvas-item[aria-pressed="true"] { outline: 2px solid var(--ring); }
 .df-title, .df-toolbar, .df-row, .df-search {
   display: flex;
   align-items: center;
@@ -622,6 +785,23 @@
 .dw-model-popup[data-new]:not([data-kinds]) .dw-model-list {
   flex-basis: auto;
   max-height: 288px;
+}
+.dw-model-popup[data-plan] .dw-model-categories {
+  min-height: 9rem;
+}
+.dw-model-popup[data-plan] .dw-model-row {
+  padding-inline: 9px 28px;
+}
+.dw-model-popup[data-plan] .dw-model-check {
+  right: auto;
+  inset-inline-end: 8px;
+}
+.dw-model-popup[data-plan] .dw-depth-head > :first-child {
+  flex-shrink: 1;
+  white-space: normal;
+}
+.dw-model-popup[data-plan] .dw-depth-option {
+  flex: 1 0 auto;
 }
 .dw-model-footer::before {
   content: "";

@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState } from "react"
+import { useContext, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
+  AiBrain01Icon,
   BookOpen01Icon,
+  LibraryIcon,
   Coins01Icon,
   Globe02Icon,
+  GraduationCapIcon,
   PaintBoardIcon,
+  McpServerIcon,
   RefreshIcon,
   Settings02Icon,
+  Shield01Icon,
   Target01Icon,
   UserIcon,
 } from "@hugeicons/core-free-icons"
@@ -27,7 +32,13 @@ import { AppearancePanel } from "./workspace-appearance"
 import { DeviceSettingsPanel } from "./workspace-device-settings"
 import { ChangePasswordDialog } from "./change-password-dialog"
 import { SkillSettingsPanel } from "./workspace-skill-settings"
+import { RuleSettingsPanel } from "./workspace-rule-settings"
+import { ExpertSettingsPanel } from "./workspace-expert-settings"
+import { ConnectorSettingsPanel } from "./workspace-connector-settings"
+import { KnowledgeSettingsPanel } from "../knowledge/catalog"
 import { GoalSettingsPanel } from "./workspace-goal-settings"
+import { DeviceSkillContext } from "./device-skill-context"
+import { ModelSettingsPanel } from "./workspace-model-settings"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -41,6 +52,8 @@ import {
 import { useAuth } from "@/hooks/use-auth"
 import { restoreDeviceGrant } from "@/lib/workspace-oauth"
 import { skillFirstPages } from "@/lib/skill-first-pages"
+import { knowledgeFirstPages } from "@/lib/knowledge-first-pages"
+import { useSettingPages } from "./use-setting-pages"
 import {
   lastBalance,
   readBalance,
@@ -264,29 +277,66 @@ function BillingPanel() {
   return user && <Credits key={user.id} user={user.id} />
 }
 
-const sections = [
-  { id: "account", label: "账号", icon: UserIcon, Panel: AccountPanel },
-  { id: "devices", label: "设备", icon: Globe02Icon, Panel: DeviceSettingsPanel },
-  { id: "goals", icon: Target01Icon, Panel: GoalSettingsPanel },
-  { id: "skills", label: "技能库", icon: BookOpen01Icon, Panel: SkillSettingsPanel },
-  { id: "billing", label: "积分", icon: Coins01Icon, Panel: BillingPanel },
-  { id: "appearance", label: "外观", icon: PaintBoardIcon, Panel: AppearancePanel },
+const sectionGroups = [
+  {
+    label: "常规",
+    items: [
+      { id: "account", label: "账号", icon: UserIcon, Panel: AccountPanel },
+      { id: "devices", label: "设备", icon: Globe02Icon, Panel: DeviceSettingsPanel },
+      { id: "billing", label: "积分", icon: Coins01Icon, Panel: BillingPanel },
+      { id: "appearance", label: "外观", icon: PaintBoardIcon, Panel: AppearancePanel },
+    ],
+  },
+  {
+    label: "助手配置",
+    items: [
+      { id: "goals", icon: Target01Icon, Panel: GoalSettingsPanel },
+      { id: "models", icon: AiBrain01Icon, Panel: ModelSettingsPanel },
+      { id: "experts", label: "专家", icon: GraduationCapIcon, Panel: ExpertSettingsPanel },
+      { id: "rules", label: "规则", icon: Shield01Icon, Panel: RuleSettingsPanel },
+      { id: "skills", label: "技能", icon: BookOpen01Icon, Panel: SkillSettingsPanel },
+      { id: "knowledge", label: "知识库", icon: LibraryIcon, Panel: KnowledgeSettingsPanel },
+      { id: "connectors", label: "连接器", icon: McpServerIcon, Panel: ConnectorSettingsPanel },
+    ],
+  },
 ] as const
+type Section = (typeof sectionGroups)[number]["items"][number]
+const sections = sectionGroups.flatMap<Section>((group) => group.items)
+
+function revealCurrent(nav: HTMLElement | null) {
+  if (!nav) return
+  const observer = new ResizeObserver(() => {
+    nav.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  })
+  observer.observe(nav)
+  return () => observer.disconnect()
+}
 
 export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerClassName }: {
-  iconOnly?: boolean; startAt?: "skills" | "devices"; onClose?: () => void; triggerClassName?: string
+  iconOnly?: boolean; startAt?: "skills" | "devices" | "connectors" | "experts" | "rules" | "knowledge" | "models"; onClose?: () => void; triggerClassName?: string
 }) {
   const { user, logout } = useAuth()
   const { t } = useTranslation("goal")
+  const channel = useContext(DeviceSkillContext)
+  const canManageModels = channel?.schedules?.modelSettings && channel.schedules.scope[1] === user?.id && !channel.connectionSignal?.aborted
   const grant = user && restoreDeviceGrant(user.id)
   const overview = user && grant ? skillFirstPages(user.id, grant) : null
+  const pages = useSettingPages(user?.id)
   useEffect(() => {
-    // 设置入口挂载后先准备三类目录首页，直接从输入框打开技能库也复用同一请求。
+    if (pages) for (const kind of ["connector", "expert", "rule"] as const) void pages[kind].preload().catch(() => {})
+  }, [pages])
+  const knowledge = knowledgeFirstPages(user?.id ?? "", grant ?? null)
+  useEffect(() => {
+    knowledge?.preloadSettings()
+  }, [knowledge])
+  useEffect(() => {
+    // 设置入口挂载后先准备三类目录首页，直接从输入框打开技能设置也复用同一请求。
     if (overview) for (const source of ["team", "mine", "shared"] as const) void overview.read(source).catch(() => {})
   }, [overview])
   const initial = sections.find(s => s.id === startAt) ?? sections[0]
   const [open, setOpen] = useState(Boolean(startAt))
-  const [section, setSection] = useState<(typeof sections)[number]>(initial)
+  const [section, setSection] = useState<Section>(initial)
+  const currentButton = useRef<HTMLButtonElement>(null)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const popup = useRef<HTMLDivElement>(null)
@@ -322,6 +372,8 @@ export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerC
         }
         setOpen(value)
         if (!value) { onClose?.(); return }
+        // 工作台长时间停留后再次打开设置，提前核实已过期的首页；热缓存和在途请求仍复用。
+        knowledge?.preloadSettings()
         setConfirm(false)
         setSection(initial)
         setError("")
@@ -338,6 +390,7 @@ export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerC
       </DialogTrigger>}
       <DialogContent
         ref={popup}
+        initialFocus={confirm ? undefined : currentButton}
         closeLabel="关闭设置"
         showCloseButton={!busy}
         data-workspace-settings=""
@@ -361,7 +414,7 @@ export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerC
               ? busy
                 ? "请稍候，正在结束当前网页登录会话。"
                 : "退出后，需要重新登录才能使用当前网页工作台。"
-              : "管理当前账号、设备、目标预算和个人技能，查看积分余额与周期额度，调整工作台外观。"}
+              : "管理当前账号、设备、目标预算、专家、技能、规则、连接器和知识库，查看积分余额与周期额度，调整工作台外观。"}
           </DialogDescription>
         </DialogHeader>
         {confirm ? (
@@ -390,31 +443,33 @@ export function WorkspaceSettings({ iconOnly = false, startAt, onClose, triggerC
         ) : (
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
             <nav
+              ref={revealCurrent}
               aria-label="设置分区"
-              className="shrink-0 overflow-auto overscroll-contain border-b p-2 sm:w-52 sm:border-b-0 sm:border-r sm:p-3"
+              className="flex shrink-0 gap-4 overflow-auto overscroll-contain border-b p-2 sm:w-52 sm:flex-col sm:border-b-0 sm:border-r sm:p-3"
             >
-              <p className="mb-2 hidden px-2 text-xs font-medium text-muted-foreground sm:block">
-                常规
-              </p>
-              <ul className="flex w-max gap-1 sm:w-full sm:flex-col">
-                {sections.map((s) => (
-                  <li key={s.id} className="w-32 shrink-0 sm:w-full">
-                    <Button
-                      variant={s === section ? "secondary" : "ghost"}
-                      className="w-full justify-start gap-2.5 font-normal shadow-none aria-[current=page]:font-medium"
-                      aria-current={s === section ? "page" : undefined}
-                      onClick={() => setSection(s)}
-                    >
-                      <HugeiconsIcon
-                        icon={s.icon}
-                        size={16}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">{s.id === "goals" ? t("section") : s.label}</span>
-                    </Button>
-                  </li>
-                ))}
-              </ul>
+              {sectionGroups.map(({ label, items }) => (
+                <div key={label} className="shrink-0">
+                  <p aria-hidden="true" className="mb-2 hidden px-2 text-xs font-medium text-muted-foreground sm:block">
+                    {label}
+                  </p>
+                  <ul aria-label={label} className="flex w-max gap-1 sm:w-full sm:flex-col">
+                    {items.map((s) => (s.id !== "models" || canManageModels) && (
+                      <li key={s.id} className="w-32 shrink-0 sm:w-full">
+                        <Button
+                          ref={s === section ? currentButton : undefined}
+                          variant={s === section ? "secondary" : "ghost"}
+                          className="w-full justify-start gap-2.5 font-normal shadow-none aria-[current=page]:font-medium"
+                          aria-current={s === section ? "page" : undefined}
+                          onClick={() => setSection(s)}
+                        >
+                          <HugeiconsIcon icon={s.icon} size={16} aria-hidden="true" />
+                          <span className="truncate">{s.id === "goals" ? t("section") : s.id === "models" ? t("schedule:modelSettings.title") : s.label}</span>
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </nav>
             <div
               key={section.id}

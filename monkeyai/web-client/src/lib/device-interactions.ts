@@ -1,4 +1,5 @@
 import { readPermission, type DevicePermission } from "./device-permissions.ts"
+import { readConnectorAccess, type ConnectorAccess } from "./device-connectors.ts"
 
 export type DeviceQuestion = {
   header: string
@@ -14,6 +15,14 @@ type Response = { answers: QuestionAnswer[] } | { cancelled: true }
 type Params = Record<string, unknown>
 type RpcId = number | string
 const ANSWER = "_monkeyai/session/interaction/answer"
+const tooLarge = "interaction_answer_too_large"
+const utf8 = new TextEncoder()
+// 设备先重新编码 response 再受理操作，HTML 特殊字符和行分隔符各占六字节。
+function checkAnswerSize(serialized: string) {
+  const limit = 64 * 1024
+  if (serialized.length > limit || utf8.encode(serialized.replace(/[<>&\u2028\u2029]/g, "000000")).length > limit)
+    throw new Error(tooLarge)
+}
 const abandoned = { _meta: { abandoned: true } }
 const expired = (error: unknown) =>
   error instanceof Error &&
@@ -31,6 +40,7 @@ const uuid = (v: unknown): v is string =>
 const questions = (v: unknown): v is DeviceQuestion[] =>
   Array.isArray(v) &&
   v.length > 0 &&
+  v.length <= 64 &&
   v.every(
     (q) =>
       record(q) &&
@@ -53,16 +63,23 @@ interface PendingDelivery {
 }
 export interface PendingQuestion extends PendingDelivery {
   kind: "question"
+  deliveryKey: string
+  connectorAccess?: ConnectorAccess
   questions?: DeviceQuestion[]
-  answer: (response: Response) => Promise<void>
+  submitting?: boolean
+  attemptedAnswer: () => Response | undefined
+  answer: (response: Response, resumeAnswerId?: string) => Promise<void>
 }
 export interface PendingPermission extends PendingDelivery {
   kind: "permission"
   permission?: DevicePermission
+  canTrust: () => boolean
+  attemptedOption: () => string | undefined
   select: (optionId: string) => Promise<void>
 }
 export type PendingInteraction = PendingQuestion | PendingPermission
 type Kind = PendingInteraction["kind"]
+export type InteractionAlert = Readonly<{ session: string; kind: Kind; id: number }>
 
 // 请求属于连接和会话，不属于一次组件挂载；切换会话不能替用户回答。
 export function createDeviceInteractions(io: {
@@ -75,18 +92,45 @@ export function createDeviceInteractions(io: {
     requestId: string
     version?: string
     view: PendingInteraction
+    alert?: InteractionAlert
     abort?: AbortController
   }
   const entries = new Map<RpcId, Entry>()
+  const deleted = new Set<string>()
   const reports = new Map<string, { kind?: Kind; revision: number }>()
   let revision = 0
   const withdrawn = new Set<string>()
   const listeners = new Set<() => void>()
   let change = 0
-  const notify = () => { change++; listeners.forEach((fn) => fn()) }
+  let nextId = 0
+  let alerts = new Map<string, InteractionAlert>()
+  function notify() {
+    // 摘要没有请求编号。首次投递接替同类摘要；下一张卡片即使种类相同也必须换身份。
+    // 提醒按审批优先，实际答题仍按原投递顺序；不向提醒层传递正文、选项或操作凭证。
+    const next = new Map<string, InteractionAlert>()
+    for (const [session, { kind }] of reports) {
+      if (!kind) continue
+      const prior = alerts.get(session)
+      next.set(session, prior?.kind === kind ? prior : { session, kind, id: ++nextId })
+    }
+    const delivered = new Set<string>()
+    for (const entry of entries.values()) {
+      const { session, view: { kind } } = entry
+      const prior = next.get(session)
+      if (prior?.kind === "permission" && kind === "question") continue
+      if (prior?.kind === kind && delivered.has(session)) continue
+      entry.alert ??= prior?.kind === kind ? prior : { session, kind, id: ++nextId }
+      next.set(session, entry.alert)
+      delivered.add(session)
+    }
+    alerts = next
+    change++
+    listeners.forEach((fn) => fn())
+  }
   const reported = (session: string) => reports.get(session)?.kind
   // 即便种类没有变化，新通知也比之前已发出的快照请求更新。
   function report(session: string, value: unknown, started: number) {
+    if (deleted.has(session)) return
     if ((reports.get(session)?.revision ?? 0) > started) return
     if (value !== "permission" && value !== "question" && value !== null && value !== "") return
     const kind = value || undefined
@@ -111,20 +155,36 @@ export function createDeviceInteractions(io: {
   return {
     current,
     reported,
-    get change() { return change },
-    pendingKind(session: string): Kind | undefined {
-      let kind = reported(session)
-      for (const entry of entries.values()) {
-        if (entry.session !== session) continue
-        if (entry.view.kind === "permission") return "permission"
-        kind ??= entry.view.kind
+    deleted: (session: string) => deleted.has(session),
+    forgetSessions(ids: readonly string[]) {
+      const gone = new Set(ids.filter(id => id && !deleted.has(id)))
+      if (!gone.size) return
+      for (const id of gone) {
+        deleted.add(id)
+        reports.delete(id)
       }
-      return kind
+      // 一次撤下整组再发布，避免队首被撤下时短暂激活下一项。放弃投递不是替用户作答。
+      const releases: [RpcId, Kind][] = []
+      for (const [id, entry] of entries) {
+        if (!gone.has(entry.session)) continue
+        entries.delete(id)
+        entry.abort?.abort()
+        releases.push([id, entry.view.kind])
+      }
+      revision++
+      notify()
+      for (const [id, kind] of releases) {
+        try { io.reply(id, release(kind)) } catch { /* 断线时释放失败不改变已确认的会话删除。 */ }
+      }
     },
+    get change() { return change },
+    pendingKind: (session: string) => alerts.get(session)?.kind,
+    alert: (session: string) => alerts.get(session),
     get revision() { return revision },
     applyList(sessions: { id: string; pendingInteraction?: Kind }[], started: number) {
       let changed = false
       for (const { id, pendingInteraction } of sessions) {
+        if (deleted.has(id)) continue
         const prior = reports.get(id)
         if ((prior?.revision ?? 0) > started || prior?.kind === pendingInteraction) continue
         reports.set(id, { kind: pendingInteraction, revision: prior?.revision ?? 0 })
@@ -133,6 +193,7 @@ export function createDeviceInteractions(io: {
       if (changed) notify()
     },
     async watchSession(session: string, signal: AbortSignal) {
+      if (deleted.has(session)) return
       const started = revision
       const ack = await io.request("_monkeyai/session/subscribe", { sessionId: session })
       if (!signal.aborted && record(ack) && ack.sessionId === session)
@@ -152,6 +213,7 @@ export function createDeviceInteractions(io: {
     clear() {
       for (const entry of entries.values()) entry.abort?.abort()
       entries.clear()
+      deleted.clear()
       reports.clear()
       withdrawn.clear()
       notify()
@@ -179,11 +241,13 @@ export function createDeviceInteractions(io: {
     receive(id: RpcId, method: string, p: unknown) {
       const referenced = method === "_monkeyai/session/interaction/request"
       if (!record(p)) return false
+      // 仅设备专用请求能打开连接器接入卡，普通提问中的同名元数据不可信。
+      const access = method === "_monkeyai/session/connector_access" ? readConnectorAccess(p.connectorAccess) : undefined
       const kind = referenced
         ? p.kind
         : method === "session/request_permission"
           ? "permission"
-          : method === "_monkeyai/session/question"
+          : method === "_monkeyai/session/question" || access
             ? "question"
             : undefined
       if (kind !== "permission" && kind !== "question") return false
@@ -210,7 +274,7 @@ export function createDeviceInteractions(io: {
       if (
         referenced
           ? !uuid(version) || !uuid(p.deliveryId)
-          : (kind === "permission" ? !permission : !questions(p.questions)) ||
+          : (kind === "permission" ? !permission : !access && !questions(p.questions)) ||
             ((version !== undefined || meta?.answerMethod !== undefined) &&
               (!uuid(version) ||
                 !record(meta) ||
@@ -219,6 +283,11 @@ export function createDeviceInteractions(io: {
       )
         return false
       if (entries.has(id)) return true
+      if (deleted.has(sessionId)) {
+        io.reply(id, release(kind))
+        return true
+      }
+      if (access?.repair && access.repair !== "credential") { io.reply(id, { cancelled: true }); return true }
       if (version && withdrawn.has(JSON.stringify([sessionId, version]))) {
         io.reply(id, release(kind))
         return true
@@ -230,27 +299,42 @@ export function createDeviceInteractions(io: {
         deliveryId: p.deliveryId,
         kind,
       }
-      let attempt: { id: string; serialized: string } | undefined
+      let attempt: { id: string; serialized: string; optionId?: string } | undefined
       let sending = false
+      const active = () => entries.get(id) === entry && current(entry.session) === entry.view
+      function publishQuestion() {
+        // 只更新普通题卡。接入卡另有按请求对象绑定的接入结果，不能替换它的身份。
+        if (entry.view.kind !== "question" || access || !active()) return
+        entry.view = { ...entry.view, submitting: sending }
+        notify()
+      }
       async function submit(
         response:
-          Response | { outcome: { outcome: "selected"; optionId: string } }
+          Response | { outcome: { outcome: "selected"; optionId: string } },
+        resumeAnswerId?: string
       ) {
-        if (
-          entries.get(id) !== entry ||
-          current(entry.session) !== entry.view ||
-          entry.view.load
-        )
+        // 引用读取失败后可由用户明确跳过；仍在加载或没有匹配正文时绝不接受实际回答。
+        const skipUnread = referenced && kind === "question" && !!entry.view.error && !entry.abort &&
+          "cancelled" in response && response.cancelled === true && Object.keys(response).length === 1
+        if (!active() || (entry.view.load && !skipUnread))
           throw new Error("这个请求已失效或尚未就绪。")
         if (sending) return
+        const serialized = JSON.stringify(response)
+        if (attempt && attempt.serialized !== serialized)
+          throw new Error("回答已发出，请重试原回答以确认结果。")
+        if (entry.view.kind === "question" && !access && "answers" in response) {
+          if (!response.answers.length || response.answers.length !== entry.view.questions?.length)
+            throw new Error("invalid_answer")
+          checkAnswerSize(serialized)
+        }
+        const first = !attempt
         sending = true
         try {
           if (entry.version) {
-            const serialized = JSON.stringify(response)
-            if (attempt && attempt.serialized !== serialized)
-              throw new Error("回答已发出，请重试原回答以确认结果。")
-            attempt ??= { id: crypto.randomUUID(), serialized }
+            attempt ??= { id: uuid(resumeAnswerId) ? resumeAnswerId : crypto.randomUUID(), serialized, optionId: "outcome" in response ? response.outcome.optionId : undefined }
             const answerId = attempt.id
+            publishQuestion()
+            if (!active()) return
             const result = await io.request(ANSWER, {
               sessionId,
               requestId,
@@ -274,6 +358,9 @@ export function createDeviceInteractions(io: {
           } else io.reply(id, response)
           remove(id)
         } catch (error) {
+          // 仅首次明确的受理前拒绝允许改答。重试失败不能推翻先前的未知结果。
+          if (first && !access && "answers" in response && error instanceof Error &&
+              "code" in error && error.code === -32602 && error.message === tooLarge) attempt = undefined
           if (entry.version && expired(error)) {
             if (entries.get(id) === entry) {
               remove(id)
@@ -284,6 +371,7 @@ export function createDeviceInteractions(io: {
           throw error
         } finally {
           sending = false
+          if (entry.version) publishQuestion()
         }
       }
       const key = JSON.stringify([
@@ -303,6 +391,9 @@ export function createDeviceInteractions(io: {
                 key,
                 kind,
                 permission,
+                // 切换模式会批准整段会话的待确认操作，不是单次回答的重试方式。
+                canTrust: () => !attempt && !sending && !entry.view.load && entries.get(id) === entry && current(sessionId) === entry.view,
+                attemptedOption: () => attempt?.optionId,
                 async select(optionId) {
                   if (
                     entry.view.kind !== "permission" ||
@@ -319,6 +410,9 @@ export function createDeviceInteractions(io: {
             : {
                 key,
                 kind,
+                deliveryKey: JSON.stringify([requestId, version ?? id]),
+                ...(access && { connectorAccess: access }),
+                attemptedAnswer: () => !access && attempt && active() ? JSON.parse(attempt.serialized) as Response : undefined,
                 questions:
                   !referenced && questions(p.questions)
                     ? p.questions
@@ -332,6 +426,7 @@ export function createDeviceInteractions(io: {
             entries.get(id) !== entry ||
             current(sessionId) !== entry.view ||
             entry.abort ||
+            sending || attempt ||
             !entry.view.load
           )
             return
@@ -389,7 +484,7 @@ export function createDeviceInteractions(io: {
               entry.view = {
                 ...entry.view,
                 error:
-                  error instanceof Error ? error.message : "未能读取请求。",
+                  error instanceof Error && error.message ? error.message : "未能读取请求。",
               }
             })
             .finally(() => {

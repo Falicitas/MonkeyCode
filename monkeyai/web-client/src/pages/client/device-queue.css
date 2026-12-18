@@ -12,6 +12,8 @@
 }
 .dq-header {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 7px;
   min-height: 22px;
@@ -21,7 +23,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-right: auto;
+  margin-inline-end: auto;
+  min-height: 24px;
+  min-width: 0;
   padding: 1px 6px;
   border: 0;
   border-radius: 6px;
@@ -54,11 +58,12 @@
   font-variant-numeric: tabular-nums;
 }
 .dq-state {
+  overflow-wrap: anywhere;
   color: var(--muted-foreground);
   font-size: 12px;
 }
 .dq-resume {
-  height: 21px;
+  min-height: 24px;
   padding-inline: 5px;
   font-weight: 330;
   color: var(--muted-foreground);
@@ -92,8 +97,8 @@
   flex-shrink: 0;
   justify-content: center;
   align-items: center;
-  width: 15px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   color: var(--muted-foreground);
   opacity: 0.35;
   cursor: grab;
@@ -147,8 +152,8 @@
   gap: 1px;
 }
 .dq-actions button {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   color: var(--muted-foreground);
 }
 .dq-actions button:hover {

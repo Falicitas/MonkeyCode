@@ -1,18 +1,20 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
+import { useTranslation } from "react-i18next"
 import {
   Tooltip,
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip"
 import { Button } from "@/components/ui/button"
-import assistantAvatar from "@/assets/composer-assistant.png"
+import { ComposerExpertPanel, ExpertChip, type PickerProps } from "./composer-experts"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowDown01Icon,
   FlashIcon,
   ShieldPlusIcon,
 } from "@hugeicons/core-free-icons"
-import { ChevronDown, Folder, Plus, Sparkles } from "lucide-react"
+import { ChevronDown, Folder, FolderX, LockKeyhole, Plus, RefreshCw } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,13 +26,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import type { DeviceChannel } from "@/lib/device-connection"
-import { ComposerActionsMenu } from "./composer-actions-menu"
-import type { ComposerChoice } from "@/lib/device-composer-options"
+import { ComposerActionsMenu, type KnowledgeMenu } from "./composer-actions-menu"
 import type { Project } from "@/lib/device-workspace"
 
-const row = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === "object" && !Array.isArray(v)
 const modes: Record<string, string> = {
   auto: "按需确认",
   bypassPermissions: "完全信任",
@@ -52,68 +50,121 @@ export function WorkspaceControl({
   loading,
   error,
   disabled,
+  locked,
   onProject,
   onCreate,
   onPickFolder,
+  onRefresh,
 }: {
   projects: Project[]
   project: string
-  folder: string
+  folder?: string
   loading: boolean
   error: string
   disabled: boolean
+  locked?: boolean
   onProject: (v: string) => void
   onCreate?: () => void
   onPickFolder?: () => void
+  onRefresh?: () => void
 }) {
+  // 定时任务只接受设备登记的项目编号，不能把独立目录当项目保存。
+  const projectOnly = folder === undefined
+  const { t } = useTranslation("schedule")
+  const [open, setOpen] = useState(false)
+  useEffect(() => { if (disabled || locked) setOpen(false) }, [disabled, locked])
   const active = projects.find((p) => p.id === project)
-  const label = active?.name || (project ? "项目不可用" : folder.split(/[\\/]/).filter(Boolean).at(-1) || folder || "选择项目")
+  const unavailable = projectOnly && !!project && !loading && !error && (!active || active.missing)
+  const select = projectOnly ? t("projectMenu.select") : "选择项目"
+  const none = projectOnly ? t("projectMenu.none") : "不关联项目"
+  const noProject = projectOnly ? "" : "__no_project__"
+  const folderLabel = folder?.split(/[\\/]/).filter(Boolean).at(-1) || folder || "选择项目"
+  function currentLabel() {
+    if (!projectOnly) return active?.name || (project ? "项目不可用" : folderLabel)
+    if (!project) return locked ? none : select
+    if (loading) return t("projectMenu.loading")
+    if (error) return t("projectMenu.failed")
+    if (!active) return t("projectMenu.notListed")
+    return active.missing ? t("projectMenu.missing") + " · " + active.name : active.name
+  }
+  const label = currentLabel()
+  const title = active?.cwd || folder || (projectOnly && project) || select
+  if (locked) return <>
+    <span className="inline-flex min-h-[34px] min-w-0 max-w-full items-center gap-1.5 px-2 text-xs text-muted-foreground" title={title}>
+      <LockKeyhole size={14} className="shrink-0" aria-hidden="true" />
+      <bdi className={unavailable ? "truncate text-destructive" : "truncate"}>{label}</bdi>
+    </span>
+    {unavailable && onRefresh && <Button type="button" size="xs" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal"
+      disabled={disabled} onClick={onRefresh}><RefreshCw />{t("projectMenu.refresh")}</Button>}
+  </>
   return (
-    <DropdownMenu modal={false}>
+    <DropdownMenu modal={false} open={open} onOpenChange={value => setOpen(!disabled && value)}>
       <DropdownMenuTrigger
         type="button"
         className="dc-chip dc-workspace"
         disabled={disabled}
-        aria-label="选择工作区"
-        title={active?.cwd || folder || "选择项目"}
+        aria-label={!projectOnly ? "选择工作区" : !project ? select : select + ": " + label}
+        aria-busy={(projectOnly && loading) || undefined}
+        title={title}
       >
-        <Folder size={14} />
-        <span>{label}</span>
-        <ChevronDown size={12} />
+        {projectOnly && loading ? <Spinner small /> : unavailable || (projectOnly && error)
+          ? <FolderX size={14} aria-hidden="true" className="text-destructive" /> : <Folder size={14} aria-hidden="true" />}
+        <span dir="auto">{label}</span>
+        <ChevronDown size={12} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
         side="bottom"
         sideOffset={7}
         className="dc-menu dc-project-options"
+        aria-label={projectOnly ? select : undefined}
+        data-schedule={projectOnly || undefined}
       >
-        <DropdownMenuRadioGroup value={project || (folder ? "" : "__no_project__")} onValueChange={(id) => onProject(id === "__no_project__" ? "" : id)}>
-          <DropdownMenuRadioItem value="__no_project__" closeOnClick>
-            不关联项目
+        <DropdownMenuRadioGroup value={project || (folder ? "" : noProject)} onValueChange={id => {
+          if (disabled) return
+          if (id === noProject) onProject("")
+          else if (!projectOnly || (!loading && !error && projects.some(p => p.id === id && !p.missing))) onProject(id)
+        }}>
+          <DropdownMenuRadioItem value={noProject} closeOnClick>
+            {none}
           </DropdownMenuRadioItem>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
-            <DropdownMenuLabel>项目</DropdownMenuLabel>
+            <DropdownMenuLabel>{projectOnly ? t("projectMenu.projects") : "项目"}</DropdownMenuLabel>
+            {onRefresh && <DropdownMenuItem disabled={loading || disabled} closeOnClick={false} onClick={onRefresh}>
+              <RefreshCw size={15} aria-hidden="true" />{t("projectMenu.refresh")}
+            </DropdownMenuItem>}
+            {unavailable && !active && <DropdownMenuRadioItem value={project} disabled>
+              <span className="grid min-w-0 gap-0.5">{t("projectMenu.notListed")}<bdi className="truncate text-xs">{project}</bdi></span>
+            </DropdownMenuRadioItem>}
             {projects.map((p) => (
               <DropdownMenuRadioItem
                 key={p.id}
                 value={p.id}
+                label={projectOnly ? p.name : undefined}
+                disabled={projectOnly && p.missing}
                 closeOnClick
                 title={p.cwd}
               >
-                <span className="truncate">
+                {projectOnly ? <span className="grid min-w-0 gap-0.5">
+                  <bdi className="truncate">{p.name}</bdi>
+                  {p.missing && <span className="text-xs">{t("projectMenu.missing")}</span>}
+                  {p.name !== p.cwd && <bdi dir="ltr" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{p.cwd}</bdi>}
+                </span> : <span className="truncate">
                   {p.name}
                   {p.missing && "（目录不可用）"}
-                </span>
+                </span>}
               </DropdownMenuRadioItem>
             ))}
-            {!projects.length && loading && <DropdownMenuItem disabled>正在读取项目…</DropdownMenuItem>}
-            {error && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
-            <DropdownMenuItem disabled={!onCreate} onClick={onCreate}><Plus size={15} />创建项目</DropdownMenuItem>
+            {!projects.length && loading && <DropdownMenuItem disabled><span role="status">{projectOnly ? t("projectMenu.loading") : "正在读取项目…"}</span></DropdownMenuItem>}
+            {error && <p role="alert" className="px-3 py-1 text-xs text-destructive">{projectOnly ? t("projectMenu.failed") : error}</p>}
+            <DropdownMenuItem disabled={disabled || !onCreate} onClick={onCreate}><Plus size={15} aria-hidden="true" />{projectOnly ? t("projectMenu.create") : "创建项目"}</DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={!onPickFolder} onClick={onPickFolder}><Folder size={15} />选择其他文件夹…</DropdownMenuItem>
+        {!projectOnly && <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={!onPickFolder} onClick={onPickFolder}><Folder size={15} />选择其他文件夹…</DropdownMenuItem>
+        </>}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -272,258 +323,32 @@ export function PermissionControl({
   )
 }
 
-type Named = { id: string; name: string; description?: string }
-async function readExperts(
-  ch: DeviceChannel,
-  session: string
-): Promise<Named[]> {
-  const value = await ch.request("_monkeyai/session/resources", {
-    sessionId: session,
-  })
-  if (!row(value) || value.sessionId !== session)
-    throw new Error("无法确认当前会话的专家。")
-  const items =
-    row(value.snapshot) && Array.isArray(value.snapshot.items)
-      ? value.snapshot.items.filter(row)
-      : []
-  const experts = items
-    .filter(
-      (x) =>
-        x.kind === "expert" &&
-        x.available === true &&
-        typeof x.id === "string" &&
-        typeof x.name === "string"
-    )
-    .map((x) => ({
-      id: String(x.id),
-      name: String(x.name),
-      description:
-        typeof x.description === "string" ? x.description : undefined,
-    }))
-  const expert = value.expert
-  if (
-    row(expert) &&
-    typeof expert.id === "string" &&
-    typeof expert.name === "string"
-  )
-    experts.push({
-      id: expert.id,
-      name: expert.name,
-      description:
-        typeof expert.description === "string" ? expert.description : undefined,
-    })
-  return experts
-}
-function ExpertPanel({
-  items,
-  value,
-  disabled,
-  onSelect,
-}: {
-  items: Named[]
-  value?: string
-  disabled: boolean
-  onSelect: (id: string) => void
-}) {
-  const [query, setQuery] = useState("")
-  const list = useRef<HTMLDivElement>(null)
-  const [height, setHeight] = useState<number>()
-  const visible = items.filter((e) =>
-    (e.name + " " + (e.description ?? ""))
-      .toLocaleLowerCase()
-      .includes(query.trim().toLocaleLowerCase())
-  )
-  return (
-    <>
-      <input
-        className="dc-expert-search"
-        aria-label="搜索专家名称或擅长领域"
-        placeholder="搜索专家名称或擅长领域"
-        value={query}
-        onChange={(e) => {
-          if (!query) setHeight(list.current?.clientHeight)
-          setQuery(e.target.value)
-          if (list.current) list.current.scrollTop = 0
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault()
-            list.current
-              ?.querySelector<HTMLElement>(
-                '[role="menuitemradio"]:not([aria-disabled="true"])'
-              )
-              ?.focus()
-          }
-          if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation()
-        }}
-      />
-      <div
-        className="dc-expert-list"
-        ref={list}
-        style={{ height: query ? height : undefined }}
-      >
-        {visible.length > 1 && visible[0].id === "" && (
-          <p className="dc-expert-label">置顶</p>
-        )}
-        <DropdownMenuRadioGroup
-          value={value}
-          onValueChange={onSelect}
-          aria-label="专家"
-        >
-          {visible.map((e) => (
-            <DropdownMenuRadioItem
-              key={e.id}
-              value={e.id}
-              label={e.name}
-              title={e.description}
-              disabled={disabled}
-              closeOnClick
-            >
-              <span className="dc-expert-icon">
-                {e.id ? (
-                  <Sparkles size={16} />
-                ) : (
-                  <img src={assistantAvatar} alt="" />
-                )}
-              </span>
-              <span className="dc-expert-copy">
-                <span>{e.name}</span>
-                <small>{e.description}</small>
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        {!visible.length && <p className="dc-expert-empty">没有匹配的专家</p>}
-      </div>
-      <div className="dc-expert-footer">
-        <DropdownMenuItem disabled>管理专家</DropdownMenuItem>
-      </div>
-    </>
-  )
-}
 type Options = {
-  session: string
-  channel?: DeviceChannel
-  choice?: ComposerChoice
-  knownExperts: string[]
-  disabled: boolean
-  configuring: boolean
-  running: boolean
-  onExpert: (v: string) => void
+  expertPicker: PickerProps
+  designControls?: ReactNode
   pickFiles?: () => void
+  onMention?: () => void
   onGoal?: () => void
   goalChip?: ReactNode
   skillPanel?: (close: () => void) => ReactNode
   skillCount?: number
-  onActionsOpen: (open: boolean) => void
+  onActionsOpen?: (open: boolean) => void
+  knowledgeMenu: KnowledgeMenu
+  rulePanel?: (close: () => void) => ReactNode
+  ruleCount?: number
+  connectorPanel?: (close: () => void) => ReactNode
+  connectorCount?: number
   fileHint?: string
 }
-export function ComposerTools({
-  session,
-  channel,
-  choice,
-  knownExperts,
-  disabled,
-  configuring,
-  running,
-  onExpert,
-  pickFiles,
-  onGoal,
-  goalChip,
-  skillPanel,
-  skillCount,
-  onActionsOpen,
-  fileHint,
-}: Options) {
-  const [result, setResult] = useState<{
-    ch: DeviceChannel
-    session: string
-    data?: Named[]
-    error?: string
-  }>()
-  const seq = useRef(0)
-  const current =
-    result?.ch === channel && result?.session === session ? result : undefined
-  const load = (open: boolean) => {
-    if (!open || !channel || !session) return
-    const n = ++seq.current
-    void readExperts(channel, session).then(
-      (data) => {
-        if (n === seq.current) setResult({ ch: channel, session, data })
-      },
-      (e) => {
-        if (n === seq.current)
-          setResult({
-            ch: channel,
-            session,
-            error: e instanceof Error ? e.message : "设备未返回资源清单。",
-          })
-      }
-    )
-  }
-  const experts = new Map(
-    knownExperts.map((id): [string, Named] => [id, { id, name: id }])
-  )
-  for (const x of current?.data ?? []) experts.set(x.id, x)
-  const id = choice?.expertId
-  const roleName = id
-    ? (experts.get(id)?.name ?? id)
-    : choice
-      ? "通用助理"
-      : "角色未确认"
-  const roles = (
-    <ExpertPanel
-      items={[
-        {
-          id: "",
-          name: "通用助理",
-          description: "解答问题、撰写内容、分析资料和编写代码。",
-        },
-        ...Array.from(experts.values()).filter(
-          (e) => e.id && e.id !== "monkeyai-design"
-        ),
-      ]}
-      value={id}
-      disabled={disabled || running || configuring}
-      onSelect={onExpert}
-    />
-  )
+export function ComposerTools({expertPicker,designControls,goalChip,...actions}: Options) {
   return (
     <div className="dc-tools-left">
       <ComposerActionsMenu
-        onActionsOpen={onActionsOpen}
-        pickFiles={pickFiles}
-        onGoal={onGoal}
-        skillPanel={skillPanel}
-        skillCount={skillCount}
-        fileHint={fileHint}
+        {...actions}
+        expertPanel={close => <ComposerExpertPanel {...expertPicker} close={close} />}
       />
-      <DropdownMenu modal={false} onOpenChange={load}>
-        <DropdownMenuTrigger
-          type="button"
-          className="dc-chip dc-role"
-          disabled={disabled || running}
-          aria-label={"执行角色：" + roleName}
-          title={"执行角色：" + roleName}
-        >
-          <span className="dc-avatar">
-            {id ? (
-              <Sparkles size={16} />
-            ) : (
-              <img src={assistantAvatar} alt="" width={20} height={20} />
-            )}
-          </span>
-          <span className="dc-role-name">{roleName}</span>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          side="top"
-          sideOffset={8}
-          className="dc-menu dc-expert-menu"
-        >
-          {roles}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <ExpertChip {...expertPicker} />
+      {designControls}
       {goalChip}
     </div>
   )

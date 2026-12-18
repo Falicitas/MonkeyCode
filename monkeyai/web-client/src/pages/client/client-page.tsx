@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "
 import { ScrollArea } from "@base-ui/react/scroll-area"
 import { useMatch, useNavigate } from "react-router-dom"
 import { DeviceConnectionPage } from "./device-connection-page"
+import { deviceAuthorizationRoute } from "@/lib/device-authorization-route"
 import { WorkspaceSettings } from "./workspace-settings"
 import { WorkspaceIdentity } from "./workspace-identity"
 import { WorkspacePreferenceMenus } from "./workspace-preference-menus"
@@ -218,22 +219,10 @@ function Workspace({ user }: { user: string }) {
           saveDeviceGrant(user, value)
           resumeForm.current = !!value.cloud
           setGrant(value)
-          if (value.target)
-            navigate(
-              "/client/devices/" +
-                value.target.machineId +
-                (value.target.sessionId
-                  ? "?" +
-                    new URLSearchParams({ session: value.target.sessionId })
-                  : ""),
-              {
-                replace: true,
-                state: {
-                  name: value.target.name,
-                  projectId: value.target.projectId,
-                },
-              }
-            )
+          if (value.target) {
+            const { pathname, search, state } = deviceAuthorizationRoute(value.target, user)
+            navigate({ pathname, search }, { replace: true, state })
+          }
         }
       })
       .catch((reason: unknown) => {

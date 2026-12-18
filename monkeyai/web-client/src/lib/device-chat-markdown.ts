@@ -1,4 +1,4 @@
-import { Marked, Renderer, type Tokens } from "marked"
+import { Marked, Renderer, type Token, type Tokens } from "marked"
 
 import { chatMath } from "./device-chat-math.ts"
 
@@ -12,7 +12,7 @@ export type MarkdownBlock =
 
 // 让 Marked 处理列表、引用和跨段引用链接。交互块只在原位置留索引，
 // 不把源码、按钮或事件写入待净化的 HTML。
-class ChatRenderer extends Renderer {
+export class ChatRenderer extends Renderer {
   blocks: MarkdownBlock[] = []
 
   private slot(block: MarkdownBlock) {
@@ -60,6 +60,27 @@ export function parseChatMarkdown(text: string) {
   const renderer = new ChatRenderer()
   const html = markdown.parse(text, { renderer, async: false })
   return { html, blocks: renderer.blocks }
+}
+
+// 折叠的回答只显示可读文字，不创建链接、加载图片或把链接目标当成摘要。
+export function chatPreviewText(text: string) {
+  function visible(token: Token): string {
+    switch (token.type) {
+      case "image": case "def": case "checkbox": return ""
+      case "space": case "br": case "hr": return " "
+      case "list": return token.items.map(visible).join(" ")
+      case "table": {
+        const { header, rows } = token as Tokens.Table
+        return [header, ...rows].flatMap(row => row.map(cell => cell.tokens.map(visible).join(""))).join(" ")
+      }
+    }
+    if ("tokens" in token && token.tokens) return token.tokens.map(visible).join("")
+    return "text" in token && typeof token.text === "string" ? token.text : ""
+  }
+  const value = markdown.lexer(text).map(visible).join(" ").replace(/\s+/gu, " ").trim()
+  // 与设备的简短摘要一样按码点截断，展开时仍使用原始 Markdown。
+  const prefix = /^.{240}/u.exec(value)?.[0]
+  return prefix && prefix.length < value.length ? prefix + "…" : value
 }
 
 export async function writeMarkdownClipboard(text: string, html?: string) {

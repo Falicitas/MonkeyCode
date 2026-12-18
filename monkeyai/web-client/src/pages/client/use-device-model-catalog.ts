@@ -1,68 +1,19 @@
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 import type { DeviceChannel } from "@/lib/device-connection"
-import type { ChatModel } from "@/lib/device-models"
-
-const cached = new WeakMap<DeviceChannel, { models?: ChatModel[]; pending?: Promise<ChatModel[]> }>()
-
-function load(channel: DeviceChannel) {
-  const entry = cached.get(channel) ?? {}
-  cached.set(channel, entry)
-  if (entry.models) return Promise.resolve(entry.models)
-  if (!entry.pending) {
-    entry.pending = channel.models().then((models) => {
-      entry.models = models
-      entry.pending = undefined
-      return models
-    }, (error) => {
-      entry.pending = undefined
-      throw error
-    })
-  }
-  return entry.pending
-}
-
-function invalidate(channel: DeviceChannel) {
-  cached.delete(channel)
-}
+import { loadDeviceModels } from "@/lib/device-config-store"
+import { useDeviceSelector } from "./device-skill-context"
 
 export function useDeviceModelCatalog(channel?: DeviceChannel) {
-  const [attempt, retry] = useState(0)
-  const [result, setResult] = useState<{
-    channel: DeviceChannel
-    attempt: number
-    models: ChatModel[]
-    error?: string
-  }>()
+  const current = useDeviceSelector(state => channel ? state.catalog : undefined)
   useEffect(() => {
-    if (!channel) return
-    let live = true
-    load(channel).then(
-      (models) => {
-        if (live) setResult({ channel, attempt, models })
-      },
-      (error) => {
-        if (live)
-          setResult({
-            channel,
-            attempt,
-            models: [],
-            error:
-              error instanceof Error ? error.message : "无法读取模型目录。",
-          })
-      }
-    )
-    return () => {
-      live = false
-    }
-  }, [channel, attempt])
-  const current =
-    result?.channel === channel && result?.attempt === attempt
-      ? result
-      : undefined
+    if (channel) void loadDeviceModels(channel)
+  }, [channel])
   return {
+    // models 也是发送路径的输入，绝不能用本地目录作兜底。
     models: current?.models ?? [],
+    preview: current?.preview,
     error: current?.error,
-    loading: !!channel && !current,
-    reload: () => { invalidate(channel!); retry((n) => n + 1) },
+    loading: current?.status === "idle" || current?.status === "loading",
+    reload: () => { if (channel) void loadDeviceModels(channel, true) },
   }
 }
