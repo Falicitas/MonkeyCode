@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -7,8 +9,10 @@ import {
   type ReactNode,
 } from "react"
 import { RefreshCw } from "lucide-react"
+import { useTranslation } from "react-i18next"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
+  AlarmClockIcon,
   Alert02Icon,
   Archive02Icon,
   ArchiveRestoreIcon,
@@ -40,27 +44,30 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import type { Project, Session } from "@/lib/device-workspace"
-import { rollupStatuses, sidebarLabels, type SidebarStatus } from "@/lib/device-sidebar-status"
-import type {
-  SidebarAction,
-  SidebarActionResult,
-} from "@/lib/device-sidebar-actions"
+import type { ComposerConfig } from "@/lib/device-composer-options"
+import { rollupStatuses, type SidebarStatus } from "@/lib/device-sidebar-status"
+import { sidebarDeleteIssue, sidebarDeleteLimit, type SidebarAction, type SidebarActionResult } from "@/lib/device-sidebar-actions"
 import {
   SidebarDialog,
   type SidebarPrompt,
   type ReadFolder,
 } from "./device-sidebar-dialog"
-import { SidebarSearch } from "./device-sidebar-search"
+import { SidebarSearch, type SearchScope } from "./device-sidebar-search"
+import { ScheduleSidebarList } from "./schedule-sidebar-list"
 import { DeviceSessionTitle } from "./device-session-title"
 import { DeviceSessionAvatar } from "./device-session-avatar"
-import { timeGroup, timestamp } from "./device-sidebar-groups"
+import {
+  archiveTimeFormatter, inScheduleChat, sidebarGroups, sidebarOrder, sidebarReveal, sidebarShortcutBlocked,
+  sidebarWindowThreshold, toggleSidebarRange,
+} from "./device-sidebar-groups"
 import "./device-sidebar-list.css"
 
 type IconType = ComponentProps<typeof HugeiconsIcon>["icon"]
 function SidebarReminder({ status, count = 1 }: { status: SidebarStatus; count?: number }) {
+  const { t, i18n } = useTranslation("schedule", { keyPrefix: "sidebar" })
   const dot = status === "running" || status.startsWith("background")
   return <span className="dw-sidebar-status" data-status={status} data-dot={dot || undefined} aria-hidden="true">
-    {dot ? <i /> : <>{sidebarLabels[status]}{count > 1 && <span>{count}</span>}</>}
+    {dot ? <i /> : <><span className="truncate">{t(status)}</span>{count > 1 && <span>{count.toLocaleString(i18n.language)}</span>}</>}
   </span>
 }
 function Entry({
@@ -90,6 +97,12 @@ function Entry({
 
 export function DeviceNavigation({
   remoteConnection,
+  searchScope,
+  deleteReady,
+  runSession,
+  schedulesOpen,
+  hasScheduleHistory,
+  onSchedules,
   onNewSession,
   onCreateProject,
   layout,
@@ -97,6 +110,7 @@ export function DeviceNavigation({
   onToggle,
   projects,
   sessions,
+  currentConfig,
   marks,
   session,
   project,
@@ -115,6 +129,12 @@ export function DeviceNavigation({
   onRefresh,
 }: {
   remoteConnection: ReactNode
+  searchScope?: SearchScope
+  deleteReady: boolean
+  runSession?: string
+  schedulesOpen: boolean
+  hasScheduleHistory: boolean
+  onSchedules?: () => void
   onNewSession: (project?: string) => void
   onCreateProject: () => void
   layout: "expanded" | "compact" | "drawer"
@@ -122,6 +142,7 @@ export function DeviceNavigation({
   onToggle: () => void
   projects: Project[]
   sessions: Session[]
+  currentConfig?: ComposerConfig
   marks: ReadonlyMap<string, SidebarStatus>
   session: string
   project: string
@@ -140,9 +161,13 @@ export function DeviceNavigation({
   onRefresh: () => void
 }) {
   const { branding, workspaceLabel } = useBranding()
+  const { t: scheduleText } = useTranslation("schedule")
+  const { t: sidebarText, i18n } = useTranslation("schedule", { keyPrefix: "sidebar" })
+  const menuSide = i18n.dir() === "rtl" ? "left" : "right"
+  const archiveTime = useMemo(() => archiveTimeFormatter(i18n.language, sidebarText("justNow")), [i18n.language, sidebarText])
   const compact = layout === "compact"
   const drawer = layout === "drawer"
-  const toggleLabel = compact ? "展开侧栏" : "收起侧栏"
+  const toggleLabel = scheduleText(compact ? "expandSidebar" : "collapseSidebar")
   const logo = <BrandLogo alt="" draggable={false} className="dw-header-logo" />
   const brand = (
     <span className="dw-header-brand">
@@ -175,53 +200,76 @@ export function DeviceNavigation({
   )
   const [opened, setOpened] = useState<Record<string, boolean>>({})
   const [projectMenu, setProjectMenu] = useState<{ id: string; point?: DOMRect } | null>(null)
+  const [sessionMenu, setSessionMenu] = useState<{ id: string; point?: DOMRect } | null>(null)
+  const menuRow = useRef<HTMLDivElement>(null)
+  const touchMenu = useRef(false)
   const scroll = useRef<HTMLDivElement>(null)
+  const currentRow = useRef<HTMLButtonElement>(null)
+  const [reveal] = useState(sidebarReveal)
   const opener = useRef<HTMLElement | null>(null)
   const [dialog, setDialog] = useState<{
     target: SidebarPrompt
     returnTo: HTMLElement | null
+    scope?: SearchScope
   } | null>(null)
+  // 搜索与删除共用当前连接、当前路由的目录作用域。重连不能沿用旧确认。
+  const staleDelete = dialog?.target.kind === "delete" && (!writable || !searchScope || dialog.scope !== searchScope)
+  useLayoutEffect(() => { if (staleDelete) setDialog(null) }, [staleDelete])
+  const deleteIssue = dialog?.target.kind === "delete"
+    ? sidebarDeleteIssue(dialog.target.ids, deleteReady ? sessions : undefined) : undefined
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const lastPick = useRef("")
-  const selected = sessions.filter(
-    (s) => picked.has(s.id) && s.status !== "running"
+  const groups = useMemo(
+    () => sidebarGroups(sessions, projects, hasScheduleHistory),
+    [sessions, projects, hasScheduleHistory]
   )
+  const { sorted, pinned, scheduled, archived } = groups
+  const current = sorted.find((s) => s.id === session)
+  const context = projects.find(
+    (p) => p.id === (session ? current?.projectId : project)
+  )
+  const scheduleChat = inScheduleChat(current, runSession)
+  // 搜索可直达已归档的来源聊天，即使目录没有定时标记，也不能替用户展开归档树。
+  const archiveOpen = !!opened.archive
+  const folderOpen = (id: string, archive: boolean) => opened[(archive ? "a:" : "p:") + id] ??
+    (!archive && context?.id === id && !current?.archivedAt)
+  const { visible, selectable } = sidebarOrder(groups, folderOpen, archiveOpen)
+  const selected = selectable.filter(s => picked.has(s.id))
+  const overDeleteLimit = selected.length > sidebarDeleteLimit
+  const selectionCount = useRef<HTMLSpanElement>(null)
+  const clearSelection = useCallback(() => {
+    lastPick.current = ""
+    setPicked(new Set())
+  }, [])
+  useEffect(() => {
+    if (selected.length !== picked.size) setPicked(new Set(selected.map(s => s.id)))
+    if (lastPick.current && !visible.some(s => s.id === lastPick.current)) lastPick.current = ""
+  }, [selected, picked, visible])
+  useEffect(() => {
+    if (drawer || dialog || !selected.length) return
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.repeat || sidebarShortcutBlocked(event)) return
+      event.preventDefault()
+      clearSelection()
+    }
+    window.addEventListener("keydown", escape)
+    return () => window.removeEventListener("keydown", escape)
+  }, [drawer, dialog, selected.length, clearSelection])
   const blocked = !writable || menuBusy || busy
   const prompt = (target: SidebarPrompt) =>
-    setDialog({ target, returnTo: opener.current })
+    setDialog({ target, returnTo: opener.current, scope: searchScope })
   const confirmDelete = (items: Session[]) => {
-    if (items.length)
-      prompt({
-        kind: "delete",
-        ids: items.map((s) => s.id),
-        name: items[0].title,
-        operationId: crypto.randomUUID(),
-      })
-  }
-  function visibleIds() {
-    return Array.from(
-      scroll.current?.querySelectorAll<HTMLElement>("[data-pick-id]") ?? [],
-      (e) => e.dataset.pickId!
-    )
+    if (blocked || !deleteReady) return
+    const ids = items.map(s => s.id)
+    const issue = sidebarDeleteIssue(ids, sessions)
+    if (issue) return onMenuError(scheduleText(issue))
+    prompt({ kind: "delete", ids, name: items[0].title, operationId: crypto.randomUUID() })
   }
   function pick(s: Session, range = false) {
     if (s.status === "running") return
-    const visible = visibleIds(),
-      a = visible.indexOf(lastPick.current),
-      b = visible.indexOf(s.id)
-    const ids =
-      range && a >= 0 && b >= 0
-        ? visible.slice(Math.min(a, b), Math.max(a, b) + 1)
-        : [s.id]
+    const anchor = range ? lastPick.current : undefined
     lastPick.current = s.id
-    setPicked((prev) => {
-      const next = new Set(prev)
-      for (const id of ids) {
-        if (prev.has(s.id)) next.delete(id)
-        else next.add(id)
-      }
-      return next
-    })
+    setPicked(prev => toggleSidebarRange(visible, prev, s.id, anchor))
   }
   async function flag(
     items: Session[],
@@ -236,12 +284,14 @@ export function DeviceNavigation({
         field,
         value,
       })
-      if (clear)
+      if (clear) {
+        if (result.succeeded.includes(lastPick.current)) lastPick.current = ""
         setPicked((prev) => {
           const next = new Set(prev)
           for (const id of result.succeeded) next.delete(id)
           return next
         })
+      }
     } catch (e) {
       onMenuError(e instanceof Error ? e.message : "设备操作失败。")
     }
@@ -250,35 +300,13 @@ export function DeviceNavigation({
     return (
       !canBrowseFolders && (
         <p className="px-2 py-1 text-xs text-muted-foreground">
-          {!connected
-            ? "设备未连接"
-            : !writable
-              ? "当前设备连接为只读"
-              : "当前连接不支持浏览设备目录"}
+          {sidebarText(!connected ? "disconnected" : !writable ? "readOnly" : "noFolders")}
         </p>
       )
     )
   }
-  const sorted = useMemo(
-    () =>
-      [...sessions].sort(
-        (a, b) => timestamp(b.updatedAt) - timestamp(a.updatedAt)
-      ),
-    [sessions]
-  )
-  const current = sorted.find((s) => s.id === session)
-  const context = projects.find(
-    (p) => p.id === (session ? current?.projectId : project)
-  )
-  const archived = sorted
-    .filter((s) => s.archivedAt)
-    .sort((a, b) => timestamp(b.archivedAt) - timestamp(a.archivedAt))
-  const pinned = sorted.filter((s) => s.pinned && !s.archivedAt)
-  const regular = sorted.filter((s) => !s.pinned && !s.archivedAt)
-  const ids = new Set(projects.map((p) => p.id))
-  const loose = regular.filter((s) => !ids.has(s.projectId))
-  const archiveOpen = opened.archive ?? !!current?.archivedAt
-  const groupMark = (items: Session[]) => rollupStatuses(items.map(s => marks.get(s.id)))
+  const groupMark = (items: Session[]) => rollupStatuses(items.map(s => marks.get(s.id)),
+    (status, count) => sidebarText(status) + " · " + count.toLocaleString(i18n.language), " · ")
   const archiveMark = !archiveOpen ? groupMark(archived) : undefined
   function toggle(key: string, value: boolean) {
     setOpened((prev) => ({ ...prev, [key]: !value }))
@@ -295,16 +323,19 @@ export function DeviceNavigation({
     if (!id && p) onNewSession(p)
     else onSelect(id, p)
   }
-  useEffect(() => {
-    if (!listVisible) return
-    const el = scroll.current?.querySelector<HTMLElement>(
-      '[aria-current="page"]'
-    )
-    if (el) el.scrollIntoView({ block: "nearest" })
-  }, [listVisible, session, current?.id, current?.pinned, current?.archivedAt, loaded])
+  useLayoutEffect(() => {
+    if (sessionMenu && (!listVisible || !menuRow.current)) setSessionMenu(null)
+    const group = current?.archivedAt ? groups.archiveFolders.get(current.projectId)?.items ?? groups.archiveLoose
+      : current?.pinned ? pinned : scheduled
+    return reveal(session, listVisible ? scroll.current : null, currentRow.current,
+      !hasScheduleHistory || !inScheduleChat(current) || group.length > sidebarWindowThreshold)
+  })
   function row(s: Session) {
+    const identity = s.id === session && currentConfig && (currentConfig.revision ?? 0) >= (s.revision ?? 0) ? currentConfig : s
     const running = s.status === "running", mark = marks.get(s.id)
-    const description = mark === "success" && s.processesRunning ? "本轮已完成，后台命令仍在运行" : mark && sidebarLabels[mark]
+    const description = mark && sidebarText(mark === "success" && s.processesRunning ? "completedWithCommands" : mark)
+    const archivedTime = !mark && s.archivedAt ? archiveTime(s.archivedAt) : undefined
+    const menu = sessionMenu?.id === s.id ? sessionMenu : null
     const target = {
       id: s.id,
       name: s.title,
@@ -315,33 +346,52 @@ export function DeviceNavigation({
       <div
         className="dw-project-row dw-session-row"
         key={s.id}
+        ref={menu ? menuRow : undefined}
         data-picked={(picked.has(s.id) && !running) || undefined}
+        onContextMenu={event => {
+          if (!event.currentTarget.contains(event.target as Node)) return
+          event.preventDefault()
+          opener.current = event.currentTarget.querySelector(".dw-item-action")
+          touchMenu.current = (event.nativeEvent as PointerEvent).pointerType === "touch"
+          const point = event.clientX || event.clientY ? new DOMRect(event.clientX, event.clientY, 0, 0) : undefined
+          setSessionMenu({ id: s.id, point })
+        }}
+        onKeyDown={event => {
+          if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
+          if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return
+          event.preventDefault()
+          opener.current = event.target as HTMLElement
+          setSessionMenu({ id: s.id })
+        }}
       >
         <button
           type="button"
           className="dw-row"
+          ref={s.id === session ? currentRow : undefined}
           aria-current={s.id === session ? "page" : undefined}
-          aria-label={description ? s.title + " · " + description : undefined}
+          aria-label={[s.title, description ?? archivedTime].filter(Boolean).join(" · ")}
           title={description}
-          data-pick-id={running ? undefined : s.id}
-          aria-pressed={selected.length ? picked.has(s.id) : undefined}
+          aria-pressed={selected.length && !running ? picked.has(s.id) : undefined}
           disabled={busy}
+          onMouseDown={e => { if (e.shiftKey) e.preventDefault() }}
           onClick={(e) => {
-            if (
-              (selected.length || e.ctrlKey || e.metaKey || e.shiftKey) &&
-              !running
-            )
+            if (e.defaultPrevented || e.button !== 0 || e.altKey) return
+            if (e.ctrlKey || e.metaKey || e.shiftKey || (selected.length && !running))
               pick(s, e.shiftKey)
             else select(s.id)
           }}
         >
-          <DeviceSessionAvatar expertId={s.expertId} />
-          <DeviceSessionTitle title={s.title} />
-          {mark && <SidebarReminder status={mark} />}
+          <DeviceSessionAvatar session={s.id} expertId={identity.expertId} revision={identity.revision} />
+          <DeviceSessionTitle title={s.title} description={description} />
+          {mark ? <SidebarReminder status={mark} /> : archivedTime && (
+            <time className="dw-archive-time" dateTime={s.archivedAt}>{archivedTime}</time>
+          )}
         </button>
-        <DropdownMenu>
+        <DropdownMenu open={!!menu} onOpenChange={open => setSessionMenu(previous =>
+          open ? { id: s.id } : previous?.id === s.id ? null : previous
+        )}>
           <DropdownMenuTrigger
-            aria-label={s.title + "的会话操作"}
+            aria-label={s.title + " · " + sidebarText("actions")}
             onFocus={(e) => {
               opener.current = e.currentTarget
             }}
@@ -356,19 +406,20 @@ export function DeviceNavigation({
           <DropdownMenuContent
             fadeOnly
             className="dw-sidebar-popup"
-            side="right"
+            side={menu?.point ? "bottom" : menuSide}
+            anchor={menu?.point ? { getBoundingClientRect: () => menu.point! } : undefined}
             align="start"
           >
             {note()}
             <Entry
               icon={Edit02Icon}
-              label="重命名"
+              label={sidebarText("rename")}
               disabled={blocked}
               onClick={() => prompt({ ...target, kind: "renameSession" })}
             />
             <Entry
               icon={FolderOpenIcon}
-              label="打开工作区目录"
+              label={sidebarText("revealWorkspace")}
               disabled={blocked || !canBrowseFolders || !s.cwd}
               onClick={() => prompt({ ...target, kind: "browse" })}
             />
@@ -376,29 +427,29 @@ export function DeviceNavigation({
             {!s.archivedAt && (
               <Entry
                 icon={s.pinned ? PinOffIcon : PinIcon}
-                label={s.pinned ? "取消置顶" : "置顶"}
+                label={sidebarText(s.pinned ? "unpin" : "pin")}
                 disabled={blocked}
                 onClick={() => void flag([s], "pinned", !s.pinned)}
               />
             )}
             <Entry
               icon={s.archivedAt ? ArchiveRestoreIcon : Archive02Icon}
-              label={s.archivedAt ? "取消归档" : "归档"}
+              label={sidebarText(s.archivedAt ? "unarchive" : "archive")}
               disabled={blocked}
               onClick={() => void flag([s], "archived", !s.archivedAt)}
             />
             <Entry
               icon={CheckmarkSquare02Icon}
-              label={picked.has(s.id) ? "取消选中" : "选择多个…"}
+              label={sidebarText(picked.has(s.id) ? "deselect" : "selectMore")}
               disabled={busy || menuBusy || running}
               onClick={() => pick(s)}
             />
             <DropdownMenuSeparator />
             <Entry
               icon={Delete02Icon}
-              label="删除"
+              label={sidebarText("delete")}
               danger
-              disabled={blocked || running}
+              disabled={blocked || !deleteReady || running}
               onClick={() => confirmDelete([s])}
             />
           </DropdownMenuContent>
@@ -406,13 +457,13 @@ export function DeviceNavigation({
       </div>
     )
   }
+  function sessionList(items: Session[]) {
+    return <ScheduleSidebarList sessions={items} current={session} menu={sessionMenu?.id} row={row} />
+  }
   function folder(p: Project, items: Session[], archive = false) {
     const target = { id: p.id, name: p.name, cwd: p.cwd }
     const key = (archive ? "a:" : "p:") + p.id
-    const active =
-      context?.id === p.id &&
-      (archive ? !!current?.archivedAt : !current?.archivedAt)
-    const expanded = opened[key] ?? active
+    const expanded = folderOpen(p.id, archive)
     const missing = !archive && p.missing
     const mark = expanded ? undefined : groupMark(items)
     const folderHint = p.missing ? "项目目录不可用：" + p.cwd : p.cwd
@@ -511,28 +562,26 @@ export function DeviceNavigation({
           )}
         </div>
         {expanded && items.length > 0 && (
-          <div className="dw-project-children">{items.map(row)}</div>
+          <div className="dw-project-children">{archive ? sessionList(items) : items.map(row)}</div>
         )}
       </div>
     )
   }
-  const search = <SidebarSearch shortcut={!drawer} projects={projects} sessions={sorted} busy={busy} onSelect={select} />
+  const search = <SidebarSearch shortcut={!drawer} scope={searchScope} projects={projects} sessions={sorted} busy={busy || menuBusy}
+    onSelect={(id, p) => id ? onSelect(id) : onNewSession(p)} />
   return (
     <nav
-      aria-label="设备会话导航"
+      aria-label={scheduleText("projectsAndChats")}
       className="dw-navigation"
       data-compact={compact || undefined}
       onKeyDown={(e) => {
-        if (
-          e.key === "Escape" &&
-          selected.length &&
-          !dialog &&
-          !e.defaultPrevented &&
-          !(e.target as HTMLElement).closest('[role="menu"]')
-        ) {
-          e.stopPropagation()
-          setPicked(new Set())
-        }
+        // 抽屉本身就是弹层。仅处理自身按键，不吞掉菜单、搜索或审批的 Escape。
+        if (!drawer || !selected.length || dialog || e.key !== "Escape" || e.defaultPrevented || e.repeat ||
+            e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !e.currentTarget.contains(e.target as Node) ||
+            (e.target as HTMLElement).closest('[role="menu"]')) return
+        e.preventDefault()
+        e.stopPropagation()
+        clearSelection()
       }}
     >
       <header className="dw-nav-header">
@@ -544,11 +593,11 @@ export function DeviceNavigation({
         <button
           type="button"
           className="dw-shortcut"
-          aria-label="新建会话"
-          title="新建会话"
-          aria-current={compact && !session ? "page" : undefined}
+          aria-label={sidebarText("newSession")}
+          title={sidebarText("newSession")}
+          aria-current={compact && !session && !schedulesOpen ? "page" : undefined}
           disabled={busy}
-          onClick={() => onNewSession(context?.id)}
+          onClick={() => onNewSession(scheduleChat ? undefined : context?.id)}
         >
           <HugeiconsIcon
             icon={MessageAdd02Icon}
@@ -556,11 +605,34 @@ export function DeviceNavigation({
             strokeWidth={1.6}
             aria-hidden="true"
           />
-          {!compact && <span>新建会话</span>}
+          {!compact && <span className="truncate">{sidebarText("newSession")}</span>}
         </button>
         {remoteConnection}
+        {onSchedules && (
+          <button
+            type="button"
+            className="dw-shortcut w-full"
+            aria-label={scheduleText("title")}
+            title={scheduleText("title")}
+            aria-current={schedulesOpen ? "page" : undefined}
+            disabled={busy}
+            onClick={onSchedules}
+          >
+            <HugeiconsIcon icon={AlarmClockIcon} size={compact ? 17 : 16} strokeWidth={1.6} aria-hidden="true" />
+            {!compact && <span className="truncate">{scheduleText("title")}</span>}
+          </button>
+        )}
       </div>
-      <div ref={scroll} className="dw-nav-scroll dw-sidebar-list">
+      <div ref={scroll} className="dw-nav-scroll dw-sidebar-list"
+        onPointerDownCapture={() => { touchMenu.current = false }}
+        onKeyDownCapture={() => { touchMenu.current = false }}
+        onClickCapture={event => {
+          // 长按菜单后浏览器可能补发一次点击，不能顺势打开会话或执行菜单项。
+          if (!touchMenu.current) return
+          touchMenu.current = false
+          event.preventDefault()
+          event.stopPropagation()
+        }}>
         {error && (
           <p role="alert" className="dw-nav-error">
             {error}
@@ -583,12 +655,20 @@ export function DeviceNavigation({
           <>
             {!!pinned.length && (
               <section>
-                <h3>置顶</h3>
+                <h3>{sidebarText("pinned")}</h3>
                 {pinned.map(row)}
               </section>
             )}
-            <section aria-label="项目">
-              <h3 className="relative">项目
+            {hasScheduleHistory && (
+              <section aria-label={scheduleText("title")}>
+                <h3>{scheduleText("title")}</h3>
+                {scheduled.length ? sessionList(scheduled) : (
+                  <p className="px-2 py-1 text-xs text-muted-foreground">{scheduleText("noChatsYet")}</p>
+                )}
+              </section>
+            )}
+            <section aria-label={sidebarText("projects")}>
+              <h3 className="relative">{sidebarText("projects")}
                 <DropdownMenu>
                   <DropdownMenuTrigger className="dw-item-action" aria-label="项目选项" title="项目选项">
                     <HugeiconsIcon icon={MoreHorizontalIcon} size={16} aria-hidden="true" />
@@ -598,29 +678,22 @@ export function DeviceNavigation({
                   </DropdownMenuContent>
                 </DropdownMenu>
               </h3>
-              {projects.map((p) =>
-                folder(
-                  p,
-                  regular.filter((s) => s.projectId === p.id)
-                )
-              )}
+              {projects.map((p) => folder(p, groups.folders.get(p.id)!))}
               {!projects.length && <button type="button" className="dw-row" disabled={blocked} onClick={onCreateProject}>创建第一个项目</button>}
             </section>
-            {Array.from(new Set(loose.map((s) => timeGroup(s)))).map(
-              (group) => (
-                <section key={group}>
-                  <h3>{group}</h3>
-                  {loose.filter((s) => timeGroup(s) === group).map(row)}
-                </section>
-              )
-            )}
+            {Array.from(groups.time, ([group, rows]) => (
+              <section key={group}>
+                <h3>{sidebarText(group)}</h3>
+                {rows.map(row)}
+              </section>
+            ))}
             {!!archived.length && (
               <section>
                 <button
                   type="button"
                   className="dw-row dw-archive-toggle"
                   aria-expanded={archiveOpen}
-                  aria-label={archiveMark ? "归档 · " + archiveMark.summary : undefined}
+                  aria-label={archiveMark ? sidebarText("archived") + " · " + archiveMark.summary : undefined}
                   title={archiveMark?.summary}
                   onClick={() => toggle("archive", archiveOpen)}
                 >
@@ -643,67 +716,57 @@ export function DeviceNavigation({
                     />
                     <path d="M4.5 8L5.7 18.8C5.84 20.05 6.89 21 8.15 21H15.85C17.11 21 18.16 20.05 18.3 18.8L19.5 8M10 12h4" />
                   </svg>
-                  <span>归档</span>
+                  <span>{sidebarText("archived")}</span>
                   {archiveMark && <SidebarReminder status={archiveMark.status} count={archiveMark.count} />}
                 </button>
                 {archiveOpen && (
                   <>
-                    {projects
-                      .filter((p) => archived.some((s) => s.projectId === p.id))
-                      .map((p) =>
-                        folder(
-                          p,
-                          archived.filter((s) => s.projectId === p.id),
-                          true
-                        )
-                      )}
-                    {archived.filter((s) => !ids.has(s.projectId)).map(row)}
+                    {Array.from(groups.archiveFolders.values(), ({ project, items }) => folder(project, items, true))}
+                    {!!groups.archiveLoose.length && sessionList(groups.archiveLoose)}
                   </>
                 )}
               </section>
             )}
-            {!sessions.length && <p className="dw-empty">暂无会话</p>}
+            {!sessions.length && !hasScheduleHistory && <p className="dw-empty">暂无会话</p>}
           </>
         )}
       </div>
       {!!selected.length && (
         <div
           role="toolbar"
-          aria-label="已选中的会话"
+          aria-label={sidebarText("selection")}
           className="dw-selection-tools"
         >
-          <span aria-live="polite">已选 {selected.length} 个</span>
+          <span ref={selectionCount} tabIndex={-1} aria-live="polite">{sidebarText("selectedCount", { count: selected.length })}</span>
           {(
             [
               [
-                "全选或取消全选",
+                sidebarText(selected.length === selectable.length ? "selectNone" : "selectAll"),
                 CheckmarkSquare02Icon,
                 () => {
-                  const ids = visibleIds()
-                  setPicked(
-                    ids.every((id) => picked.has(id)) ? new Set() : new Set(ids)
-                  )
+                  if (selected.length === selectable.length) clearSelection()
+                  else setPicked(new Set(selectable.map(s => s.id)))
                 },
                 menuBusy,
               ],
               [
                 selected.every((s) => s.pinned && !s.archivedAt)
-                  ? "取消置顶"
-                  : "置顶",
+                  ? sidebarText("unpin")
+                  : sidebarText("pin"),
                 selected.every((s) => s.pinned && !s.archivedAt)
                   ? PinOffIcon
                   : PinIcon,
                 () =>
                   void flag(
-                    selected.filter((s) => !s.archivedAt),
+                    selected,
                     "pinned",
                     !selected.every((s) => s.pinned && !s.archivedAt),
                     true
                   ),
-                blocked || selected.every((s) => s.archivedAt),
+                blocked,
               ],
               [
-                selected.every((s) => s.archivedAt) ? "取消归档" : "归档",
+                sidebarText(selected.every((s) => s.archivedAt) ? "unarchive" : "archive"),
                 selected.every((s) => s.archivedAt)
                   ? ArchiveRestoreIcon
                   : Archive02Icon,
@@ -716,8 +779,8 @@ export function DeviceNavigation({
                   ),
                 blocked,
               ],
-              ["删除", Delete02Icon, () => confirmDelete(selected), blocked],
-              ["取消", Cancel01Icon, () => setPicked(new Set()), menuBusy],
+              [sidebarText("delete"), Delete02Icon, () => confirmDelete(selected), blocked || !deleteReady || overDeleteLimit],
+              [scheduleText("cancel"), Cancel01Icon, clearSelection, menuBusy],
             ] as const
           ).map(([label, icon, run, disabled]) => (
             <Button
@@ -736,11 +799,19 @@ export function DeviceNavigation({
               <HugeiconsIcon icon={icon} size={15} />
             </Button>
           ))}
+          {overDeleteLimit && <Button type="button" variant="outline" size="xs" disabled={blocked || !deleteReady}
+            className="mt-1 h-auto min-h-8 w-full whitespace-normal py-1 [overflow-wrap:anywhere]"
+            onClick={() => {
+              lastPick.current = ""
+              setPicked(new Set(selected.slice(0, sidebarDeleteLimit).map(s => s.id)))
+              selectionCount.current?.focus({ preventScroll: true })
+            }}>{sidebarText("selectFirst", { limit: sidebarDeleteLimit.toLocaleString(i18n.language) })}</Button>}
         </div>
       )}
-      {dialog && writable && (
+      {dialog && writable && !staleDelete && (
         <SidebarDialog
           target={dialog.target}
+          deleteIssue={deleteIssue && scheduleText(deleteIssue)}
           returnTo={dialog.returnTo}
           read={onReadFolder}
           canBrowseFolders={canBrowseFolders}

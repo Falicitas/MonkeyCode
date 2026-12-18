@@ -12,9 +12,14 @@ export type Role = {
   search: string
   skills: string[]
   issue?: string
+  disabled?: boolean
+  issueKey?: "desktop" | "skill" | "rule" | "authorization" | "resources" | "version"
+  translations?: { name: string; description: string; names: Row; descriptions: Row }
   repair?: boolean
   version?: string
   inspect?: boolean
+  server?: boolean
+  syncPending?: boolean
   model?: string
 }
 const general: Role = {
@@ -35,6 +40,7 @@ export function expertRole(item: unknown): Role | undefined {
     id: text(item.id),
     name,
     description,
+    translations: { name: text(item.name), description: text(item.description), names, descriptions },
     image: text(item.avatar_path) || undefined,
     missingKnowledge: item.missingKnowledgeAccess === true,
     skills: rows(item.skills)
@@ -65,18 +71,27 @@ export function expertDirectory(config: Row) {
     const info = catalog.get(role.id)
     if (info?.has_effective_content === false || raw.available === false) continue
     const blocked = rows(info?.issues).filter((i) => i.blocking === true)
+    role.server = !!info
+    role.syncPending = !!info && row(status) && (status.state === "syncing" || status.state === "idle")
     role.version = text(info?.version) || undefined
     role.model = text(info?.default_model_id) || text(local.get(role.id)?.default_model) || undefined
     role.inspect = !!info && info.available === true && (info.prepared !== true || !!blocked.length)
     role.repair = blocked.some(
       (i) => i.code === "authorization_required" || i.code === "credential_selection_required"
     )
-    if (role.id === designId) role.issue = "请在桌面客户端使用设计专家"
-    else if (info?.available === false || issues[role.id])
-      role.issue = role.repair ? "关联连接器需要授权" : "专家关联资源不可用"
+    // 设备只编译已准备的包。可选目录中的未准备专家也会有这个占位错误，首次使用须查同版清单。
+    const issue = issues[role.id]
+    const lazy = info?.available === true && info.prepared === false && issue === "expert_unavailable"
+    if (issue === "expert_skill_unavailable") role.issueKey = "skill"
+    else if (issue === "expert_rule_unavailable") role.issueKey = "rule"
+    else if (info?.available === false || (issue && !lazy))
+      role.issueKey = role.repair ? "authorization" : "resources"
+    else if (role.inspect && !role.version) role.issueKey = "version"
+    if (role.issueKey) role.issue = expertIssues[role.issueKey]
     roles.set(role.id, role)
   }
-  const present = new Set([...roles.keys(), ...catalog.keys(), ...local.keys(), ...Object.keys(issues)])
+  // 摘要尚在但暂不可选（或尚未编译）不是删除。
+  const present = new Set([...rows(config.expertSummaries).map(item => text(item.id)), ...catalog.keys(), ...local.keys(), ...Object.keys(issues)])
   const error = !Array.isArray(config.expertSummaries)
     ? "设备未返回专家目录"
     : row(status) && status.state === "error"
@@ -89,9 +104,12 @@ export function expertView(
   directory: ExpertDirectory | undefined,
   id: string,
   sessionRole?: Role,
-  missing = false
+  missing = false,
+  designAvailable = false
 ) {
-  const listed = directory?.roles.get(id)
+  const option = (role: Role) => role.id === designId && !designAvailable ? { ...role, disabled: true } : role
+  const entry = directory?.roles.get(id)
+  const listed = entry && option(entry)
   const active = !id
     ? general
     : sessionRole?.id === id
@@ -99,11 +117,13 @@ export function expertView(
       : listed
   const name = active?.name ?? (id === designId ? "设计专家" : id)
   return {
-    roles: [...(directory?.roles.values() ?? [])],
+    id,
+    get roles() { return [...(directory?.roles.values() ?? [])].map(option) },
     name,
     image: active?.image,
     missingKnowledge: !!(missing || listed?.missingKnowledge || active?.missingKnowledge),
     deleted: !!id && id !== designId && !!directory?.complete && !directory.present.has(id),
+    unavailable: !!id && !listed && !!directory?.complete && directory.present.has(id),
     listed,
     error: directory?.error,
   }
@@ -127,13 +147,21 @@ export function expertFailure(message: string) {
   if (["expert_unavailable", "expert_skill_unavailable", "expert_rule_unavailable"].includes(message))
     return { message: "专家或关联资源不可用，请核对专家设置。", section: "experts" as const }
 }
-export function orderedExperts(roles: Role[], selected: string, query: string) {
+const expertIssues = {
+  desktop: "请在桌面客户端使用设计专家", skill: "关联技能不可用", rule: "关联规则不可用",
+  authorization: "关联连接器需要授权", resources: "专家关联资源不可用", version: "专家版本未确认，请刷新目录",
+}
+const expertNames = new Intl.Collator("zh-CN-u-co-pinyin", { numeric: true, sensitivity: "base" })
+export type ExpertOrder = { pinned: Role[]; language: string }
+export function orderedExperts(roles: Role[], selected: string, query: string, order?: ExpertOrder) {
   const words = query.normalize("NFKC").trim().toLocaleLowerCase().split(/\s+/u)
   const matches = (role: Role) =>
     words.every((word) => role.search.normalize("NFKC").toLocaleLowerCase().includes(word))
-  const pinned = [general, ...roles.filter((r) => r.id === designId)].filter(matches)
+  const pinned = (order?.pinned ?? [general, ...roles.filter((r) => r.id === designId)]).filter(matches)
+  const names = order && order.language !== "zh-CN" ? new Intl.Collator(order.language, { numeric: true, sensitivity: "base" }) : expertNames
   const others = roles
     .filter((r) => r.id !== designId && matches(r))
-    .sort((a, b) => Number(b.id === selected) - Number(a.id === selected))
+    .sort((a, b) => Number(b.id === selected) - Number(a.id === selected)
+      || names.compare(a.name, b.name) || a.id.localeCompare(b.id))
   return { items: [...pinned, ...others], label: !!pinned.length && !!others.length }
 }

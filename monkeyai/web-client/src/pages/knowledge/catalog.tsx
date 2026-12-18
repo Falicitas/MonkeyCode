@@ -54,7 +54,7 @@ function CachedSourceCount({ scope, owner }: {
   scope: NonNullable<ReturnType<typeof useKnowledgePage>["scope"]>
   owner: Owner
 }) {
-  const read = () => scope.count(owner)
+  const read = () => scope.count(owner) ?? scope.settingsPreview(owner)?.total
   return <SourceCount total={useSyncExternalStore(scope.subscribeCounts, read, read)} />
 }
 
@@ -202,7 +202,8 @@ export function KnowledgeManager({
   // 输入期间切换来源只更新选项，等关键词提交后再请求，避免用上一个词读取新分类。
   const paused = Boolean(opened || application || creating || sharing || searching)
   const { scope, value, error, refresh, needsAuth, loading, readOnly } = useKnowledgePage(client, userId, owner, query, page, paused)
-  const stale = Boolean(value && error)
+  const preview = !value && !paused && !query && page === 1 ? scope?.settingsPreview(owner) : undefined
+  const stale = Boolean((value || preview) && error)
   useEffect(() => {
     if (paused || loading || error) return
     if (!value?.knowledge_bases.some((book) => activeLearningJobs(book) > 0)) return
@@ -269,7 +270,7 @@ export function KnowledgeManager({
         >
           <HugeiconsIcon icon={RefreshIcon} size={16} aria-hidden="true" className={loading ? "motion-safe:animate-spin" : undefined} />
         </Button>
-        <Button disabled={!value || readOnly || !policy.canWrite} onClick={() => create(true)}>
+        <Button size="sm" disabled={!value || readOnly || !policy.canWrite} onClick={() => create(true)}>
           <HugeiconsIcon icon={PlusSignIcon} size={16} aria-hidden="true" />
           新建知识库
         </Button>
@@ -291,11 +292,11 @@ export function KnowledgeManager({
             className="min-h-9 max-w-full group-data-horizontal/tabs:h-auto"
           >
             {(Object.keys(owners) as Owner[]).map((key) => (
-              <TabsTrigger key={key} value={key} className="flex-auto gap-1 px-2.5 text-xs">
+              <TabsTrigger key={key} value={key} className="min-w-0 flex-auto gap-1 px-2.5">
                 {owners[key]}
                 <span className="w-[4ch] shrink-0 text-center text-xs tabular-nums text-muted-foreground">
                   {!searching && (key === owner
-                    ? !error && <SourceCount total={value?.total_count} matches={!!query} />
+                    ? !error && <SourceCount total={value?.total_count ?? preview?.total} matches={!!query} />
                     : !query && scope && <CachedSourceCount scope={scope} owner={key} />)}
                 </span>
               </TabsTrigger>
@@ -336,20 +337,24 @@ export function KnowledgeManager({
         >
           {notice && <p role="status" className="[overflow-wrap:anywhere]">{notice}</p>}
           {!searching && stale && <RefreshFailure loading={loading} retry={refresh} />}
-          {searching || (!value && !error) || (value && page > pages) ? (
-            <div className="kb-books grid gap-3" role="status">
-              <span className="sr-only">正在加载知识库…</span>
-              {Array.from({ length: 4 }, (_, index) => (
+          {searching || preview || (!value && !error) || (value && page > pages) ? (
+            <div className="kb-books grid gap-3">
+              {!stale && <span role="status" className={preview ? "col-span-full text-xs text-muted-foreground" : "sr-only"}>
+                {preview ? "正在更新知识库列表…" : "正在加载知识库…"}
+              </span>}
+              {(preview?.names ?? Array<null>(4).fill(null)).map((name, index) => (
                 <div
                   key={index}
-                  aria-hidden="true"
+                  aria-hidden={!name}
                   className="kb-book-frame min-w-0 rounded-xl border bg-card p-4"
                 >
-                  <div className="kb-book-body grid gap-3 motion-safe:animate-pulse">
+                  <div className={name || stale ? "kb-book-body grid gap-3" : "kb-book-body grid gap-3 motion-safe:animate-pulse"}>
                     <div className="flex items-center gap-3">
-                      <div className="size-10 shrink-0 rounded-lg bg-muted" />
-                      <div className="grid flex-1 gap-2">
-                        <div className="h-4 w-3/5 rounded bg-muted" />
+                      <div className="kb-book-icon grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                        {name && <HugeiconsIcon icon={LibraryIcon} size={22} aria-hidden="true" />}
+                      </div>
+                      <div className="grid min-w-0 flex-1 gap-2">
+                        {name ? <span className="truncate text-sm font-medium">{name}</span> : <div className="h-4 w-3/5 rounded bg-muted" />}
                         <div className="h-2.5 w-1/3 rounded bg-muted" />
                       </div>
                     </div>
@@ -370,8 +375,8 @@ export function KnowledgeManager({
                 <HugeiconsIcon icon={query ? Search01Icon : LibraryIcon} size={26} strokeWidth={1.5} aria-hidden="true" />
               </span>
               <div role="status" className="grid max-w-xs gap-2">
-                <h3 className="text-[15px] font-medium">{empty.title}</h3>
-                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                <h3 className="text-sm font-medium">{empty.title}</h3>
+                <p className="text-xs text-muted-foreground">
                   {!query && !policy.canWrite && (owner === "all" || owner === "mine")
                     ? "可以查看团队或他人共享给你的知识库。"
                     : empty.hint}
@@ -438,7 +443,7 @@ export function KnowledgeManager({
                           </span>
                           <span className="min-w-0 flex-1">
                             <strong
-                              className="block truncate text-base font-semibold"
+                              className="block truncate text-sm font-medium"
                               title={book.name}
                             >
                               {book.name}
@@ -465,7 +470,7 @@ export function KnowledgeManager({
                         </span>
                         <span className="flex w-full min-w-0 flex-col gap-1.5 text-muted-foreground empty:hidden">
                           {book.description?.trim() && (
-                            <span className="kb-book-description line-clamp-2 [overflow-wrap:anywhere]">
+                            <span className="kb-book-description line-clamp-2 text-xs [overflow-wrap:anywhere]">
                               {book.description}
                             </span>
                           )}

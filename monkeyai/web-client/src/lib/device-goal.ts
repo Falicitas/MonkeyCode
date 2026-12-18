@@ -1,4 +1,5 @@
 import type { DeviceChannel } from "./device-connection"
+import { deviceSkillLibrary } from "./device-skill-library.ts"
 
 const statuses = ["active", "paused", "blocked", "usage_limited", "budget_limited", "complete"] as const
 export type SessionGoal = {
@@ -100,37 +101,22 @@ export function parseGoalBudget(text: string) {
   return /^\d+$/.test(digits) && Number.isSafeInteger(value) && value > 0 ? value : undefined
 }
 
-function budgetOf(view: unknown) {
-  const budget = record(view) && record(view.goals) ? view.goals.default_token_budget : undefined
-  if (budget === null || (count(budget) && budget > 0)) return budget
-  throw new Error("goal_settings_unavailable")
-}
-
-const budgetCache = new WeakMap<DeviceChannel, { value?: number | null; pending?: Promise<unknown> }>()
-
 export async function readGoalBudget(channel: DeviceChannel, signal: AbortSignal, minimum = 0) {
-  // 与技能目录共用设备配置视图，普通读取不触发资源同步。
-  const entry: { value?: number | null; pending?: Promise<unknown> } = budgetCache.get(channel) ?? {}
-  budgetCache.set(channel, entry)
-  const view = entry.value !== undefined && !minimum
-    ? { goals: { default_token_budget: entry.value }, viewRevision: 0 }
-    : await (entry.pending ??= channel.skillConfig!(false, signal).then(value => {
-      const parsed = budgetOf(value)
-      entry.value = parsed
-      entry.pending = undefined
-      return value
-    }, error => { entry.pending = undefined; throw error }))
-  if (minimum && (!record(view) || !count(view.viewRevision) || view.viewRevision < minimum)) throw new Error("goal_settings_unavailable")
-  const result = budgetOf(view)
-  if (!minimum) entry.value = result
-  return result
+  signal.throwIfAborted()
+  const view = await deviceSkillLibrary(channel).readSettings(minimum).catch(() => undefined)
+  signal.throwIfAborted()
+  if (view?.budget === undefined) throw new Error("goal_settings_unavailable")
+  return view.budget
 }
 
 export async function saveGoalBudget(channel: DeviceChannel, value: number | null, signal: AbortSignal) {
-  if (!channel.canWrite || !channel.skillConfig || signal.aborted || (value !== null && (!count(value) || !value))) throw new Error("invalid_limits")
+  if (!channel.canWrite || !channel.skillConfig || channel.connectionSignal?.aborted || signal.aborted || (value !== null && (!count(value) || !value))) throw new Error("invalid_limits")
   const reply = await channel.request("_monkeyai/config/goals/set", { default_token_budget: value })
   const ref = record(reply) && record(reply._meta) && reply._meta.configRead
-  const saved = record(ref) && count(ref.viewRevision) ? await readGoalBudget(channel, signal, ref.viewRevision) : budgetOf(reply)
+  if (!(record(ref) && count(ref.viewRevision)) && !(record(reply) && record(reply.goals))) throw new Error("goal_settings_unavailable")
+  const { budget: saved } = await deviceSkillLibrary(channel).confirmSettings(reply)
+  signal.throwIfAborted()
+  if (saved === undefined) throw new Error("goal_settings_unavailable")
   if (value !== null && saved !== value) throw new Error("设备未确认本次预算，请核对当前设置。")
   return saved
 }

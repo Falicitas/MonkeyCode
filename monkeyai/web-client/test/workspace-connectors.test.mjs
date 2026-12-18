@@ -283,6 +283,24 @@ test("只修改设备新会话的单项偏好，先确认账号再启用，关�
   ])
 })
 
+test("完整回执不再拉配置，引用回执必须读到对应版本，失败后不重放开关", async () => {
+  const service = { id: "s", name: "日历", authorization_mode: "none" }
+  const row = { service, ...presentation(service, "u1") }
+  const config = { viewRevision: 7, resourcePreferences: { enabled: { "mcp/server/s": true }, connector_bindings: {} } }
+  let receipt = config, reads = 0, writes = 0
+  const device = {
+    canWrite: true,
+    request: async () => { writes++; return receipt },
+    skillConfig: async () => { reads++; return config },
+  }
+  assert.equal((await changeConnectorDefault(device, row, true, signal)).enabled.has("s"), true)
+  assert.equal(reads, 0)
+  receipt = { _meta: { configRead: { viewRevision: 8 } } }
+  await assert.rejects(changeConnectorDefault(device, row, true, signal), /最新/)
+  assert.equal(reads, 1)
+  assert.equal(writes, 2)
+})
+
 test("确认默认启用前核对授权进度和网关，不能自动替换已失效的绑定", async () => {
   const oauth = { ...readyService, authorization_method: "oauth" }
   const device = {
@@ -789,6 +807,49 @@ const personalReceipt = {
 }
 const firstCredential = { user: "u1", headers: { Authorization: "test-only" } }
 
+test("新建默认校验证书，显式跳过时须先核对 TLS 回执再写首份凭证", async (t) => {
+  const writes = []
+  let receipt = personalReceipt
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    writes.push([url, JSON.parse(init.body)])
+    return Response.json(url.endsWith("/credentials") ? { id: "account1" } : receipt)
+  })
+  await client.create(definition({ skip_tls_verify: "false" }), "http_header", signal)
+  assert.equal("skip_tls_verify" in writes[0][1], false)
+  const create = () => client.create(definition({ skip_tls_verify: "true" }), "http_header", signal, firstCredential)
+  for (const value of [undefined, false, "true"]) {
+    receipt = { ...personalReceipt, skip_tls_verify: value }
+    await assert.rejects(create(), (e) => e instanceof ConnectorRefreshRequired && /TLS/.test(e.message))
+  }
+  receipt = { ...personalReceipt, approval_id: "review" }
+  assert.deepEqual(await create(), { id: "new1", pending: true })
+  assert.equal(writes.length, 5)
+  assert.ok(writes.slice(1).every(([url, body]) => url === "/api/v1/connectors" && body.skip_tls_verify === true))
+  receipt = { ...personalReceipt, skip_tls_verify: true }
+  assert.equal((await create()).credential, "saved")
+  assert.equal(writes.length, 7)
+  assert.equal(writes[6][0], "/api/v1/connectors/new1/credentials")
+})
+
+test("编辑回填 TLS 开关，未改时省略字段，恢复证书校验须确认 false 回执", async (t) => {
+  const writes = []
+  let tls = true
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    if (init.method === "PUT") writes.push(JSON.parse(init.body))
+    return Response.json({ ...personalReceipt, name: "日历", skip_tls_verify: tls }, { headers: { ETag: '"1"' } })
+  })
+  const before = await client.readForEdit("new1", "u1", signal)
+  assert.equal(before.skipTlsVerify, true)
+  const update = (value) => client.update(before, definition({ skip_tls_verify: value }), "http_header", signal)
+  await update("true")
+  assert.equal("skip_tls_verify" in writes[0], false)
+  await assert.rejects(update("false"), ConnectorRefreshRequired)
+  assert.equal(writes.length, 2)
+  assert.equal(writes[1].skip_tls_verify, false)
+  tls = false
+  assert.deepEqual(await update("false"), { pending: false })
+})
+
 test("同屏创建时公开定义不含请求头，个人凭证只写入回执指定的新服务", async (t) => {
   const calls = []
   t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -880,6 +941,22 @@ test("编辑本人连接器只更新定义，使用原版本，不写入请求�
   ])
 })
 
+test("代理压缩弱化连接器 ETag 时，按正文核对版本并用原始强版本保存，冲突不重试", async (t) => {
+  const writes = []
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    if (init.method === "GET") return Response.json({ ...personalReceipt, name: "旧名", revision: 12 }, {
+      headers: { ETag: 'W/"12"', "Content-Encoding": "gzip" },
+    })
+    writes.push([init.method, init.headers.get("If-Match")])
+    return new Response(null, { status: 412 })
+  })
+  const before = await client.readForEdit("new1", "u1", signal)
+  assert.equal(before.name, "旧名")
+  assert.equal(before.etag, '"12"')
+  await assert.rejects(client.update(before, definition(), "http_header", signal), ConnectorRefreshRequired)
+  assert.deepEqual(writes, [["PUT", '"12"']])
+})
+
 test("个人编辑拒绝服务编号、归属、版本不符和没有审核单的草稿", async (t) => {
   let item, etag
   t.mock.method(globalThis, "fetch", async () => Response.json(item, { headers: etag ? { ETag: etag } : {} }))
@@ -889,6 +966,11 @@ test("个人编辑拒绝服务编号、归属、版本不符和没有审核单�
     [{ user: { id: "other" } }, '"1"'],
     [{}, null],
     [{}, 'W/"1"'],
+    [{ revision: "1" }, 'W/"1"'],
+    [{ revision: 2 }, 'W/"1"'],
+    [{ revision: 1, user: { id: "other" } }, 'W/"1"'],
+    [{ revision: 1 }, 'W/"01"'],
+    [{ revision: 9007199254740992 }, 'W/"9007199254740992"'],
     [{ revision: 2 }, '"1"'],
     [{ has_effective_content: false, review_status: "pending", draft: { name: "未生效" } }, null],
   ]) {

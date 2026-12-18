@@ -7,7 +7,6 @@ export const activityLabels = {
   running: "任务执行中",
   awaitingApproval: "等待你的授权",
   awaitingInput: "等待你的回答",
-  configuring: "正在应用设置…",
   compacting: "正在压缩上下文…",
   interrupted: "本轮已中断",
   error: "执行出错",
@@ -23,7 +22,6 @@ export function composerActivity(state: {
   status?: string
   goal?: SessionGoal
   compacting: boolean
-  configuring: boolean
 }): keyof typeof activityLabels | undefined {
   if (state.awaiting) return state.awaiting === "permission" ? "awaitingApproval" : "awaitingInput"
   if (state.dispatch) return state.dispatch.preparing ? "preparing" : undefined
@@ -36,21 +34,26 @@ export function composerActivity(state: {
     if (goal?.is_current && goal.status === "active" && goal.phase === "runnable" && !goal.current_execution_id) return
     return "interrupted"
   }
-  if (state.configuring) return "configuring"
 }
 
-export const inputStageLabels = {
-  session: "正在启动引擎，并装入技能和规则…",
-  skill: "正在等待技能就绪…",
-  files: "正在核对附件…",
-  resources: "正在装入技能和规则…",
+export type InputStage = "session" | "skill" | "files" | "resources"
+
+export type SessionTask = {
+  id: string
+  type: "agent" | "process"
+  status: "running" | "completed" | "error" | "stopped"
+  subject: string
+  command?: string
+  sessionId?: string
+  background: boolean
+  ready: boolean
+  startedAt?: number
+  finishedAt?: number
+  exitCode?: number
 }
-export type InputStage = keyof typeof inputStageLabels
 
-export type RunningTask = { id: string; type: "agent" | "process"; subject: string }
-
-type TaskSummary = { agentsRunning: boolean; processesRunning?: boolean }
-export type ComposerTasks = { plan: PlanStep[]; runningTasks?: RunningTask[]; taskSummary?: TaskSummary; taskStatus?: string }
+type TaskSummary = { agentsRunning: boolean; processesRunning?: boolean; settled?: boolean }
+export type ComposerTasks = { plan: PlanStep[]; tasks?: SessionTask[]; runningTasks?: SessionTask[]; taskSummary?: TaskSummary; taskStatus?: string }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value)
 const sequence = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : -1
 
@@ -63,10 +66,33 @@ export function planSteps(value: unknown): PlanStep[] | undefined {
   }
   return result
 }
-export function runningTasks(value: unknown): RunningTask[] | undefined {
-  if (!Array.isArray(value)) return
-  return value.flatMap((task): RunningTask[] => record(task) && task.status === "running" && (task.type === "agent" || task.type === "process") && typeof task.id === "string"
-    ? [{ id: task.id, type: task.type, subject: typeof task.subject === "string" ? task.subject : "" }] : [])
+export function sessionTask(task: unknown): SessionTask | undefined {
+  if (!record(task) || typeof task.id !== "string" || !task.id.trim() || (task.type !== "agent" && task.type !== "process")) return
+  const { status } = task
+  if (status !== "running" && status !== "completed" && status !== "error" && status !== "stopped") return
+  return {
+    id: task.id, type: task.type, status,
+    subject: typeof task.subject === "string" ? task.subject : "",
+    command: typeof task.command === "string" ? task.command : undefined,
+    sessionId: typeof task.sessionId === "string" && task.sessionId.trim() ? task.sessionId : undefined,
+    background: task.background === true, ready: task.ready === true,
+    startedAt: typeof task.startedAt === "number" && Number.isFinite(task.startedAt) ? task.startedAt : undefined,
+    finishedAt: typeof task.finishedAt === "number" && Number.isFinite(task.finishedAt) ? task.finishedAt : undefined,
+    exitCode: typeof task.exitCode === "number" && Number.isSafeInteger(task.exitCode) ? task.exitCode : undefined,
+  }
+}
+
+function taskFields(tasks?: SessionTask[]) {
+  const runningTasks = tasks?.filter(task => task.status === "running")
+  const taskSummary = runningTasks && {
+    agentsRunning: runningTasks.some(t => t.type === "agent"),
+    processesRunning: runningTasks.some(t => t.type === "process"),
+  }
+  return { tasks, runningTasks, taskSummary }
+}
+
+export function taskSnapshot(value: unknown) {
+  return taskFields(Array.isArray(value) ? value.map(sessionTask).filter(t => t !== undefined) : undefined)
 }
 
 // 计划和子任务可在不同通知中更新，分别按版本合并，不能用旧历史覆盖较新的推送。
@@ -82,10 +108,16 @@ export function composerTaskFeed() {
       if (seq >= tasksSeq) {
         const sameRevision = seq === tasksSeq
         tasksSeq = seq
-        value = { ...value, runningTasks: page.runningTasks, taskSummary: page.taskSummary ?? (page.runningTasks ? {
-          agentsRunning: page.runningTasks.some(t => t.type === "agent"), processesRunning: page.runningTasks.some(t => t.type === "process"),
-        } : sameRevision ? value.taskSummary : undefined) }
+        value = { ...value, tasks: page.tasks, runningTasks: page.runningTasks,
+          taskSummary: page.taskSummary ?? (sameRevision ? value.taskSummary : undefined) }
       }
+      return value
+    },
+    // 任务操作不带 eventSeq，只能更新发请求时的原记录，不能覆盖新快照或推送。
+    receipt(original: SessionTask, next: SessionTask) {
+      if (!value.tasks?.includes(original) || original.id !== next.id || original.type !== next.type ||
+        original.status !== "running" || (next.status === original.status && next.ready === original.ready)) return
+      value = { ...value, ...taskFields(value.tasks.map(task => task === original ? next : task)) }
       return value
     },
     notice(method: string, params: Record<string, unknown>): ComposerTasks | undefined {
@@ -102,15 +134,14 @@ export function composerTaskFeed() {
       const plan = planSteps(planOnly ? update?.entries : state?.plan)
       if (plan && seq >= planSeq) { planSeq = seq; value = { ...value, plan } }
       if (state && seq >= tasksSeq) {
-        const tasks = runningTasks(state.tasks)
+        const fields = taskSnapshot(state.tasks)
         const raw = params.taskSummary
         const summary = record(raw) && typeof raw.agentsRunning === "boolean" ? { agentsRunning: raw.agentsRunning,
+          settled: raw.settled === true,
           ...(typeof raw.processesRunning === "boolean" ? { processesRunning: raw.processesRunning } : {}) } : undefined
-        if (tasks || summary || (Array.isArray(params.stateDeferred) && params.stateDeferred.includes("tasks"))) {
+        if (fields.tasks || summary || (Array.isArray(params.stateDeferred) && params.stateDeferred.includes("tasks"))) {
           tasksSeq = seq
-          value = { ...value, runningTasks: tasks, taskSummary: summary ?? (tasks ? {
-            agentsRunning: tasks.some(t => t.type === "agent"), processesRunning: tasks.some(t => t.type === "process"),
-          } : value.taskSummary) }
+          value = { ...value, ...fields, taskSummary: summary ?? fields.taskSummary ?? value.taskSummary }
         }
       }
       return value !== before ? value : undefined
@@ -118,7 +149,7 @@ export function composerTaskFeed() {
   }
 }
 
-export function backgroundActivity(tasks?: RunningTask[], summary?: { agentsRunning?: boolean; processesRunning?: boolean }) {
+export function backgroundActivity(tasks?: SessionTask[], summary?: { agentsRunning?: boolean; processesRunning?: boolean }) {
   const agents = tasks?.filter(task => task.type === "agent").length ?? 0
   const processes = (tasks?.length ?? 0) - agents
   const hasAgents = summary?.agentsRunning ?? !!agents

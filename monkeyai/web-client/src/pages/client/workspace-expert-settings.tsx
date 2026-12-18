@@ -17,7 +17,7 @@ import {
 } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { Badge, badgeVariants } from "@/components/ui/badge"
-import { Card } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogTitle, DialogHeader, DialogDescription } from "@/components/ui/dialog"
 import {
@@ -40,9 +40,11 @@ import {
   groupExperts,
   groups,
   issueText,
+  matches,
   title,
   WorkspaceAuthError,
   type CatalogItem,
+  type ExpertClient,
   type Source,
 } from "@/lib/workspace-experts"
 import { cn } from "@/lib/utils"
@@ -95,24 +97,63 @@ export function Review({ item }: { item: CatalogItem }) {
     </Popover>
   )
 }
-function TagFilter({
-  items,
-  selected,
-  change,
-}: {
+type TagProps = {
+  client: ExpertClient
   items: CatalogItem[]
+  keyword: string
+  hidden: boolean
   selected: string[]
   change: (ids: string[]) => void
-}) {
+}
+function ExpertTags({ client, items, keyword, hidden, selected, change }: TagProps) {
+  const catalog = useExpertRead(client.tags)
   const [query, set] = useState("")
-  const tags = new Map<string, { id: string; name: string; count: number }>()
-  for (const item of items)
-    if (item.ownership_type === "system")
-      for (const tag of item.tags?.length ? item.tags : [{ id: "untagged", name: "无标签" }])
-        tags.set(tag.id, { ...tag, count: (tags.get(tag.id)?.count ?? 0) + 1 })
-  const shown = [...tags.values()].filter((t) => t.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const [limit, show] = useState(30)
+  const scroll = useRef<HTMLDivElement>(null)
+  const counts = useMemo(() => {
+    const result = new Map([["untagged", 0]])
+    for (const item of items) {
+      if (item.ownership_type !== "system") continue
+      // 先按关键词统计，后按选中标签过滤。零匹配的已有标签仍可见。
+      const count = matches(item, keyword, hidden) ? 1 : 0
+      for (const { id } of item.tags?.length ? item.tags : [{ id: "untagged" }])
+        result.set(id, (result.get(id) ?? 0) + count)
+    }
+    return result
+  }, [items, keyword, hidden])
+  const shown = [{ id: "untagged", name: "未标记" }, ...(catalog.value ?? [])].filter(
+    (tag) => counts.has(tag.id) && tag.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+  )
+  return <>
+    <Input type="search" aria-label="搜索标签" placeholder="搜索标签" value={query} onChange={e => {
+      set(e.target.value)
+      show(30)
+      if (scroll.current) scroll.current.scrollTop = 0
+    }} />
+    <div ref={scroll} className="-me-3 min-h-0 max-h-64 space-y-1 overflow-y-auto overscroll-contain pe-3 [scrollbar-gutter:stable]"
+      onScroll={e => {
+        const node = e.currentTarget
+        if (node.scrollHeight - node.scrollTop - node.clientHeight <= 48 && limit < shown.length) show(limit + 30)
+      }}>
+      {!catalog.value ? <LoadState {...catalog} /> : !shown.length ? (
+        <p role="status" className="py-3 text-sm text-muted-foreground">没有匹配的标签</p>
+      ) : shown.slice(0, limit).map(tag => (
+        <label key={tag.id} className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-1 py-1.5 hover:bg-accent">
+          <Checkbox checked={selected.includes(tag.id)} onCheckedChange={checked =>
+            change(checked ? [...selected, tag.id] : selected.filter(id => id !== tag.id))
+          } />
+          <span className="min-w-0 flex-1 truncate" title={tag.name}>{tag.name}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{counts.get(tag.id)}</span>
+        </label>
+      ))}
+    </div>
+    {!!selected.length && <Button size="sm" variant="ghost" onClick={() => change([])}>清除筛选</Button>}
+  </>
+}
+function TagFilter(props: TagProps) {
+  const active = props.selected.length > 0
   return (
-    <Popover onOpenChange={() => set("")}>
+    <Popover>
       <PopoverTrigger
         render={
           <Button
@@ -120,38 +161,16 @@ function TagFilter({
             variant="ghost"
             title="筛选专家"
             aria-label="筛选专家"
-            className={cn("text-muted-foreground", selected.length && "bg-muted text-foreground")}
+            className={cn("relative text-muted-foreground", active && "bg-muted text-foreground")}
           />
         }
       >
         <HugeiconsIcon icon={FilterHorizontalIcon} size={16} />
+        {active && <span className="absolute end-1 top-1 size-1.5 rounded-full bg-primary" />}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 max-w-[calc(100vw-2rem)] gap-3">
-        <div className="flex items-center justify-between">
-          <PopoverTitle>标签</PopoverTitle>
-          <Button size="xs" variant="ghost" disabled={!selected.length} onClick={() => change([])}>
-            重置
-          </Button>
-        </div>
-        {tags.size > 8 && <ExpertSearch query={query} change={set} label="搜索标签" />}
-        <div className="max-h-[min(45dvh,20rem)] overflow-auto overscroll-contain">
-          {shown.map((tag) => (
-            <label
-              key={tag.id}
-              className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1 hover:bg-muted"
-            >
-              <Checkbox
-                checked={selected.includes(tag.id)}
-                onCheckedChange={(checked) =>
-                  change(checked ? [...selected, tag.id] : selected.filter((id) => id !== tag.id))
-                }
-              />
-              <span className="min-w-0 flex-1 truncate">{tag.name}</span>
-              <span className="text-xs text-muted-foreground">{tag.count}</span>
-            </label>
-          ))}
-          {!shown.length && <p className="text-sm text-muted-foreground">没有匹配的标签</p>}
-        </div>
+      <PopoverContent align="end" data-workspace-settings="" className="max-h-[min(80dvh,var(--available-height))] w-72 max-w-[calc(100vw-2rem)] gap-3 rounded-2xl p-3">
+        <PopoverTitle className="sr-only">筛选专家标签</PopoverTitle>
+        <ExpertTags {...props} />
       </PopoverContent>
     </Popover>
   )
@@ -191,6 +210,7 @@ function Directory({ user }: { user: string }) {
     () => groupExperts(catalog.value ?? [], user, keyword, tags, hidden),
     [catalog.value, user, keyword, tags, hidden]
   )
+  const teamTotal = !keyword.trim() && tags.length ? catalog.value?.filter(item => category(item, user) === "team").length : undefined
   useEffect(() => {
     if (!catalog.value || navigated.current === keyword) return
     navigated.current = keyword
@@ -244,16 +264,16 @@ function Directory({ user }: { user: string }) {
     open({ item, action })
   }
   return (
-    <div className="min-w-0 space-y-6 [container-type:inline-size]">
+    <div className="expert-directory min-w-0 space-y-6 [container-type:inline-size]" data-layout={list ? "list" : "cards"}>
       <header className="flex flex-wrap items-center gap-2">
-        <h2 className="text-xl font-semibold tracking-tight">专家库</h2>
+        <h2 className="text-2xl font-semibold">专家</h2>
         <Popover>
           <PopoverTrigger
             render={
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label="专家库使用说明"
+                aria-label="专家使用说明"
                 className="text-muted-foreground"
               />
             }
@@ -344,11 +364,11 @@ function Directory({ user }: { user: string }) {
                   key={s}
                   value={s}
                   aria-label={groups[s]}
-                  className="min-w-0 flex-auto gap-1.5 px-2.5 text-xs [@container(max-width:400px)]:h-auto [@container(max-width:400px)]:whitespace-normal [@container(max-width:400px)]:px-1"
+                  className="min-w-0 flex-auto gap-1.5 px-2.5 [@container(max-width:400px)]:h-auto [@container(max-width:400px)]:whitespace-normal [@container(max-width:400px)]:px-1"
                 >
                   {groups[s]}
-                  <span aria-hidden="true" className="text-[11px] tabular-nums text-muted-foreground">
-                    {rows[s].length}
+                  <span aria-hidden="true" className="text-xs tabular-nums text-muted-foreground">
+                    {s === "team" ? teamTotal ?? rows[s].length : rows[s].length}
                   </span>
                 </TabsTrigger>
               ))}
@@ -359,19 +379,19 @@ function Directory({ user }: { user: string }) {
                 query={query}
                 change={search}
                 compose={compose}
-                className="w-[190px] [@container(max-width:640px)]:w-auto [@container(max-width:640px)]:flex-1"
+                className="expert-search w-[190px] [@container(max-width:640px)]:w-auto [@container(max-width:640px)]:flex-1"
               />
-              {source === "team" && <TagFilter items={catalog.value} selected={tags} change={filter} />}
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
-                aria-label={list ? "切换到卡片视图" : "切换到列表视图"}
-                title={list ? "切换到卡片视图" : "切换到列表视图"}
-                onClick={() => layout(!list)}
-              >
-                <HugeiconsIcon icon={list ? Menu01Icon : GridViewIcon} size={16} />
-              </Button>
+              {source === "team" && <TagFilter client={client} items={catalog.value} keyword={keyword} hidden={hidden} selected={tags} change={filter} />}
+              <div role="group" aria-label="专家显示方式" className="flex shrink-0 gap-0.5 border-s ps-2">
+                {[true, false].map(isList => {
+                  const label = isList ? "列表视图" : "卡片视图"
+                  return <Button key={label} variant="ghost" size="icon-sm" aria-pressed={list === isList}
+                    className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+                    aria-label={label} title={label} onClick={() => layout(isList)}>
+                    <HugeiconsIcon icon={isList ? Menu01Icon : GridViewIcon} size={16} aria-hidden="true" />
+                  </Button>
+                })}
+              </div>
             </div>
           </div>
           {filtered && (
@@ -395,7 +415,7 @@ function Directory({ user }: { user: string }) {
                 (!rows[s].length ? (
                   <Empty>
                     <EmptyHeader>
-                      <EmptyTitle>
+                      <EmptyTitle className="text-sm font-normal tracking-normal text-muted-foreground">
                         {filtered
                           ? "没有匹配的专家"
                           : s === "team"
@@ -432,17 +452,9 @@ function Directory({ user }: { user: string }) {
                           .filter(Boolean)
                           .join("、")
                         return (
-                          <li key={row.id} className="min-w-0">
-                            <Card
-                              className={cn(
-                                "grid h-full min-w-0 grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-2.5 bg-transparent shadow-none ring-0 transition-colors motion-reduce:transition-none",
-                                list
-                                  ? "gap-y-1 rounded-none border-b px-1 py-3.5 hover:rounded-[10px] hover:bg-muted focus-within:bg-muted"
-                                  : "gap-y-2.5 rounded-[14px] border border-border/70 p-4 hover:border-border focus-within:border-border"
-                              )}
-                            >
+                          <li key={row.id} className="expert-entry min-w-0 transition-colors motion-reduce:transition-none">
                               <ExpertAvatar client={client} id={row.id} path={row.avatar_path} />
-                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5 self-center">
                                 <h3 className="min-w-0">
                                   <Button
                                     variant="link"
@@ -452,17 +464,14 @@ function Directory({ user }: { user: string }) {
                                     onClick={(e) =>
                                       choose(e.currentTarget, mine && canWrite ? "edit" : "view", row)
                                     }
-                                    className={cn(
-                                      "h-auto max-w-full justify-start whitespace-normal p-0 text-start text-foreground hover:no-underline",
-                                      list ? "text-sm" : "text-base"
-                                    )}
+                                    className="expert-title h-auto max-w-full justify-start whitespace-normal p-0 text-start text-foreground hover:no-underline"
                                   >
                                     <span className="line-clamp-2 [overflow-wrap:anywhere]">{name}</span>
                                   </Button>
                                 </h3>
                                 {mine && <Review item={row} />}
                               </div>
-                              <div className="flex items-center gap-1">
+                              <div className="expert-actions flex items-center gap-1">
                                 {mine && (
                                   <>
                                     <Button
@@ -518,11 +527,9 @@ function Directory({ user }: { user: string }) {
                                   </>
                                 )}
                               </div>
-                              <div
-                                className={cn("col-span-full min-w-0 space-y-2 self-start", list && "col-start-2")}
-                              >
+                              <div className="expert-content flex min-w-0 flex-col gap-1.5">
                                 {description(row) && (
-                                  <p className="line-clamp-2 break-words text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]">
+                                  <p className="line-clamp-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">
                                     {description(row)}
                                   </p>
                                 )}
@@ -546,35 +553,30 @@ function Directory({ user }: { user: string }) {
                                       </Badge>
                                     ))}
                                   {s === "team" &&
-                                    row.tags?.map((t) => (
+                                    row.tags?.slice(0, 3).map((t) => (
                                       <button
                                         type="button"
-                                        className={cn(
-                                          badgeVariants({ variant: "secondary" }),
-                                          "max-w-full cursor-pointer hover:bg-accent"
-                                        )}
+                                        className="expert-tag max-w-full truncate rounded-full px-2 text-xs text-muted-foreground focus-visible:outline-ring"
                                         key={t.id}
+                                        title={t.name}
                                         onClick={() => filter([t.id])}
                                       >
                                         <span className="truncate">{t.name}</span>
                                       </button>
                                     ))}
+                                  {s === "team" && row.tags && row.tags.length > 3 && (
+                                    <span className="text-xs text-muted-foreground" title={row.tags.slice(3).map(t => t.name).join("、")}>+{row.tags.length - 3}</span>
+                                  )}
                                 </div>
                               </div>
                               {(owner || (mine && shared)) && (
-                                <div
-                                  className={cn(
-                                    "col-span-full flex min-w-0 items-center justify-between gap-2 self-end text-xs text-muted-foreground",
-                                    list && "col-start-2"
-                                  )}
-                                >
+                                <div className="expert-meta flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                                   <span title={owner} className="truncate">
                                     {owner}
                                   </span>
-                                  {mine && shared && <span className="shrink-0">已共享给 {shared}</span>}
+                                  {mine && shared && <span>已共享给 {shared}</span>}
                                 </div>
                               )}
-                            </Card>
                           </li>
                         )
                       })}

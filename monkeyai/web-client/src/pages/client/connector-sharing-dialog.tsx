@@ -440,11 +440,18 @@ export function ConnectorSharingDialog({
             共享“<bdi>{title}</bdi>”
           </DialogTitle>
           <DialogDescription>
-            {kind === "rule"
-              ? "接收者可以使用这条规则，不能编辑或转共享。"
-              : kind === "expert"
-                ? "接收者可以使用专家，不能编辑或转共享。需要认证的连接器仍须自行授权。"
-                : "接收者只能使用，不能编辑或转共享。需要认证时，接收者使用自己的凭证。"}
+            {kind === "rule" ? (
+              <>
+                接收者可以使用这条规则，不能编辑或转共享。
+                <span className="mt-2 block">
+                  共享不会自动启用规则。接收者可在规则设置或单个对话中启用。是否必选由管理员决定，不能在共享时设置。
+                </span>
+              </>
+            ) : kind === "expert" ? (
+              "接收者可以使用专家，不能编辑或转共享。需要认证的连接器仍须自行授权。"
+            ) : (
+              "接收者只能使用，不能编辑或转共享。需要认证时，接收者使用自己的凭证。"
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogClose
@@ -511,6 +518,11 @@ export function ConnectorSharingDialog({
               />
               {!!selected.length && (
                 <div className="flex flex-wrap gap-1.5" aria-label="已选对象">
+                  {kind === "rule" && (
+                    <p role="status" className="w-full text-xs text-muted-foreground">
+                      已选择 {selected.length} 个对象
+                    </p>
+                  )}
                   {selected.map((item) => (
                     <Badge
                       key={recipientKey(item)}

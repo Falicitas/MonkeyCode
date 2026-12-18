@@ -1,6 +1,8 @@
 import { useState } from "react"
+import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { deviceToolAction } from "@/lib/device-workspace"
+import { scheduleToolAction, scheduleToolIdentity } from "@/lib/schedule-tool-trace"
 import type { DevicePermission } from "@/lib/device-permissions"
 import { CopyText } from "./device-chat-message"
 
@@ -31,16 +33,17 @@ function DetailText({
   prose?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
+  const { t } = useTranslation("schedule")
   const shown = expanded
     ? value
     : value.slice(0, 16_000).split("\n").slice(0, 120).join("\n")
-  if (!value) return <p className="text-xs text-muted-foreground">空内容</p>
+  if (!value) return <p className="text-xs text-muted-foreground">{t("approval.emptyContent")}</p>
   return (
     <>
-      <pre className={prose ? "da-prose" : undefined}>{shown}</pre>
+      <pre dir="auto" className={prose ? "da-prose" : undefined}>{shown}</pre>
       {shown.length < value.length && (
-        <Button size="xs" variant="link" onClick={() => setExpanded(true)}>
-          显示完整内容
+        <Button type="button" size="xs" variant="link" className="h-auto min-h-7 max-w-full whitespace-normal" onClick={() => setExpanded(true)}>
+          {t("approval.showAll")}
         </Button>
       )}
     </>
@@ -75,15 +78,16 @@ function Section({
 }
 
 function Parameters({ value }: { value: unknown }) {
+  const { t } = useTranslation("schedule")
   if (value === undefined)
-    return <p className="text-xs text-muted-foreground">无参数</p>
+    return <p className="text-xs text-muted-foreground">{t("approval.noParameters")}</p>
   const json = JSON.stringify(value, null, 2)
   const fields = Object.entries(record(value))
   return (
     <section className="da-section">
       <div className="da-section-heading">
-        <span>参数</span>
-        <CopyText text={json} action="复制参数" />
+        <span>{t("approval.parameters")}</span>
+        <CopyText text={json} action={t("approval.copyParameters")} />
       </div>
       {fields.length ? (
         <dl className="da-input-fields">
@@ -131,7 +135,9 @@ export function DevicePermissionDetails({
 }) {
   const name = call.name || "",
     input = record(call.rawInput)
-  const action = deviceToolAction(name, input)
+  const { t, i18n } = useTranslation("schedule")
+  const action = deviceToolAction(name, input, i18n.language)
+  const legacySchedule = scheduleToolAction(name, i18n.language)
   const command = ["Bash", "PowerShell", "Cmd"].includes(name),
     agent = name === "Agent"
   const path = [input.file_path, input.notebook_path, input.path].find(
@@ -152,7 +158,7 @@ export function DevicePermissionDetails({
     ((command || agent) && description) ||
     (action
       ? action + (target ? " " + target : "")
-      : name || call.title || "工具")
+      : scheduleToolIdentity(name) || name || call.title || t("approval.executionTool"))
   const fields: [string, string][] = []
   if (command && cwd) fields.push(["工作目录", cwd])
   if (file || (search && cwd))
@@ -189,6 +195,7 @@ export function DevicePermissionDetails({
   }
   const showParameters =
     !action ||
+    (!!legacySchedule && call.rawInput != null) ||
     (!sections.length &&
       !fields.length &&
       !edits.length &&
@@ -198,33 +205,33 @@ export function DevicePermissionDetails({
     <>
       <div
         data-permission-purpose
-        className="select-text whitespace-pre-wrap break-words text-sm font-medium"
+        dir="auto" className="select-text whitespace-pre-wrap text-sm font-medium [overflow-wrap:anywhere]"
       >
         {purpose}
       </div>
       <details className="min-w-0 text-sm">
-        <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-          查看详情
+        <summary className="cursor-pointer rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-ring">
+          {t("approval.permissionDetails")}
         </summary>
         <div className="mt-3">
           <div className="da-details">
             <div className="da-heading">
-              <code title={name}>{name || "工具"}</code>
-              <span>待确认</span>
+              <code dir="auto" title={name}>{name || t("approval.executionTool")}</code>
+              <span>{t("sidebar.awaitingApproval")}</span>
             </div>
             <div className="da-body">
               <div className="da-identity">
-                <code tabIndex={0} title={name}>
-                  {name || "工具"}
+                <code tabIndex={0} dir="auto" title={name}>
+                  {name || t("approval.executionTool")}
                 </code>
-                {name && <CopyText text={name} action="复制工具名" />}
+                {name && <CopyText text={name} action={t("approval.copyName")} />}
               </div>
-              {action && description && (
+              {action && !legacySchedule && description && (
                 <p className="select-text text-muted-foreground">
                   {description}
                 </p>
               )}
-              {action && fields.length > 0 && (
+              {action && !legacySchedule && fields.length > 0 && (
                 <dl className="da-fields">
                   {fields.map(([label, value]) => (
                     <div key={label}>
@@ -240,7 +247,7 @@ export function DevicePermissionDetails({
                 </dl>
               )}
               {showParameters && <Parameters value={call.rawInput} />}
-              {action && typeof input.prompt === "string" && (
+              {action && !legacySchedule && typeof input.prompt === "string" && (
                 <Section
                   title={agent ? "任务说明" : "处理要求"}
                   value={input.prompt}

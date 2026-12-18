@@ -1,4 +1,5 @@
-import type { ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
+import { useTranslation } from "react-i18next"
 import {
   Tooltip,
   TooltipTrigger,
@@ -12,7 +13,8 @@ import {
   FlashIcon,
   ShieldPlusIcon,
 } from "@hugeicons/core-free-icons"
-import { ChevronDown, Folder, Plus } from "lucide-react"
+import { ChevronDown, Folder, FolderX, LockKeyhole, Plus, RefreshCw } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,68 +50,121 @@ export function WorkspaceControl({
   loading,
   error,
   disabled,
+  locked,
   onProject,
   onCreate,
   onPickFolder,
+  onRefresh,
 }: {
   projects: Project[]
   project: string
-  folder: string
+  folder?: string
   loading: boolean
   error: string
   disabled: boolean
+  locked?: boolean
   onProject: (v: string) => void
   onCreate?: () => void
   onPickFolder?: () => void
+  onRefresh?: () => void
 }) {
+  // 定时任务只接受设备登记的项目编号，不能把独立目录当项目保存。
+  const projectOnly = folder === undefined
+  const { t } = useTranslation("schedule")
+  const [open, setOpen] = useState(false)
+  useEffect(() => { if (disabled || locked) setOpen(false) }, [disabled, locked])
   const active = projects.find((p) => p.id === project)
-  const label = active?.name || (project ? "项目不可用" : folder.split(/[\\/]/).filter(Boolean).at(-1) || folder || "选择项目")
+  const unavailable = projectOnly && !!project && !loading && !error && (!active || active.missing)
+  const select = projectOnly ? t("projectMenu.select") : "选择项目"
+  const none = projectOnly ? t("projectMenu.none") : "不关联项目"
+  const noProject = projectOnly ? "" : "__no_project__"
+  const folderLabel = folder?.split(/[\\/]/).filter(Boolean).at(-1) || folder || "选择项目"
+  function currentLabel() {
+    if (!projectOnly) return active?.name || (project ? "项目不可用" : folderLabel)
+    if (!project) return locked ? none : select
+    if (loading) return t("projectMenu.loading")
+    if (error) return t("projectMenu.failed")
+    if (!active) return t("projectMenu.notListed")
+    return active.missing ? t("projectMenu.missing") + " · " + active.name : active.name
+  }
+  const label = currentLabel()
+  const title = active?.cwd || folder || (projectOnly && project) || select
+  if (locked) return <>
+    <span className="inline-flex min-h-[34px] min-w-0 max-w-full items-center gap-1.5 px-2 text-xs text-muted-foreground" title={title}>
+      <LockKeyhole size={14} className="shrink-0" aria-hidden="true" />
+      <bdi className={unavailable ? "truncate text-destructive" : "truncate"}>{label}</bdi>
+    </span>
+    {unavailable && onRefresh && <Button type="button" size="xs" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal"
+      disabled={disabled} onClick={onRefresh}><RefreshCw />{t("projectMenu.refresh")}</Button>}
+  </>
   return (
-    <DropdownMenu modal={false}>
+    <DropdownMenu modal={false} open={open} onOpenChange={value => setOpen(!disabled && value)}>
       <DropdownMenuTrigger
         type="button"
         className="dc-chip dc-workspace"
         disabled={disabled}
-        aria-label="选择工作区"
-        title={active?.cwd || folder || "选择项目"}
+        aria-label={!projectOnly ? "选择工作区" : !project ? select : select + ": " + label}
+        aria-busy={(projectOnly && loading) || undefined}
+        title={title}
       >
-        <Folder size={14} />
-        <span>{label}</span>
-        <ChevronDown size={12} />
+        {projectOnly && loading ? <Spinner small /> : unavailable || (projectOnly && error)
+          ? <FolderX size={14} aria-hidden="true" className="text-destructive" /> : <Folder size={14} aria-hidden="true" />}
+        <span dir="auto">{label}</span>
+        <ChevronDown size={12} aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
         side="bottom"
         sideOffset={7}
         className="dc-menu dc-project-options"
+        aria-label={projectOnly ? select : undefined}
+        data-schedule={projectOnly || undefined}
       >
-        <DropdownMenuRadioGroup value={project || (folder ? "" : "__no_project__")} onValueChange={(id) => onProject(id === "__no_project__" ? "" : id)}>
-          <DropdownMenuRadioItem value="__no_project__" closeOnClick>
-            不关联项目
+        <DropdownMenuRadioGroup value={project || (folder ? "" : noProject)} onValueChange={id => {
+          if (disabled) return
+          if (id === noProject) onProject("")
+          else if (!projectOnly || (!loading && !error && projects.some(p => p.id === id && !p.missing))) onProject(id)
+        }}>
+          <DropdownMenuRadioItem value={noProject} closeOnClick>
+            {none}
           </DropdownMenuRadioItem>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
-            <DropdownMenuLabel>项目</DropdownMenuLabel>
+            <DropdownMenuLabel>{projectOnly ? t("projectMenu.projects") : "项目"}</DropdownMenuLabel>
+            {onRefresh && <DropdownMenuItem disabled={loading || disabled} closeOnClick={false} onClick={onRefresh}>
+              <RefreshCw size={15} aria-hidden="true" />{t("projectMenu.refresh")}
+            </DropdownMenuItem>}
+            {unavailable && !active && <DropdownMenuRadioItem value={project} disabled>
+              <span className="grid min-w-0 gap-0.5">{t("projectMenu.notListed")}<bdi className="truncate text-xs">{project}</bdi></span>
+            </DropdownMenuRadioItem>}
             {projects.map((p) => (
               <DropdownMenuRadioItem
                 key={p.id}
                 value={p.id}
+                label={projectOnly ? p.name : undefined}
+                disabled={projectOnly && p.missing}
                 closeOnClick
                 title={p.cwd}
               >
-                <span className="truncate">
+                {projectOnly ? <span className="grid min-w-0 gap-0.5">
+                  <bdi className="truncate">{p.name}</bdi>
+                  {p.missing && <span className="text-xs">{t("projectMenu.missing")}</span>}
+                  {p.name !== p.cwd && <bdi dir="ltr" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{p.cwd}</bdi>}
+                </span> : <span className="truncate">
                   {p.name}
                   {p.missing && "（目录不可用）"}
-                </span>
+                </span>}
               </DropdownMenuRadioItem>
             ))}
-            {!projects.length && loading && <DropdownMenuItem disabled>正在读取项目…</DropdownMenuItem>}
-            {error && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
-            <DropdownMenuItem disabled={!onCreate} onClick={onCreate}><Plus size={15} />创建项目</DropdownMenuItem>
+            {!projects.length && loading && <DropdownMenuItem disabled><span role="status">{projectOnly ? t("projectMenu.loading") : "正在读取项目…"}</span></DropdownMenuItem>}
+            {error && <p role="alert" className="px-3 py-1 text-xs text-destructive">{projectOnly ? t("projectMenu.failed") : error}</p>}
+            <DropdownMenuItem disabled={disabled || !onCreate} onClick={onCreate}><Plus size={15} aria-hidden="true" />{projectOnly ? t("projectMenu.create") : "创建项目"}</DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={!onPickFolder} onClick={onPickFolder}><Folder size={15} />选择其他文件夹…</DropdownMenuItem>
+        {!projectOnly && <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={!onPickFolder} onClick={onPickFolder}><Folder size={15} />选择其他文件夹…</DropdownMenuItem>
+        </>}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -270,20 +325,22 @@ export function PermissionControl({
 
 type Options = {
   expertPicker: PickerProps
+  designControls?: ReactNode
   pickFiles?: () => void
+  onMention?: () => void
   onGoal?: () => void
   goalChip?: ReactNode
   skillPanel?: (close: () => void) => ReactNode
   skillCount?: number
-  onActionsOpen: (open: boolean) => void
-  knowledgeMenu?: KnowledgeMenu
+  onActionsOpen?: (open: boolean) => void
+  knowledgeMenu: KnowledgeMenu
   rulePanel?: (close: () => void) => ReactNode
   ruleCount?: number
   connectorPanel?: (close: () => void) => ReactNode
   connectorCount?: number
   fileHint?: string
 }
-export function ComposerTools({expertPicker,goalChip,...actions}: Options) {
+export function ComposerTools({expertPicker,designControls,goalChip,...actions}: Options) {
   return (
     <div className="dc-tools-left">
       <ComposerActionsMenu
@@ -291,6 +348,7 @@ export function ComposerTools({expertPicker,goalChip,...actions}: Options) {
         expertPanel={close => <ComposerExpertPanel {...expertPicker} close={close} />}
       />
       <ExpertChip {...expertPicker} />
+      {designControls}
       {goalChip}
     </div>
   )

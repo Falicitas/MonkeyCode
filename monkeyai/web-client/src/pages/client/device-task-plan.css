@@ -107,28 +107,48 @@
   width: min(440px, calc(100vw - 2rem));
   max-height: min(60svh, 560px, var(--available-height));
   padding: 6px;
-  gap: 6px;
+  gap: 12px;
   overflow-y: auto;
   font-family: var(--device-permission-font);
   font-weight: 330;
 }
 .dc-background-menu h3 {
-  padding: 4px 8px;
+  margin: 0 6px 4px;
   font-size: 0.75rem;
   font-weight: 380;
+  letter-spacing: 0.02em;
   color: var(--muted-foreground);
 }
-.dc-background-menu li {
+.dc-background-menu ul {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
+}
+.dc-background-menu li {
+  border-radius: 8px;
+}
+.dc-background-menu li:hover {
+  background: color-mix(in oklab, var(--popover-foreground) 5%, transparent);
+}
+.dc-task-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 8px;
   padding: 6px 8px;
 }
-.dc-background-menu li > svg { flex: none; }
-.dc-background-menu li > span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.dc-task-row button + button { margin-inline-start: -6px; }
+.dc-task-output {
+  margin: 0 8px 8px 32px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in oklab, currentColor 5%, transparent);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: reduce) {
   .dc-plan-chevron {

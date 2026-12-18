@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { useTranslation } from "react-i18next"
 import { useAuth } from "@/hooks/use-auth"
 import { restoreDeviceGrant } from "@/lib/workspace-oauth"
 import type { deviceSkillLibrary } from "@/lib/device-skill-library"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { GraduationCapIcon, RefreshIcon, Settings02Icon } from "@hugeicons/core-free-icons"
+import { GraduationCapIcon, RefreshIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,12 +19,30 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import assistant from "@/assets/composer-assistant.png"
 import design from "@/assets/sidebar-design-expert.png"
-import { designId, orderedExperts, expertView, type ExpertView } from "@/lib/device-experts"
+import { designId, orderedExperts, expertView, type ExpertOrder, type ExpertView } from "@/lib/device-experts"
 import { expertAvatarColors } from "@/lib/device-expert-color"
-import { ExpertAvatar } from "./expert-preview"
+import { ComposerResourceIcon } from "./composer-resource-icon"
 import { expertClient, type ExpertClient } from "@/lib/workspace-experts"
 
 type Library = ReturnType<typeof deviceSkillLibrary>
+// 任务草稿也用设备目录和头像，但不触发聊天的资源预检与专家切换。
+export function useExpertDirectory(library: Library | undefined, id: string, session = "", revision?: number) {
+  const { user } = useAuth()
+  const account = user?.id
+  const client = useMemo(
+    () => (account ? expertClient(() => restoreDeviceGrant(account)?.token, account) : undefined),
+    [account]
+  )
+  const version = library?.snapshot()
+  const view = useMemo(() => library?.experts(session, id, revision) ?? { ...expertView(undefined, id), loading: false, refreshing: false },
+    [library, session, id, revision, version])
+  const refresh = useCallback(async () => {
+    if (!library || view.loading) return
+    await library.refreshExperts().catch(() => {}) // 错误随目录通知所有入口。
+  }, [library, view.loading])
+  return { account, client, refresh, refreshing: view.refreshing, loading: view.loading, view, error: view.error }
+}
+
 export function useComposerExperts(
   library: Library | undefined,
   session: string,
@@ -30,19 +50,13 @@ export function useComposerExperts(
   revision?: number,
   connectors?: ReturnType<Library["connectors"]>
 ) {
-  const { user } = useAuth()
-  const account = user?.id
-  const client = useMemo(
-    () => (account ? expertClient(() => restoreDeviceGrant(account)?.token, account) : undefined),
-    [account]
-  )
-  const view = library?.experts(session, id, revision) ?? { ...expertView(undefined, id), loading: false }
+  const { account, client, view, error, loading, refreshing, refresh: refreshDirectory } = useExpertDirectory(library, id, session, revision)
   const role = view.listed
-  const [attempt, retry] = useState(0)
-  const [sync, setSync] = useState<{ library: Library; busy: boolean; error?: string }>()
-  const [check, setCheck] = useState<{ key: string; error?: string; repair?: boolean; missing?: string[] }>()
-  const key = JSON.stringify([account, id, role?.version, attempt])
-  const inspect = !session && !!client && role?.inspect && !role.issue
+  const [check, setCheck] = useState<{ key: object; error?: string; repair?: boolean; missing?: string[]; mismatch?: boolean; model?: string }>()
+  // 同一个账号切换到另一台设备，即使专家 ID 和版本相同，也不能沿用之前的校验。
+  const scope = useMemo(() => ({}), [account, library, session, id])
+  const key = useMemo(() => ({}), [scope, role])
+  const inspect = !session && role?.inspect && !role.issue && !role.disabled
   useEffect(() => {
     setCheck(undefined)
     if (!inspect || !client) return
@@ -56,7 +70,7 @@ export function useComposerExperts(
       .then(
         (data) => {
           if (controller.signal.aborted) return
-          if (role?.version && role.version !== data.version) setCheck({ key, error: "专家已更新，请刷新设备目录" })
+          if (!role?.version || role.version !== data.version) setCheck({ key, mismatch: true, error: "专家已更新，请刷新设备目录" })
           else {
             const missing =
               data.blockers.length &&
@@ -68,6 +82,7 @@ export function useComposerExperts(
             setCheck({
               key,
               missing,
+              model: data.model,
               error: data.blocked ? data.issues.join("，") || "专家关联资源不可用" : undefined,
               repair: data.repair,
             })
@@ -83,70 +98,75 @@ export function useComposerExperts(
       controller.abort()
     }
   }, [key, inspect, client, id, role?.version, library])
-  const current = sync?.library === library ? sync : undefined
+  const checked = inspect && check?.key === key ? check : undefined
+  const retried = useRef<object | null>(null)
+  // 只自动重读一次目录；仍不一致时由用户决定，不循环请求或重放任何写入。
+  const reconcile = !session && !!id && !view.loading && !view.error &&
+    (view.deleted || !!checked?.mismatch) && retried.current !== scope
+  useEffect(() => {
+    if (!reconcile || !library || refreshing) return
+    retried.current = scope
+    void refreshDirectory()
+  }, [reconcile, library, refreshing, scope, refreshDirectory])
   async function refresh() {
-    if (!library || current?.busy) return
-    setSync({ library, busy: true })
-    try {
-      await library.refreshExperts()
-      setSync({ library, busy: false })
-      retry((n) => n + 1)
-    } catch {
-      setSync({ library, busy: false, error: "设备专家目录刷新失败" })
-    }
+    if (!library || refreshing) return
+    retried.current = scope
+    await refreshDirectory()
   }
-  const loading = view.loading || !!current?.busy
-  const error = current?.error || view.error
-  const pending = inspect && check?.key !== key
+  const pending = !!(inspect && client && !checked) || !!(library && reconcile)
   const problem = view.deleted
     ? "当前选择的专家已被删除"
     : !session && id
       ? role?.issue ||
         error ||
         (!role && !loading ? "当前设备无法使用这位专家" : undefined) ||
-        (inspect &&
-        check?.key === key &&
+        (inspect && !client ? "请先登录，再核对专家资源" : undefined) ||
+        (checked &&
         !(
-          check.missing &&
+          checked.missing &&
           !connectors?.error &&
-          check.missing.every((id) =>
+          checked.missing.every((id) =>
             connectors?.connections.some(
               (c) => c.server === id && c.required && c.selected && !!c.bound && c.account?.id === c.bound
             )
           )
         )
-          ? check.error
+          ? checked.error
           : undefined)
       : undefined
   return {
     client,
     view: { ...view, error },
+    model: checked?.model ?? role?.model,
     refresh,
     loading,
     problem,
     checking: !!pending,
-    repair: role?.repair || (inspect && check?.key === key && check?.repair),
-    blocked: !session && !!id && (!!problem || !role || pending || !!current?.busy),
+    repair: role?.repair || checked?.repair,
+    blocked: !!role?.disabled || (!session && !!id && (!!problem || !role || pending || loading)),
   }
 }
 
 export type PickerProps = {
   id?: string
   view: ExpertView
+  order?: ExpertOrder & { inherit?: string; originExpert?: string }
   client?: ExpertClient
   loading: boolean
   disabled: boolean
+  updating: boolean
+  onRecover?: () => void
+  onOpen?: () => void
   onRefresh?: () => void
   onManage: () => void
   onSelect: (id: string) => void
   onAuthorize?: () => void
 }
-function Face({ id, image, client }: { id: string; image?: string; client?: ExpertClient }) {
+function Face({ id, image, client }: { id?: string; image?: string; client?: ExpertClient }) {
+  if (id === undefined) return <HugeiconsIcon icon={GraduationCapIcon} size={17} aria-hidden="true" />
   if (!id || id === designId)
     return <img src={id ? design : assistant} alt="" draggable={false} width={20} height={20} />
-  if (image && client)
-    return <ExpertAvatar className="size-full rounded-[4px]" id={id} path={image} client={client} />
-  return (
+  const fallback = (
     <span
       aria-hidden="true"
       style={expertAvatarColors(id) as CSSProperties}
@@ -155,12 +175,19 @@ function Face({ id, image, client }: { id: string; image?: string; client?: Expe
       <HugeiconsIcon icon={GraduationCapIcon} size={17} strokeWidth={1.6} />
     </span>
   )
+  return image && client ? (
+    <ComposerResourceIcon client={client} id={id} path={image} className="size-full rounded-[4px] object-cover">
+      {fallback}
+    </ComposerResourceIcon>
+  ) : fallback
 }
 export function ComposerExpertPanel({
   view,
   id,
+  order,
   disabled,
   loading,
+  updating,
   onSelect,
   onManage,
   onAuthorize,
@@ -168,21 +195,23 @@ export function ComposerExpertPanel({
   client,
   close,
 }: PickerProps & { close: () => void }) {
-  const [query, set] = useState(""),
-    [height, freeze] = useState<number>()
+  const [query, set] = useState("")
   const list = useRef<HTMLDivElement>(null)
-  const { items, label } = orderedExperts(view.roles, id ?? "", query)
+  const { t } = useTranslation("schedule")
+  const search = order ? t("expertPicker.search") : "搜索专家名称或擅长领域"
+  const { items, label } = orderedExperts(view.roles, id ?? "", query, order)
   const failure = view.error
+  const blocked = (value: string) => !!(order && failure && value && value !== order.inherit)
   return (
     <>
       <Input
         type="search"
         className="dc-expert-search"
-        aria-label="搜索专家名称或擅长领域"
-        placeholder="搜索专家名称或擅长领域"
+        aria-label={search}
+        placeholder={search}
         value={query}
         onChange={(e) => {
-          if (!query) freeze(list.current?.scrollHeight)
+          if (list.current) list.current.scrollTop = 0
           set(e.target.value)
         }}
         onKeyDown={(e) => {
@@ -192,54 +221,55 @@ export function ComposerExpertPanel({
           }
           if (e.key === "ArrowDown") {
             e.preventDefault()
-            list.current?.querySelector<HTMLElement>('[role="menuitemradio"]:not([aria-disabled="true"])')?.focus()
+            const target = list.current?.querySelector<HTMLElement>('[role="menuitemradio"]:not([aria-disabled="true"])')
+              ?? list.current?.nextElementSibling?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')
+            target?.focus()
           }
           if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation()
         }}
       />
-      <div className="dc-expert-list" ref={list} style={{ height: query ? height : undefined }}>
-        {label && <p className="dc-expert-label">置顶</p>}
+      <div className="dc-expert-list" ref={list} aria-busy={loading || updating}>
+        {label && <p className="dc-expert-label">{order ? t("expertPicker.pinned") : "置顶"}</p>}
         <DropdownMenuRadioGroup
           value={id}
-          aria-label="专家"
+          aria-label={order ? t("expertPicker.title") : "选择处理这次任务的角色"}
           onValueChange={(next) => {
-            if (disabled || !items.some((r) => r.id === next && !r.issue)) return
+            if (disabled || loading || updating || blocked(next) || !items.some((r) => r.id === next && !r.issue && !r.disabled)) return
             close()
             if (next !== id) onSelect(next)
           }}
         >
           {items.map((role) => (
             <DropdownMenuRadioItem
-              key={role.id || "general"}
+              key={role.id}
               label={role.name}
+              title={role.issue || role.description || role.name}
               value={role.id}
               closeOnClick={false}
-              disabled={disabled || !!role.issue}
-              title={role.issue || role.description}
+              disabled={disabled || loading || updating || blocked(role.id) || !!role.issue || role.disabled}
+              data-pending={!blocked(role.id) && !role.issue && !role.disabled && (updating || (loading && !disabled))}
             >
               <span className="dc-expert-icon">
-                <Face client={client} image={role.image} id={role.id} />
+                <Face client={client} image={role.image} id={role.id === order?.inherit ? order.originExpert : role.id} />
               </span>
               <span className="dc-expert-copy">
-                <span>{role.name}</span>
-                {role.missingKnowledge && <small>部分知识库无访问权限</small>}
-                <small>{role.issue || role.description}</small>
+                <span dir="auto">{role.name}</span>
+                {role.missingKnowledge && <small>{order ? t("expertPicker.missingKnowledge") : "部分知识库无访问权限"}</small>}
+                {(role.issue || role.description) && <small>{role.issue || role.description}</small>}
               </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
-        {loading ? (
-          <p className="dc-expert-label" role="status">
-            正在加载专家…
-          </p>
-        ) : failure ? (
+        {failure ? (
           <p role="alert" className="dc-expert-label">
             {failure}
           </p>
+        ) : loading ? (
+          !items.length && <div className="dc-list-progress" role="status" aria-label={t("loading")}><Spinner /></div>
         ) : (
           !items.length && (
             <p role="status" className="dc-expert-empty">
-              没有匹配的专家
+              {order ? t("connectorPicker.noMatch") : "没有找到匹配项"}
             </p>
           )
         )}
@@ -263,20 +293,20 @@ export function ComposerExpertPanel({
               onManage()
             }}
           >
-            <HugeiconsIcon icon={Settings02Icon} size={15} />
-            管理专家
+            {order ? t("expertPicker.manage") : "管理专家"}
           </DropdownMenuItem>
           {onRefresh && (
             <DropdownMenuItem
-              className="shrink-0"
-              title="刷新专家"
-              aria-label="刷新专家"
+              className="dc-refresh shrink-0"
+              aria-label={order ? t("expertPicker.refresh") : "刷新专家"}
               closeOnClick={false}
               disabled={loading}
+              data-pending={loading}
+              aria-busy={loading}
               onClick={onRefresh}
             >
-              <HugeiconsIcon icon={RefreshIcon} size={15} />
-              {failure && "重试"}
+              {loading ? <Spinner small /> : <HugeiconsIcon icon={RefreshIcon} size={15} />}
+              {failure && (order ? t("retry") : "重试")}
             </DropdownMenuItem>
           )}
         </div>
@@ -285,22 +315,27 @@ export function ComposerExpertPanel({
   )
 }
 export function ExpertChip(props: PickerProps) {
-  const { id, view, disabled, client } = props
+  const { id, view, disabled, client, order } = props
+  const { t } = useTranslation("schedule")
   const [open, set] = useState(false)
-  const label =
-    "当前角色：" +
-    (id === undefined ? "角色未确认" : view.name) +
-    (view.missingKnowledge ? " · 部分知识库无访问权限" : "")
+  const warning = order ? t("expertPicker.missingKnowledge") : "部分知识库无访问权限"
+  const name = (id === undefined ? "角色未确认" : view.name) + (view.missingKnowledge ? " · " + warning : "")
+  const label = order ? t("expertPicker.current", { name }) : "当前角色：" + name
   const handoff = useRef(false)
   useEffect(() => {
     if (disabled) set(false)
   }, [disabled])
+  if (props.onRecover) return (
+    <Button type="button" size="xs" variant="outline" className="dc-chip dc-role" onClick={props.onRecover}>
+      <HugeiconsIcon icon={RefreshIcon} size={14} aria-hidden="true" />重新确认专家
+    </Button>
+  )
   return (
     <DropdownMenu
       modal={false}
       open={open}
       onOpenChange={(v) => {
-        if (v) handoff.current = false
+        if (v) { handoff.current = false; props.onOpen?.() }
         set(v)
       }}
     >
@@ -310,16 +345,15 @@ export function ExpertChip(props: PickerProps) {
             <DropdownMenuTrigger
               aria-label={label}
               disabled={disabled}
-              render={<Button type="button" size="xs" variant="ghost" className="dc-chip dc-role" />}
+              render={<Button type="button" size="xs" variant="ghost" className="dc-chip dc-role" data-pending={props.updating} />}
             />
           }
         >
           <span className="dc-avatar">
-            <Face id={id ?? ""} image={view.image} client={client} />
+            <Face id={order && id === order.inherit ? order.originExpert : id ?? ""} image={view.image} client={client} />
           </span>
           <span className="dc-role-name">
-            {id === undefined ? "角色未确认" : view.name}
-            {view.missingKnowledge ? " · 部分知识库无访问权限" : ""}
+            {name}
           </span>
         </TooltipTrigger>
         <TooltipContent align="start" side="top" sideOffset={8} className="max-w-72 break-words">
@@ -327,7 +361,7 @@ export function ExpertChip(props: PickerProps) {
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent
-        aria-label="切换专家"
+        aria-label={order ? t("expertPicker.switch") : "切换专家"}
         align="start"
         side="top"
         sideOffset={8}
@@ -336,6 +370,10 @@ export function ExpertChip(props: PickerProps) {
       >
         <ComposerExpertPanel
           {...props}
+          onSelect={(next) => {
+            handoff.current = true
+            props.onSelect(next)
+          }}
           onManage={() => {
             handoff.current = true
             props.onManage()

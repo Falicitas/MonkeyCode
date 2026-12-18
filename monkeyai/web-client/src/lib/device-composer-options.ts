@@ -1,6 +1,15 @@
 import type { DeviceChannel } from "./device-connection"
+import { requireDesign, type DesignCategory } from "./device-design.ts"
+import { designId } from "./device-experts.ts"
+import type { DesignPreferences, DesignResource } from "./design-resources"
 
-export type ComposerChoice = { mode: string; expertId: string }
+export type ComposerChoice = {
+  mode: string
+  expertId: string
+  designCategory?: DesignCategory
+  designPreferences?: DesignPreferences
+  designTemplate?: DesignResource<"template">
+}
 export type ComposerConfig = ComposerChoice & { revision?: number; pendingExpertSwitch?: boolean }
 export function observedConfig(
   session: Record<string, unknown>
@@ -25,6 +34,7 @@ export async function configureComposer(
   if (!ch.canWrite || !Number.isSafeInteger(revision) || revision < 0)
     throw new Error("当前无法更改会话设置。")
   const permission = "mode" in change
+  if (!permission && change.expertId === designId) requireDesign(ch)
   if (permission && !["auto", "bypassPermissions"].includes(change.mode))
     throw new Error("不支持的执行权限。")
   await ch.request(

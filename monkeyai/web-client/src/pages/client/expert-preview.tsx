@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { expertAvatarColors } from "@/lib/device-expert-color"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   GraduationCapIcon,
@@ -96,32 +97,27 @@ export function ExpertAvatar({
   preview?: string | null
   className?: string
 }) {
-  const [image, set] = useState("")
+  const [image, set] = useState<{ client: ExpertClient; id: string; path: string; url: string; discard: () => void }>()
   useEffect(() => {
-    set("")
+    set(undefined)
     if (!id || !path || preview !== undefined) return
     const controller = new AbortController()
-    let url = ""
     void client
-      .avatar(id, controller.signal)
-      .then((blob) => {
-        if (!controller.signal.aborted && ["image/png", "image/jpeg", "image/webp"].includes(blob.type)) {
-          url = URL.createObjectURL(blob)
-          set(url)
-        }
+      .avatar(id, controller.signal, path)
+      .then(({ url, discard }) => {
+        if (!controller.signal.aborted) set({ client, id, path, url, discard })
       })
       .catch(() => {})
-    return () => {
-      controller.abort()
-      if (url) URL.revokeObjectURL(url)
-    }
+    return () => controller.abort()
   }, [client, id, path, preview])
-  const src = preview === undefined ? image : preview
+  const src = preview !== undefined ? preview : image?.id === id && image?.path === path && image?.client === client ? image.url : undefined
   return (
-    <Avatar aria-hidden="true" className={cn("rounded-lg bg-muted after:hidden", className)}>
-      {src && <AvatarImage src={src} alt="" draggable={false} className="rounded-none object-cover" />}
-      <AvatarFallback className="rounded-none">
-        <HugeiconsIcon icon={GraduationCapIcon} size={22} strokeWidth={1.6} />
+    <Avatar aria-hidden="true" className={cn("overflow-hidden rounded-lg after:hidden", className)}>
+      {src && <AvatarImage src={src} alt="" draggable={false} className="rounded-none object-cover"
+        onLoadingStatusChange={status => { if (status === "error" && preview === undefined) image?.discard() }} />}
+      <AvatarFallback style={id ? expertAvatarColors(id) as CSSProperties : undefined}
+        className={cn("rounded-none", id && "text-[var(--dw-avatar-light)] dark:text-[var(--dw-avatar-dark)] bg-[color-mix(in_srgb,currentColor_10%,transparent)]")}>
+        <HugeiconsIcon icon={GraduationCapIcon} className="size-[70%]" strokeWidth={1.6} />
       </AvatarFallback>
     </Avatar>
   )
@@ -159,7 +155,7 @@ export function ExpertSearch({
           compose?.()
         }}
         onChange={(e) => change(e.target.value)}
-        className="h-full text-xs md:text-xs [&::-webkit-search-cancel-button]:appearance-none"
+        className="h-full [&::-webkit-search-cancel-button]:appearance-none"
       />
       {query && (
         <InputGroupAddon align="inline-end">

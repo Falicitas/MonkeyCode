@@ -1,4 +1,6 @@
-import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react"
+import { useContext, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react"
+import { useTranslation } from "react-i18next"
+import { ScheduleComposerContext, useResourceTarget } from "./device-skill-context"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowRight01Icon,
@@ -52,6 +54,7 @@ import {
   type ConnectorTool,
 } from "@/lib/workspace-connectors"
 import { maskEmail, useIdentityPreference } from "./identity-preference"
+import "./connector-access.css"
 
 type Props = {
   service: Connector
@@ -69,6 +72,7 @@ type Props = {
   reloadPreferences: () => void
   requestId?: string
   onCredentialSaved: () => void
+  onTested: (service: Connector, account?: ConnectorAccount) => void
   onRequestChange: (id?: string) => void
   onWorkspaceAuthError: (reason: WorkspaceAuthError) => void
   refresh: () => void
@@ -206,10 +210,10 @@ function ToolItem({ tool }: { tool: ConnectorTool }) {
     return () => window.clearTimeout(timer)
   }, [feedback])
   return (
-    <Item size="sm" className="border-0 p-0">
+    <Item render={<li />} size="sm" className="tool-catalog-item rounded-none border-0 p-0">
       <ItemContent className="min-w-0">
         <details className="group/tool min-w-0">
-          <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-3 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
             <span className="flex min-w-0 flex-1 flex-col gap-[5px]">
               <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <code
@@ -248,9 +252,9 @@ function ToolItem({ tool }: { tool: ConnectorTool }) {
               className="size-3 shrink-0 text-muted-foreground opacity-[0.65] transition-transform [transition-duration:140ms] group-open/tool:rotate-90 motion-reduce:transition-none"
             />
           </summary>
-          <div className="flex min-w-0 items-start justify-end gap-2 px-2.5 pb-4">
+          <div className="tool-catalog-body flex min-w-0 items-start justify-end gap-2">
             {description && (
-              <ItemDescription className="min-w-0 flex-1 line-clamp-none select-text whitespace-pre-wrap">
+              <ItemDescription className="min-w-0 flex-1 line-clamp-none select-text whitespace-pre-wrap text-xs leading-[1.6]">
                 {description}
               </ItemDescription>
             )}
@@ -313,16 +317,16 @@ function Tools({
   const failure = !ready && typeof list === "object" ? list.error : undefined
   const items = ready ? filterConnectorTools(list, query) : []
   return (
-    <section className="min-w-0" aria-label={label + "的工具"}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 border-b pb-3">
+    <section className="connector-access-tools" aria-label={label + "的工具"}>
+      <div className="connector-tools-toolbar">
         <h3
           ref={heading}
           tabIndex={-1}
-          className="flex flex-1 items-baseline gap-2 whitespace-nowrap text-sm font-medium outline-none"
+          className="outline-none"
         >
           工具
           {ready && (
-            <span role="status" className="text-xs font-normal tabular-nums text-muted-foreground">
+            <span role="status">
               {query.trim() ? items.length + " / " + list.length : list.length}
             </span>
           )}
@@ -330,14 +334,14 @@ function Tools({
         {((ready && !!list.length) || !!query) && (
           <InputGroup
             data-tool-search=""
-            className="h-8 w-56 max-w-full border-transparent bg-muted shadow-none dark:bg-muted max-[480px]:order-3 max-[480px]:flex-[1_1_100%]"
+            className="connector-tools-search"
           >
             <InputGroupAddon>
               <HugeiconsIcon icon={Search01Icon} className="size-[15px]" aria-hidden="true" />
             </InputGroupAddon>
             <InputGroupInput
               ref={search}
-              className="h-full text-xs md:text-xs [&::-webkit-search-cancel-button]:appearance-none"
+              className="h-full [&::-webkit-search-cancel-button]:appearance-none"
               aria-label="搜索工具名称或说明"
               placeholder="搜索工具名称或说明"
               type="search"
@@ -379,10 +383,11 @@ function Tools({
         )}
         {actions}
       </div>
+      {ready && result && <p role="status" className="pt-2 text-sm text-muted-foreground">{result}</p>}
       {!items.length ? (
         <div
           role={failure ? "alert" : undefined}
-          className="flex min-h-[140px] flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground"
+          className="connector-tools-empty"
         >
           {list === "loading" ? (
             <div role="status">
@@ -418,15 +423,56 @@ function Tools({
           )}
         </div>
       ) : (
-        <ul className="divide-y">
+        <ul className="connector-tools-list">
           {items.map((tool) => (
-            <li key={tool.id}>
-              <ToolItem tool={tool} />
-            </li>
+            <ToolItem key={tool.id} tool={tool} />
           ))}
         </ul>
       )}
     </section>
+  )
+}
+
+export function ConnectorSecretInput({
+  visible,
+  onToggle,
+  toggleDisabled,
+  label,
+  ...input
+}: Omit<React.ComponentProps<"input">, "type"> & {
+  id: string
+  visible: boolean
+  onToggle(): void
+  toggleDisabled: boolean
+  label: string
+}) {
+  const title = visible ? "隐藏内容" : "显示内容"
+  return (
+    <InputGroup className="bg-background shadow-none">
+      <InputGroupInput
+        {...input}
+        type={visible ? "text" : "password"}
+        dir="ltr"
+        spellCheck={false}
+        autoCorrect="off"
+        autoCapitalize="none"
+        autoComplete="new-password"
+      />
+      <InputGroupAddon align="inline-end">
+        <InputGroupButton
+          size="icon-xs"
+          className="text-muted-foreground hover:text-foreground"
+          title={title}
+          aria-label={title + "：" + label}
+          aria-controls={input.id}
+          aria-pressed={visible}
+          disabled={toggleDisabled}
+          onClick={onToggle}
+        >
+          <HugeiconsIcon icon={visible ? ViewOffSlashIcon : ViewIcon} className="size-[15px]" aria-hidden="true" />
+        </InputGroupButton>
+      </InputGroupAddon>
+    </InputGroup>
   )
 }
 
@@ -469,34 +515,36 @@ export function useCredentialHeaders(headerNames: string[] = ["Authorization"]) 
       <section aria-label="请求头" className="min-w-0 space-y-2.5">
         <fieldset
           disabled={busy}
-          className="min-w-0 overflow-hidden rounded-lg border border-border/70"
+          className="connector-headers min-w-0 overflow-hidden rounded-lg border border-border/70"
           onInput={() => setIssue(undefined)}
         >
           <div
             aria-hidden="true"
-            className="hidden grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_2rem] gap-2 border-b border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:grid"
+            className="connector-header-row border-b border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
           >
             <span>请求头名称</span>
             <span>凭证值</span>
           </div>
-          <div className="space-y-3 p-3 sm:space-y-2">
+          <div className="space-y-2 p-3">
             {fields.map(({ id, key, visible }, index) => {
               const error = issue?.index === index ? issue : undefined
               const keyError = error?.field === "key"
               const valueError = error?.field === "value"
+              const keyId = headerId + "-key-" + id
               const valueId = headerId + "-value-" + id
-              const visibilityLabel = visible ? "隐藏内容" : "显示内容"
               return (
-                <div
-                  key={id}
-                  className="grid grid-cols-[minmax(0,1fr)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_2rem]"
-                >
-                  <Label className="grid min-w-0 gap-1.5 font-normal">
-                    <span className="text-xs text-muted-foreground sm:sr-only">请求头名称 {index + 1}</span>
+                <div key={id} className="connector-header-row">
+                  <Field className="min-w-0 gap-1" data-invalid={keyError}>
+                    <FieldLabel htmlFor={keyId} className="sr-only">请求头名称 {index + 1}</FieldLabel>
                     <Input
+                      id={keyId}
                       name={"key" + id}
                       className="bg-background shadow-none"
-                      defaultValue={key}
+                      value={key}
+                      onChange={(event) => {
+                        const key = event.currentTarget.value
+                        setFields((rows) => rows.map((row) => (row.id === id ? { ...row, key } : row)))
+                      }}
                       autoFocus={id >= headerNames.length}
                       dir="ltr"
                       spellCheck={false}
@@ -508,57 +556,32 @@ export function useCredentialHeaders(headerNames: string[] = ["Authorization"]) 
                       aria-invalid={keyError}
                       aria-describedby={keyError ? issueId : undefined}
                     />
-                  </Label>
-                  <div className="col-span-full grid min-w-0 gap-1.5 sm:col-span-1">
-                    <Label htmlFor={valueId} className="text-xs font-normal text-muted-foreground sm:sr-only">
-                      凭证值 {index + 1}
-                    </Label>
-                    <div className="relative min-w-0">
-                      <Input
-                        id={valueId}
-                        name={"value" + id}
-                        type={visible ? "text" : "password"}
-                        className="bg-background pr-9 shadow-none"
-                        dir="ltr"
-                        spellCheck={false}
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        autoComplete="new-password"
-                        required
-                        maxLength={16384}
-                        placeholder="输入凭证值"
-                        aria-invalid={valueError}
-                        aria-describedby={valueError ? issueId : undefined}
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                        title={visibilityLabel}
-                        aria-label={visibilityLabel + "：凭证值 " + (index + 1)}
-                        aria-controls={valueId}
-                        aria-pressed={visible}
-                        disabled={busy}
-                        onClick={() =>
-                          setFields((rows) =>
-                            rows.map((row) => (row.id === id ? { ...row, visible: !row.visible } : row))
-                          )
-                        }
-                      >
-                        <HugeiconsIcon
-                          icon={visible ? ViewOffSlashIcon : ViewIcon}
-                          className="size-[15px]"
-                          aria-hidden="true"
-                        />
-                      </Button>
-                    </div>
-                  </div>
+                  </Field>
+                  <Field className="min-w-0 gap-1" data-invalid={valueError}>
+                    <FieldLabel htmlFor={valueId} className="sr-only">凭证值 {index + 1}</FieldLabel>
+                    <ConnectorSecretInput
+                      id={valueId}
+                      name={"value" + id}
+                      required
+                      maxLength={16384}
+                      placeholder="输入凭证值"
+                      aria-invalid={valueError}
+                      aria-describedby={valueError ? issueId : undefined}
+                      label={"凭证值 " + (index + 1)}
+                      visible={visible}
+                      toggleDisabled={busy}
+                      onToggle={() =>
+                        setFields((rows) =>
+                          rows.map((row) => (row.id === id ? { ...row, visible: !row.visible } : row))
+                        )
+                      }
+                    />
+                  </Field>
                   <Button
                     type="button"
                     size="icon-sm"
                     variant="ghost"
-                    className="col-start-2 row-start-1 self-end text-muted-foreground hover:bg-destructive/10 hover:text-destructive sm:col-start-3 sm:self-center"
+                    className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                     title="移除"
                     aria-label={"删除第 " + (index + 1) + " 个请求头"}
                     disabled={busy}
@@ -610,7 +633,8 @@ export function useCredentialHeaders(headerNames: string[] = ["Authorization"]) 
       </section>
     )
   }
-  return { read, reset, render, hasRows: fields.length > 0 }
+  const hasHeader = (name: string) => fields.some(({ key }) => key.trim().toLowerCase() === name.toLowerCase())
+  return { read, reset, render, hasRows: fields.length > 0, hasHeader }
 }
 
 function AccountForm({
@@ -619,13 +643,16 @@ function AccountForm({
   service,
   busy,
   submit,
+  plan,
 }: {
   id: string
   edit: Edit
   service: Connector
   busy: boolean
   submit: (name: string, headers?: Record<string, string>) => void
+  plan?: boolean
 }) {
+  const { t } = useTranslation("schedule")
   const account = edit.account
   const [name, setName] = useState(account?.name ?? "")
   const nameInput = useRef<HTMLInputElement>(null)
@@ -669,7 +696,7 @@ function AccountForm({
           {(!connect || !account) && (
             <Field data-invalid={nameInvalid}>
               <FieldLabel htmlFor={nameId}>
-                凭证名称<span aria-hidden="true">*</span>
+                {plan ? t("translation:resources.credentialName") : "凭证名称"}<span aria-hidden="true">*</span>
               </FieldLabel>
               <Input
                 id={nameId}
@@ -687,9 +714,9 @@ function AccountForm({
                   setName(event.target.value)
                   if (event.target.value.trim()) setNameInvalid(false)
                 }}
-                placeholder="例如：工作账号"
+                placeholder={plan ? undefined : "例如：工作账号"}
               />
-              {nameInvalid && <FieldError id={nameErrorId}>请填写凭证名称。</FieldError>}
+              {nameInvalid && <FieldError id={nameErrorId}>{plan ? t("translation:resources.credentialNameRequired") : "请填写凭证名称。"}</FieldError>}
             </Field>
           )}
           {canReplace && (
@@ -720,26 +747,28 @@ function AccountForm({
   )
 }
 
-function AccountSummary({ account, label }: { account: ConnectorAccount; label: string }) {
+function AccountSummary({ account, label, plan }: { account: ConnectorAccount; label: string; plan?: boolean }) {
+  const { t, i18n } = useTranslation("schedule")
+  const locale = plan ? i18n.language : "zh-CN"
+  function status() {
+    if (account.authorization_status === "revoked") return plan ? t("connectorPicker.revoked") : "已撤销"
+    if (account.authorization_status !== "authorized") return plan ? t("translation:pages.tools.notAuthorized") : "需要授权"
+    if (account.connection_status === "connected") return plan ? t("translation:pages.tools.statuses.connected") : "连接正常"
+    const failed = account.connection_status === "error"
+    if (!plan) return failed ? "已授权 · 测试失败" : "已授权 · 未测试"
+    return t("translation:pages.tools.authorized") + " · " + t(failed ? "translation:pages.tools.statuses.error" : "translation:pages.tools.statuses.unknown")
+  }
   const dates = [
-    account.created_at && "添加于 " + new Date(account.created_at).toLocaleDateString("zh-CN"),
-    account.last_checked_at && "上次测试 " + new Date(account.last_checked_at).toLocaleString("zh-CN"),
+    account.created_at && (plan ? t("connectorPicker.added") : "添加于") + " " + new Date(account.created_at).toLocaleDateString(locale),
+    account.last_checked_at && (plan ? t("connectorPicker.lastChecked") : "上次测试") + " " + new Date(account.last_checked_at).toLocaleString(locale),
   ]
     .filter(Boolean)
     .join(" · ")
   return (
     <>
       <bdi className="min-w-0 leading-5">{label}</bdi>
-      <span title={dates || undefined} className="shrink-0 text-xs text-muted-foreground">
-        {account.authorization_status !== "authorized"
-          ? account.authorization_status === "revoked"
-            ? "已撤销"
-            : "需要授权"
-          : account.connection_status === "error"
-            ? "已授权 · 测试失败"
-            : account.connection_status === "connected"
-              ? "连接正常"
-              : "已授权 · 未测试"}
+      <span title={dates || undefined} className={cn("text-xs text-muted-foreground", plan ? "max-w-full whitespace-normal" : "shrink-0")}>
+        {status()}
       </span>
     </>
   )
@@ -763,9 +792,13 @@ export function ConnectorDetail({
   reloadPreferences,
   requestId,
   onCredentialSaved,
+  onTested,
   onRequestChange,
   onWorkspaceAuthError,
 }: Props) {
+  const targetLabel = useResourceTarget()
+  const { t } = useTranslation("schedule")
+  const planSetup = useContext(ScheduleComposerContext) && sessionSetup
   const view = presentation(service, user, requestId)
   const { showToast } = useAppToast()
   const [hidden] = useIdentityPreference()
@@ -777,7 +810,9 @@ export function ConnectorDetail({
   const alreadyEnabled = !!enableAccount && defaultEnabled && defaultAccount === enableAccount
   const oauth = service.authorization_method === "oauth"
   const [edit, setEdit] = useState<Edit | undefined>(
-    startAt === "connect" && view.canAddAccount ? { action: "connect", fromCatalog: true } : undefined
+    view.canAddAccount && (startAt === "connect" || (sessionSetup && enableFlow && !accounts.length))
+      ? { action: "connect", fromCatalog: startAt === "connect" }
+      : undefined
   )
   const [launch, setLaunch] = useState<PendingAuth>()
   const [busy, setBusy] = useState("")
@@ -785,6 +820,7 @@ export function ConnectorDetail({
   const [error, setError] = useState<Error>()
   const [testWarning, setTestWarning] = useState("")
   const [tools, setTools] = useState<ToolList>()
+  const [recheck, setRecheck] = useState(false)
   const formId = useId()
   const active = useRef<AbortController | null>(null)
   const first = useRef<HTMLHeadingElement>(null)
@@ -796,7 +832,7 @@ export function ConnectorDetail({
   const disabled = loading || !!busy || changingDefault
   const stale = error instanceof ConnectorRefreshRequired
   const labels = accountLabels(accounts, hidden ? maskEmail : (name) => name)
-  const accountLabel = (a: ConnectorAccount) => labels.get(a.id) ?? "所选账号"
+  const accountLabel = (a: ConnectorAccount) => labels.get(a.id) ?? (planSetup ? t("connectorPicker.credential") : "所选账号")
   useEffect(
     () => () => {
       active.current?.abort()
@@ -821,6 +857,7 @@ export function ConnectorDetail({
     setError(undefined)
     setEdit(undefined)
     setLaunch(undefined)
+    setRecheck(false)
     setTools(undefined)
   }
   function cancelEdit() {
@@ -940,6 +977,7 @@ export function ConnectorDetail({
   }
 
   function readTools(account?: ConnectorAccount) {
+    setRecheck(false)
     void run(
       "正在读取工具",
       async (signal) => {
@@ -962,7 +1000,7 @@ export function ConnectorDetail({
     !view.draft &&
     !view.teamAuth &&
     (!view.personal || snapshotAccount?.authorization_status === "authorized") &&
-    (tools === undefined || target?.id !== snapshotAccount?.id)
+    (recheck || tools === undefined || target?.id !== snapshotAccount?.id)
   useEffect(() => {
     if (!needsSnapshot) return
     const controller = new AbortController()
@@ -976,7 +1014,9 @@ export function ConnectorDetail({
         if (disposed || active.current) return
         setTarget(snapshotAccount)
         // 未同步和上游确实为空在快照里都是 []，不能据此报告零个工具。
-        setTools(items.length ? items : "refresh")
+        if (!items.length && recheck && Array.isArray(tools) && tools.length)
+          setTestWarning("暂未获取到新工具列表，当前显示上次的列表。")
+        else setTools(items.length ? items : "refresh")
       } catch (reason) {
         if (disposed || active.current) return
         if (reason instanceof WorkspaceAuthError) return onWorkspaceAuthError(reason)
@@ -987,9 +1027,11 @@ export function ConnectorDetail({
           : reason instanceof Error && !(reason instanceof SyntaxError)
             ? reason.message
             : "无法读取工具列表。"
-        setTools({ error, snapshot: true })
+        if (recheck && Array.isArray(tools) && tools.length) setTestWarning("工具更新失败，当前显示上次的列表。")
+        else setTools({ error, snapshot: true })
       } finally {
         window.clearTimeout(timer)
+        if (!disposed && !active.current) setRecheck(false)
       }
     }
     const start = window.setTimeout(load, 0)
@@ -999,11 +1041,14 @@ export function ConnectorDetail({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [needsSnapshot, client, service, snapshotAccount, onWorkspaceAuthError])
+  }, [needsSnapshot, client, service, snapshotAccount, onWorkspaceAuthError, recheck, tools])
 
   function controls(account?: ConnectorAccount) {
     const authorized = !account || account.authorization_status === "authorized"
     const label = account ? accountLabel(account) : view.title
+    const testLabel = planSetup ? t("translation:pages.tools.testConnection") : "测试连接"
+    const reauthorize = planSetup ? t("translation:pages.tools.reauthorize") : "重新授权"
+    const revokeLabel = planSetup ? t("translation:resources.revokeCredential") : "撤销凭证"
     const current = target?.id === account?.id
     const isDefault = defaultEnabled && defaultAccount === account?.id
     const defaultAction = isDefault ? "默认" : defaultEnabled ? "设为默认" : "默认启用"
@@ -1011,32 +1056,37 @@ export function ConnectorDetail({
       <Button
         size="xs"
         variant="outline"
-        aria-label={"测试连接：" + label}
+        aria-label={testLabel + (planSetup ? " · " : "：") + label}
         loading={current && busy === "正在测试连接"}
         disabled={disabled}
         onClick={() =>
           void run(
             "正在测试连接",
             async (signal) => {
-              // 测试可能更新服务端工具快照，保留搜索词，等用户主动读取新清单。
-              setTools("refresh")
               const response = await client.check(service, signal, account)
               signal.throwIfAborted()
               const message = connectorTestSummary(service, response.toolCount)
-              if (response.toolCount === 0) setTestWarning(message)
-              else showToast({ status: "success", title: message })
-              refresh()
+              onTested(service, account)
+              // 测试已在服务端更新快照。保留现有工具和搜索词，仅读取本账号的新快照。
+              if (response.toolCount === 0) {
+                setRecheck(false)
+                setTools([])
+                setTestWarning(message)
+              } else {
+                showToast({ status: "success", title: message })
+                setRecheck(true)
+              }
             },
             account,
             "catalog"
           )
         }
       >
-        测试连接
+        {testLabel}
       </Button>
     )
     return (
-      <div role="group" aria-label={label + "的操作"} className="flex min-w-0 flex-col gap-6">
+      <div role="group" aria-label={planSetup ? label : label + "的操作"} className="flex min-w-0 flex-col gap-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden">
           {!enableFlow &&
             account &&
@@ -1060,14 +1110,14 @@ export function ConnectorDetail({
               ref={repairButton}
               size="xs"
               variant={authorized ? "outline" : "default"}
-              aria-label={"重新授权：" + label}
+              aria-label={reauthorize + (planSetup ? " · " : "：") + label}
               disabled={disabled}
               onClick={() => {
                 reset()
                 setEdit({ action: "connect", account })
               }}
             >
-              重新授权
+              {reauthorize}
             </Button>
           )}
           {account && (
@@ -1077,26 +1127,26 @@ export function ConnectorDetail({
                 size="xs"
                 variant={!authorized && !oauth && view.canAddAccount ? "default" : "outline"}
                 disabled={disabled}
-                aria-label={"编辑凭证：" + label}
+                aria-label={planSetup ? t("edit") + " · " + label : "编辑凭证：" + label}
                 onClick={() => {
                   reset()
                   setEdit({ action: "edit", account })
                 }}
               >
-                {!authorized && !oauth ? "编辑凭证" : "编辑"}
+                {planSetup ? t("edit") : !authorized && !oauth ? "编辑凭证" : "编辑"}
               </Button>
               <Button
                 ref={revokeButton}
                 size="xs"
                 variant="ghost"
                 disabled={disabled}
-                aria-label={"撤销凭证：" + label}
+                aria-label={revokeLabel + (planSetup ? " · " : "：") + label}
                 onClick={() => {
                   reset()
                   setEdit({ action: "disconnect", account })
                 }}
               >
-                撤销凭证
+                {revokeLabel}
               </Button>
             </>
           )}
@@ -1121,13 +1171,20 @@ export function ConnectorDetail({
     )
   }
 
-  const submitting = (!!edit && !!busy) || changingDefault
+  // 全局默认设置由设备连接在后台确认，关闭详情不取消写入。
+  const submitting = (!!edit && !!busy) || (sessionSetup && changingDefault)
   const formEdit = !requestId && !stale ? edit : undefined
   const authorize = formEdit?.action === "connect" && oauth
   const revoke = formEdit?.action === "disconnect"
-  const submitLabel = revoke ? "撤销凭证" : authorize ? "前往授权" : "保存"
+  const submitLabel = planSetup ? t(revoke ? "translation:resources.revokeCredential" : authorize ? "translation:pages.tools.connectAndAuthorize" : "save")
+    : revoke ? "撤销凭证" : authorize ? "前往授权" : "保存"
   function dialogTitle() {
     if (!edit) return view.title
+    if (planSetup) {
+      if (edit.action === "disconnect") return t("translation:resources.revokeCredential")
+      if (edit.action === "edit") return t("edit") + " · " + t("connectorPicker.credential")
+      return t(edit.account ? "translation:pages.tools.reauthorize" : "connectorPicker.addCredential")
+    }
     if (edit.action === "disconnect") return "撤销凭证？"
     if (edit.action === "edit") return "编辑凭证"
     return edit.account ? "重新授权" : "添加凭证"
@@ -1146,41 +1203,44 @@ export function ConnectorDetail({
     >
       <DialogContent
         data-workspace-settings=""
-        closeLabel={edit ? "关闭凭证弹窗" : "关闭连接器详情"}
+        closeLabel={planSetup ? t("close") : edit ? "关闭凭证弹窗" : "关闭连接器详情"}
         showCloseButton={!submitting}
-        className={cn(
-          "flex min-w-0 flex-col gap-0 overflow-hidden p-0 [overflow-wrap:anywhere]",
-          edit
-            ? "sm:max-w-xl"
-            : "max-h-[min(680px,calc(100dvh-2rem))] w-[680px] max-w-[calc(100vw-2rem)] has-[[data-tool-search]]:h-[680px] sm:max-w-[calc(100vw-2rem)]"
-        )}
+        className={cn("connector-access-dialog min-w-0 [overflow-wrap:anywhere]", edit && "connector-credential-dialog")}
       >
         <DialogHeader
           className={
             edit
               ? "shrink-0 pb-4 pl-6 pr-12 pt-6"
-              : "min-w-0 shrink-0 flex-row items-center gap-3 pb-5 pl-6 pr-14 pt-6 max-[480px]:pb-4 max-[480px]:pl-5 max-[480px]:pr-12 max-[480px]:pt-5"
+              : "connector-access-header"
           }
         >
-          {!edit && icon}
-          <DialogTitle
-            ref={first}
-            tabIndex={-1}
-            title={dialogTitle()}
-            className={
-              edit ? "outline-none" : "line-clamp-2 min-w-0 text-lg font-semibold leading-[1.4] outline-none"
-            }
-          >
-            {dialogTitle()}
-          </DialogTitle>
+          {edit ? (
+            <DialogTitle ref={first} tabIndex={-1} title={dialogTitle()} className="outline-none">
+              {dialogTitle()}
+            </DialogTitle>
+          ) : (
+            <div className="connector-access-heading">
+              <span className="connector-access-icon" aria-hidden="true">
+                {icon}
+              </span>
+              <DialogTitle
+                ref={first}
+                tabIndex={-1}
+                title={dialogTitle()}
+                className="min-w-0 font-semibold outline-none"
+              >
+                {dialogTitle()}
+              </DialogTitle>
+            </div>
+          )}
         </DialogHeader>
         <div
           ref={body}
           className={cn(
-            "min-h-0 min-w-0 overflow-y-auto overscroll-contain px-6",
             edit
-              ? "space-y-4 pb-5 pt-1"
-              : "flex flex-col gap-6 pb-6 max-[480px]:px-5 max-[480px]:pb-5 [&>*]:shrink-0"
+              ? "min-h-0 min-w-0 overflow-y-auto overscroll-contain px-6"
+              : "connector-access-body min-w-0",
+            edit && "space-y-4 pb-5 pt-1"
           )}
         >
           <DialogDescription className={edit ? "select-text" : "sr-only"}>
@@ -1233,7 +1293,7 @@ export function ConnectorDetail({
             </p>
           )}
           {!requestId && !edit && view.description && (
-            <p className="select-text whitespace-pre-wrap text-sm leading-[1.7] text-muted-foreground">
+            <p className="connector-access-description">
               {view.description}
             </p>
           )}
@@ -1252,7 +1312,7 @@ export function ConnectorDetail({
                 }}
               />
             ) : formEdit ? (
-              <AccountForm id={formId} service={service} edit={formEdit} busy={disabled} submit={submit} />
+              <AccountForm id={formId} service={service} edit={formEdit} busy={disabled} submit={submit} plan={planSetup} />
             ) : (
               <>
                 {(view.updateLabel || view.draft) && (
@@ -1268,7 +1328,7 @@ export function ConnectorDetail({
                   (view.personal ? (
                     <section className="grid min-w-0 grid-cols-1 gap-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="font-medium">我的凭证</h3>
+                        <h3 className="text-sm font-medium">{planSetup ? t("translation:resources.selectCredential") : "我的凭证"}</h3>
                         {view.canAddAccount && (
                           <Button
                             ref={addButton}
@@ -1282,14 +1342,14 @@ export function ConnectorDetail({
                               setEdit({ action: "connect" })
                             }}
                           >
-                            添加凭证
+                            {planSetup ? t("connectorPicker.addCredential") : "添加凭证"}
                           </Button>
                         )}
                       </div>
                       {!view.canAddAccount && <p>当前认证方式暂不支持在线配置，请联系管理员。</p>}
                       {!!accounts.length && (
                         <RadioGroup
-                          aria-label="使用的凭证"
+                          aria-label={planSetup ? t("translation:resources.selectCredential") : "使用的凭证"}
                           value={chosen?.id ?? ""}
                           disabled={disabled}
                           onValueChange={(id) => {
@@ -1305,7 +1365,7 @@ export function ConnectorDetail({
                               className="relative min-w-0 cursor-pointer justify-between gap-3 rounded-md border border-transparent px-3 py-2 font-normal hover:bg-accent/50 has-[[data-checked]]:border-primary has-[[data-checked]]:bg-accent has-[[data-disabled]]:cursor-not-allowed has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2"
                             >
                               <RadioGroupItem value={account.id} className="sr-only absolute after:hidden" />
-                              <AccountSummary account={account} label={accountLabel(account)} />
+                              <AccountSummary account={account} label={accountLabel(account)} plan={planSetup} />
                             </Label>
                           ))}
                         </RadioGroup>
@@ -1342,14 +1402,14 @@ export function ConnectorDetail({
             ))}
         </div>
         {enableFlow && !edit && !requestId && !stale && (
-          <DialogFooter className="shrink-0 border-t px-6 py-4 sm:items-center">
+          <DialogFooter className="connector-access-footer sm:items-center">
             {!onEnable && (
               <span role="status" className="min-w-0 flex-1 text-sm text-muted-foreground">
-                {preferenceError ?? "原设备已不可用。"}
+                {preferenceError ?? (planSetup ? t("connectorPicker.unavailable") : "原设备已不可用。")}
               </span>
             )}
             <Button type="button" variant="outline" disabled={changingDefault} onClick={onClose}>
-              {!onEnable || alreadyEnabled ? "关闭" : "取消"}
+              {planSetup ? t(!onEnable || alreadyEnabled ? "close" : "cancel") : !onEnable || alreadyEnabled ? "关闭" : "取消"}
             </Button>
             {preferenceError ? (
               <Button type="button" variant="outline" disabled={disabled} onClick={reloadPreferences}>
@@ -1361,26 +1421,27 @@ export function ConnectorDetail({
                   type="button"
                   disabled={disabled || !enableAccount || alreadyEnabled}
                   loading={changingDefault}
-                  title={sessionSetup ? "验证工具并在本次对话启用" : "在此设备的新会话中默认启用"}
+                  className={planSetup ? "h-auto min-h-9 max-w-full shrink whitespace-normal" : undefined}
+                  title={planSetup ? t("connectorPicker.enableRemember") : sessionSetup ? "验证工具并在" + targetLabel + "启用" : "在此设备的新会话中默认启用"}
                   aria-description={
                     chosen
-                      ? (sessionSetup ? "本次对话将使用：" : "此设备的新会话将使用：") + accountLabel(chosen)
+                      ? (planSetup ? "" : sessionSetup ? targetLabel + "将使用：" : "此设备的新会话将使用：") + accountLabel(chosen)
                       : undefined
                   }
                   onClick={() => {
                     if (!disabled && enableAccount && !alreadyEnabled) onEnable(enableAccount)
                   }}
                 >
-                  {alreadyEnabled ? "已启用" : sessionSetup ? "验证并启用" : "启用连接器"}
+                  {planSetup ? t("connectorPicker.enableRemember") : alreadyEnabled ? "已启用" : sessionSetup ? "验证并启用" : "启用连接器"}
                 </Button>
               )
             )}
           </DialogFooter>
         )}
         {formEdit && (
-          <DialogFooter className="shrink-0 border-t px-6 py-4">
+          <DialogFooter className="connector-access-footer">
             <Button type="button" variant="outline" disabled={disabled} onClick={cancelEdit}>
-              取消
+              {planSetup ? t("cancel") : "取消"}
             </Button>
             <Button
               type="submit"
@@ -1389,7 +1450,7 @@ export function ConnectorDetail({
               loading={!!busy}
               variant={revoke ? "destructive" : "default"}
             >
-              {busy ? busy + "…" : submitLabel}
+              {busy ? planSetup ? t("loading") : busy + "…" : submitLabel}
               {authorize && !disabled && (
                 <>
                   <HugeiconsIcon icon={ArrowUpRight01Icon} aria-hidden="true" />

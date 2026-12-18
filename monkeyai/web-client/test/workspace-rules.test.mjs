@@ -80,7 +80,7 @@ test("个人创建只写名称与原始正文，校验必填值，区分同名�
     Response.json({ error: { code: "name_conflict" } }, { status: 409 }),
     Response.json({ id, resource_id: id, approval_id: other, review_status: "pending" }, { status: 202 })
   )
-  for (const invalid of [{ name: " " }, { name: "x".repeat(201) }, { content: " \n" }])
+  for (const invalid of [{ name: " " }, { name: "x".repeat(201) }, { content: " \n" }, { content: " \u0085\t" }])
     await assert.rejects(client.save({ ...form, ...invalid }, signal))
   assert.deepEqual(await client.save({ ...form, name: " 报告 ", required: true, enabled: true }, signal), {
     id,

@@ -19,6 +19,7 @@
     "@hugeicons/react": "^1.1.10",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "^2.4.0",
+    "@reduxjs/toolkit": "^2.16.0",
     "@tiptap/core": "3.31.4",
     "@tiptap/extension-image": "3.31.4",
     "@tiptap/extension-list": "3.31.4",
@@ -42,8 +43,10 @@
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-i18next": "^17.0.13",
+    "react-redux": "^9.3.1",
     "react-router-dom": "^7.18.3",
-    "tailwind-merge": "^2.6.1"
+    "tailwind-merge": "^2.6.1",
+    "yaml": "2.9.0"
   },
   "devDependencies": {
     "@types/node": "^24",

@@ -1,6 +1,7 @@
 import type { Connector } from "./workspace-connectors"
 import type { CatalogItem } from "./workspace-experts"
 import type { Rule } from "./workspace-rules"
+import { resourceImages } from "./resource-images.ts"
 
 type Data = { connector: Connector; expert: CatalogItem; rule: Rule }
 export type ResourceKind = keyof Data
@@ -12,6 +13,32 @@ const kinds: ResourceKind[] = ["connector", "expert", "rule"]
 const fresh = 15000,
   maxAge = 300000
 let current: ReturnType<typeof create> | undefined
+
+function temporaryImage(blob: Blob, caller: AbortSignal) {
+  caller.throwIfAborted()
+  const url = URL.createObjectURL(blob)
+  caller.addEventListener("abort", () => URL.revokeObjectURL(url), { once: true })
+  return { blob, url, discard: () => {} }
+}
+
+export async function resourceImage(
+  getToken: () => string | undefined,
+  kind: ResourceKind,
+  id: string,
+  version: string | undefined,
+  caller: AbortSignal,
+  load: (signal: AbortSignal) => Promise<Blob>
+) {
+  caller.throwIfAborted()
+  const token = getToken()
+  const scope = token && current?.owns(token) ? current : undefined
+  if (!scope || !version) return temporaryImage(await load(caller), caller)
+  if (!scope.valid()) throw new Error("工作台授权已变化。")
+  const { src: url, blob, discard } = await scope.images.read(kind + ":" + id, version, load, caller)
+  caller.throwIfAborted()
+  if (!scope.valid() || getToken() !== token) throw new Error("工作台授权已变化。")
+  return { blob, url, discard }
+}
 
 // 持久层只允许首屏展示摘要。即使浏览器存储被修改，也不恢复权限、正文、分享对象、凭证和 URL。
 function summary(item: CatalogItem & Connector, user: string) {
@@ -119,6 +146,7 @@ function visible<T extends CatalogItem & Connector>(item: T, kind: ResourceKind)
   } as T
 }
 function create(user: string, grant: Grant) {
+  const images = resourceImages()
   type Entry = { time: number; items: CatalogItem[] }
   const saved = new Map<ResourceKind, Entry>()
   const pages = new Map<ResourceKind, ReturnType<typeof directory>>()
@@ -146,11 +174,14 @@ function create(user: string, grant: Grant) {
     }
   }
   function directory<T extends CatalogItem>(kind: ResourceKind) {
+    // 摘要不落盘图片路径；目录重新校验期间只展示本次授权已加载的图片。
+    const versions = new Map<string, string>()
     let recent: { items: T[]; time: number; total: number; complete: boolean } | undefined
     let pending: Promise<T[]> | undefined,
       controller: AbortController | undefined,
       expiry: ReturnType<typeof setTimeout> | undefined
     function clear() {
+      versions.clear()
       controller?.abort()
       controller = undefined
       pending = undefined
@@ -163,7 +194,13 @@ function create(user: string, grant: Grant) {
       const age = Date.now() - (recent?.time ?? 0)
       if (recent && age >= 0 && age < fresh) return recent.items
       const entry = saved.get(kind)
-      if (entry && Date.now() >= entry.time && Date.now() - entry.time < maxAge) return entry.items as T[]
+      if (!entry || Date.now() < entry.time || Date.now() - entry.time >= maxAge) return
+      if (!versions.size) return entry.items as T[]
+      return entry.items.map(item => {
+        const version = versions.get(item.id)
+        if (!version || !images.has(kind + ":" + item.id, version)) return item
+        return { ...item, [kind === "expert" ? "avatar_path" : "icon_path"]: version }
+      }) as T[]
     }
     function read(load: Load<T>, firstOnly = false): Promise<T[]> {
       if (!valid()) return Promise.reject(new Error("工作台授权已变化。"))
@@ -191,7 +228,13 @@ function create(user: string, grant: Grant) {
             Math.min(fresh, grant.expiresAt - time)
           )
           ;(expiry as unknown as { unref?: () => void }).unref?.()
-          saved.set(kind, { time, items: items.slice(0, 100).map((v) => summary(v, user)) })
+          const first = items.slice(0, 100)
+          versions.clear()
+          for (const item of first) {
+            const version = kind === "expert" ? item.avatar_path : (item as Connector).icon_path
+            if (version) versions.set(item.id, version)
+          }
+          saved.set(kind, { time, items: first.map((v) => summary(v, user)) })
           persist()
           return items
         })
@@ -216,6 +259,8 @@ function create(user: string, grant: Grant) {
   }
   return {
     identity,
+    valid,
+    images,
     matches: (u: string, g: Grant) => u === user && g.token === grant.token && g.expiresAt === grant.expiresAt,
     owns: (token: string) => token === grant.token,
     for<K extends ResourceKind>(kind: K) {
@@ -227,6 +272,7 @@ function create(user: string, grant: Grant) {
       return result as ReturnType<typeof directory<Data[K]>>
     },
     invalidate(kind?: ResourceKind) {
+      if (!kind) images.clear()
       for (const key of kinds)
         if (!kind || key === kind) {
           pages.get(key)?.clear()
@@ -251,4 +297,7 @@ export function clearResourceFirstPages() {
 }
 export function invalidateResourcePages(token: string, kind?: ResourceKind) {
   if (current?.owns(token)) current.invalidate(kind)
+}
+export function invalidateResourceImage(token: string, kind: ResourceKind, id: string) {
+  if (current?.owns(token)) current.images.invalidate(kind + ":" + id)
 }

@@ -35,8 +35,8 @@ function api(t, ...replies) {
   })
   return calls
 }
-const detail = (extra = {}) =>
-  Response.json({ ...mine, ...form, revision: 7, ...extra }, { headers: { ETag: '"7"' } })
+const detail = (extra = {}, etag = '"7"') =>
+  Response.json({ ...mine, ...form, revision: 7, ...extra }, { headers: { ETag: etag } })
 const policy = {
   value: {
     expert: { write: "allow", share: "approval" },
@@ -115,6 +115,37 @@ test("编辑只更新变化字段，显式清空依赖和头像，保留连接�
   assert.equal(calls.at(-1).method, "PUT")
   assert.throws(() => expertInput({ ...form, skill_ids: ["a", "a"] }))
   assert.throws(() => expertInput({ ...form, knowledge_base_ids: Array(51).fill("a") }))
+})
+test("个人专家详情被代理弱化 ETag 时，打开和保存前复核使用同一发布版本", async (t) => {
+  const weak = () => detail({}, 'W/"7"')
+  const calls = api(t, weak(), detail(), mine, detail(), weak(), new Response(null, { status: 412 }))
+  const before = await client.edit(id, signal)
+  assert.equal(before.etag, '"7"')
+  assert.equal(before.form.prompt, form.prompt)
+  await client.save({ ...before.form, prompt: "新设定" }, signal, before)
+  assert.deepEqual(calls[2].body, { name: mine.name, prompt: "新设定" })
+  const next = await client.edit(id, signal)
+  await assert.rejects(client.save({ ...next.form, prompt: "再次修改" }, signal, next), RefreshRequired)
+  assert.deepEqual(calls.map((c) => c.method), ["GET", "GET", "PUT", "GET", "GET", "PUT"])
+  assert.equal(calls[2].headers.get("If-Match"), '"7"')
+  assert.equal(calls[5].headers.get("If-Match"), '"7"')
+})
+test("专家弱版本须与正文及本人身份相符，保存前发布版本变化时不写入", async (t) => {
+  const invalid = [
+    detail({ revision: undefined }, 'W/"7"'),
+    detail({ revision: "7" }, 'W/"7"'),
+    detail({ revision: 8 }, 'W/"7"'),
+    detail({ revision: 0 }, 'W/"0"'),
+    detail({ revision: 9007199254740992 }, 'W/"9007199254740992"'),
+    detail({}, 'W/"07"'),
+    detail({ user: { id: recipient } }, 'W/"7"'),
+    detail({ id: recipient }, 'W/"7"'),
+  ]
+  const calls = api(t, ...invalid, detail(), detail({ revision: 8 }, 'W/"8"'))
+  for (const _ of invalid) await assert.rejects(client.edit(id, signal), RefreshRequired)
+  const before = await client.edit(id, signal)
+  await assert.rejects(client.save(form, signal, before), /专家已更新/)
+  assert.ok(calls.every((c) => c.method === "GET"))
 })
 test("第一版审核稿可修改不可删除；更新稿在提交前发生变化时停止", async (t) => {
   const draft = {
@@ -248,7 +279,34 @@ const dependencies = [
   { knowledge_bases: [{ ...mine, id: "k" }], total_count: 1 },
   { connectors: [{ ...mine, id: "c" }], total_count: 1 },
   { version: 1, available: true },
+  { experts: [], total_count: 0 },
 ]
+test("同名个人专家（含待审）在任何依赖写入前停止；不覆盖已有配置", async t => {
+  const pkg = await parseExpertPackage(zip(), signal)
+  const calls = api(t, policy, ...dependencies.slice(0, -1), {
+    experts: [{ ...mine, review_status: "pending", has_effective_content: false }], total_count: 1,
+  })
+  const result = await importExpert(client, pkg, ["k"], ["c"], signal, () => {})
+  assert.match(result.failure, /同名专家/)
+  assert.ok(calls.every(call => call.method === "GET"))
+  assert.match(calls.at(-1).url, /experts.*owner=mine/)
+})
+test("技能预检按 YAML 解析多行简介，拒绝重复键、非字符串字段和未闭合元信息", async () => {
+  const skill = header => parseExpertPackage(zip({ "skills/checks/SKILL.md": "---\r\n" + header }), signal)
+  const pkg = await skill('name: "checks"\r\ndescription: >-\r\n  检查\r\n  文档\r\n---\r\n任务')
+  assert.equal(pkg.steps[0].description, "检查 文档")
+  for (const header of ["name: checks\nname: other\ndescription: 测试\n---\n", "name: checks\ndescription: false\n---\n", "name: checks\ndescription: 示例\n---"])
+    await assert.rejects(skill(header), /SKILL.md/)
+})
+test("确认时发现选库权限被撤下、依赖被禁用或待审时，不绑定、不提交", async t => {
+  const pkg = await parseExpertPackage(zip(), signal)
+  const calls = api(t, policy, ...dependencies.map(d => d.knowledge_bases ? {
+    knowledge_bases: [{ ...mine, id: "k", permissions: { can_read: false } }], total_count: 1,
+  } : d))
+  const result = await importExpert(client, pkg, ["k"], ["c"], signal, () => {})
+  assert.equal(result.created, false)
+  assert.ok(calls.every(call => call.method === "GET"))
+})
 test("确认导入按顺序提交技能包、规则和专家，只绑定明确选择的知识库和连接器", async (t) => {
   const pkg = await parseExpertPackage(zip(), signal)
   const calls = api(

@@ -7,6 +7,7 @@ import { category, resourceReader, title, type CatalogItem, type Source } from "
 import type { FirstPage } from "./resource-first-pages"
 
 export type RuleForm = { name: string; content: string }
+export const hasRuleContent = (value: string) => /[^\s\u0085]/u.test(value)
 export type Rule = CatalogItem & { content: string; required: boolean }
 const normalize = (s: string) => s.normalize("NFKC").trim().toLocaleLowerCase()
 const compare = new Intl.Collator("zh-CN-u-co-pinyin", { numeric: true, sensitivity: "base" }).compare
@@ -96,7 +97,7 @@ export function ruleClient(getToken: () => string | undefined, owner: string) {
     const name = form.name.trim(),
       content = form.content
     if (!name || name.length > 200) throw new ConnectorFieldError("name", "请填写不超过 200 个字符的名称")
-    if (!content.trim()) throw new ConnectorFieldError("content", "请填写规则内容")
+    if (!hasRuleContent(content)) throw new ConnectorFieldError("content", "请填写规则内容")
     if (!owner) throw new RefreshRequired("请重新确认当前账号。")
     if (before) await check(before, signal)
     const res = await request(

@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { Tabs as BaseTabs } from "@base-ui/react/tabs"
 import type { AccessSetup } from "@/lib/device-connectors"
 import { useSettingPages } from "./use-setting-pages"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -26,8 +27,6 @@ import {
   RefreshIcon,
   Search01Icon,
   Share08Icon,
-  ViewIcon,
-  ViewOffSlashIcon,
 } from "@hugeicons/core-free-icons"
 import {
   Dialog,
@@ -54,7 +53,6 @@ import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { Card, CardContent, CardDescription, CardFooter } from "@/components/ui/card"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -69,11 +67,10 @@ import { useAuth } from "@/hooks/use-auth"
 import { cn } from "@/lib/utils"
 import { maskEmail, maskName, useIdentityPreference } from "./identity-preference"
 import { beginDeviceAuthorization, restoreDeviceGrant } from "@/lib/workspace-oauth"
+import "./connector-catalog.css"
 import {
   authorizationRecord,
-  changeConnectorDefault,
   defaultConnectorAccount,
-  readConnectorDefaults,
   type ConnectorDefaults,
   connectorClient,
   connectorPublicFieldIssue,
@@ -83,6 +80,7 @@ import {
   ConnectorRefreshRequired,
   type ConnectorAuth,
   type ConnectorEdit,
+  type CreationReceipt,
   type ConnectorPolicies,
   groupConnectors,
   untaggedConnector,
@@ -91,18 +89,20 @@ import {
   presentation,
   WorkspaceAuthError,
   type Connector,
+  type ConnectorAccount,
   type ConnectorClient,
 } from "@/lib/workspace-connectors"
-import { ConnectorDetail, useCredentialHeaders } from "./connector-detail"
+import { ConnectorDetail, ConnectorSecretInput, useCredentialHeaders } from "./connector-detail"
 import { ConnectorSharingDialog, ReviewTicket } from "./connector-sharing-dialog"
-import { DeviceSkillContext } from "./device-skill-context"
+import { DeviceSkillContext, useDeviceSettings } from "./device-skill-context"
 
 export type ChatSetup = {
   id?: string
   account?: string
   create?: AccessSetup
-  created: (receipt: { id: string; pending: boolean }) => void
+  created: (receipt: CreationReceipt, auth: ConnectorAuth, name: string) => void
   enable: (account: string) => Promise<void>
+  close: () => void
 }
 export const ChatSetupContext = createContext<ChatSetup | undefined>(undefined)
 export function ConnectorSettingsPanel() {
@@ -121,25 +121,18 @@ export function ServiceIcon({
   size?: "lg"
   className?: string
 }) {
-  const [src, setSrc] = useState("")
+  const [image, setImage] = useState<{ src: string; discard: () => void }>()
   useEffect(() => {
-    setSrc("")
+    setImage(undefined)
     if (!service.icon_path) return
     const controller = new AbortController()
-    let url = ""
     void client
       .icon(service, controller.signal)
-      .then((blob) => {
-        if (!controller.signal.aborted && blob.type.startsWith("image/")) {
-          url = URL.createObjectURL(blob)
-          setSrc(url)
-        }
+      .then(({ url, discard }) => {
+        if (!controller.signal.aborted) setImage({ src: url, discard })
       })
       .catch(() => {})
-    return () => {
-      controller.abort()
-      if (url) URL.revokeObjectURL(url)
-    }
+    return () => controller.abort()
   }, [service.id, service.icon_path, client])
   return (
     <Avatar
@@ -147,7 +140,8 @@ export function ServiceIcon({
       size={size}
       className={cn("overflow-hidden rounded-lg bg-muted after:rounded-lg", className)}
     >
-      {src && <AvatarImage src={src} alt="" draggable={false} className="rounded-none object-contain" />}
+      {image && <AvatarImage src={image.src} alt="" draggable={false} className="rounded-none object-contain"
+        onLoadingStatusChange={status => { if (status === "error") image.discard() }} />}
       <AvatarFallback className="rounded-none">
         <HugeiconsIcon icon={McpServerIcon} size={size ? 24 : 22} strokeWidth={1.6} aria-hidden="true" />
       </AvatarFallback>
@@ -193,7 +187,6 @@ function Creator({ user, hidden }: { user: Connector["user"]; hidden: boolean })
 function CatalogItem({
   row,
   client,
-  list,
   hidden,
   loading,
   changeTags,
@@ -205,11 +198,13 @@ function CatalogItem({
   onTest,
   defaults,
   changing,
+  defaultsUnavailable,
+  defaultIssue,
+  recheck,
   changeDefault,
 }: {
   row: ConnectorRow
   client: ConnectorClient
-  list: boolean
   hidden: boolean
   loading: boolean
   changeTags: (ids: string[]) => void
@@ -221,6 +216,9 @@ function CatalogItem({
   onTest: (row: ConnectorRow) => void
   defaults?: ConnectorDefaults
   changing: boolean
+  defaultsUnavailable: boolean
+  defaultIssue?: string
+  recheck: () => void
   changeDefault: (row: ConnectorRow, enabled: boolean, accountId?: string) => void
 }) {
   const {
@@ -262,30 +260,12 @@ function CatalogItem({
     if (menu.current) openService(menu.current, service.id, target)
   }
   return (
-    <li className="min-w-0">
-      <Card
-        className={cn(
-          "grid h-full min-w-0 grid-cols-[2rem_minmax(0,1fr)_auto] gap-2.5 bg-transparent shadow-none ring-0 transition-colors motion-reduce:transition-none",
-          list
-            ? "grid-rows-[auto_auto_auto] gap-y-[3px] rounded-none border-b px-1 py-3.5 hover:rounded-[10px] hover:bg-muted focus-within:rounded-[10px] focus-within:bg-muted [@container(min-width:641px)]:grid-cols-[2rem_minmax(0,1fr)_14rem_auto] [@container(min-width:641px)]:grid-rows-[auto_auto] [@container(min-width:641px)]:gap-x-4 [@container(min-width:641px)]:px-2"
-            : "grid-rows-[auto_1fr_auto] rounded-[14px] border border-border/70 p-4 hover:border-border focus-within:border-border"
-        )}
-      >
-        <ServiceIcon
-          service={service}
-          client={client}
-          className={cn(
-            "col-start-1 rounded-[8px] after:hidden",
-            list ? "row-span-full mt-0.5 self-start" : "row-start-1"
-          )}
-        />
+    <li className="connector-resource">
+        <ServiceIcon service={service} client={client} className="connector-resource-icon" />
         <div
-          className={cn(
-            "col-start-2 row-start-1 min-w-0 self-center",
-            list && "flex flex-wrap items-center gap-x-3 gap-y-1"
-          )}
+          className="connector-resource-identity"
         >
-          <h3 className="flex min-w-0">
+          <h3 className="connector-resource-name">
             <Button
               variant="link"
               title={title}
@@ -293,21 +273,13 @@ function CatalogItem({
               disabled={loading}
               aria-label={[title, label, updateLabel, pending ? "查看进度" : "查看详情"].filter(Boolean).join("，")}
               onClick={(event) => openService(event.currentTarget, service.id)}
-              className={cn(
-                "h-auto min-w-0 max-w-full justify-start whitespace-normal border-0 p-0 text-start text-foreground hover:no-underline",
-                list ? "text-sm leading-[22px]" : "text-base leading-6"
-              )}
+              className="connector-resource-open"
             >
-              <span className="line-clamp-2 [overflow-wrap:anywhere]">{title}</span>
+              {title}
             </Button>
           </h3>
           {(showStatus || review || updateLabel || feedback) && (
-            <div
-              className={cn(
-                "flex min-w-0 flex-wrap items-center gap-1 [overflow-wrap:anywhere]",
-                !list && "mt-[5px]"
-              )}
-            >
+            <div className="connector-resource-statuses">
               {review ? (
                 <Popover key={review.approvalId}>
                   <PopoverTrigger
@@ -380,30 +352,19 @@ function CatalogItem({
           )}
         </div>
         {(description || !!tags?.length) && (
-          <CardContent
-            className={cn(
-              "row-start-2 min-w-0 gap-1.5 px-0",
-              list ? "col-start-2 col-end-[-1] [@container(min-width:641px)]:col-end-3" : "col-span-full"
-            )}
-          >
+          <div className="connector-resource-content">
             {description && (
-              <CardDescription
-                className={cn(
-                  "min-w-0 select-text [overflow-wrap:anywhere]",
-                  list ? "line-clamp-1 text-[13px] leading-5" : "line-clamp-2 leading-[21px]"
-                )}
-              >
+              <p className="connector-resource-description">
                 {description}
-              </CardDescription>
+              </p>
             )}
             {!!tags?.length && (
-              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+              <div className="connector-resource-tags">
                 {tags.slice(0, 3).map((item) => (
                   <Badge
                     key={item.id}
                     variant="secondary"
                     render={<button type="button" disabled={loading} onClick={() => changeTags([item.id])} />}
-                    className="max-w-full rounded-full bg-muted font-normal text-muted-foreground hover:text-foreground focus-visible:text-foreground disabled:opacity-50"
                     aria-label={"按标签筛选：" + item.name}
                   >
                     <span className="truncate" title={item.name}>
@@ -414,15 +375,9 @@ function CatalogItem({
                 {tags.length > 3 && <span>+{tags.length - 3}</span>}
               </div>
             )}
-          </CardContent>
+          </div>
         )}
-        <div
-          className={cn(
-            "col-start-3 row-start-1 inline-flex items-center gap-1 self-start justify-self-end text-muted-foreground",
-            list &&
-              "[@container(min-width:641px)]:col-start-4 [@container(min-width:641px)]:row-span-full [@container(min-width:641px)]:self-center"
-          )}
-        >
+        <div className="connector-resource-actions">
           {row.source === "我创建的" && service.ownership_type === "user" && (
             <Button
               type="button"
@@ -447,7 +402,7 @@ function CatalogItem({
             >
               <HugeiconsIcon icon={MoreHorizontalIcon} size={16} aria-hidden="true" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-40">
+            <DropdownMenuContent align="end" className="connector-actions-menu min-w-40">
               {onEdit && row.source === "我创建的" && (
                 <DropdownMenuItem onClick={() => menu.current && onEdit(menu.current, service.id)}>
                   编辑
@@ -486,65 +441,60 @@ function CatalogItem({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <CardFooter
-          className={cn(
-            "min-h-6 min-w-0 flex-wrap gap-x-4 gap-y-2 px-0 text-xs text-muted-foreground [@container(max-width:400px)]:gap-x-3",
-            list
-              ? "col-start-2 col-end-[-1] row-start-3 [@container(max-width:640px)]:pt-1 [@container(min-width:641px)]:col-start-3 [@container(min-width:641px)]:col-end-4 [@container(min-width:641px)]:row-span-full [@container(min-width:641px)]:grid [@container(min-width:641px)]:grid-cols-[minmax(0,64px)_minmax(0,1fr)_28px] [@container(min-width:641px)]:gap-5 [@container(min-width:641px)]:self-center"
-              : "col-span-full row-start-3"
-          )}
-        >
-          <div className={cn("flex min-w-0 flex-[1_1_80px] items-center gap-1.5", list && "flex-wrap gap-0.5")}>
+        <div className="connector-resource-footer">
+          <div className="connector-resource-owner">
             <Creator user={service.user} hidden={hidden} />
             {row.sharingSummary && (
-              <span className="max-w-full truncate" title={row.sharingSummary}>
+              <span className="connector-resource-sharing" title={row.sharingSummary}>
                 {row.sharingSummary}
               </span>
             )}
           </div>
-          <Button
-            size="sm"
-            variant={configure ? "secondary" : "link"}
-            className={cn(
-              "h-auto min-h-6 min-w-0 max-w-full justify-self-end whitespace-normal text-end text-xs",
-              !configure &&
-                "border-0 p-0 text-muted-foreground hover:text-foreground hover:no-underline focus-visible:text-foreground"
-            )}
-            disabled={loading}
-            aria-label={action + "：" + title}
-            aria-haspopup="dialog"
-            onClick={(event) => openService(event.currentTarget, service.id, entry)}
-          >
-            {action}
-          </Button>
+          <div className="connector-resource-access">
+            <Button
+              size="sm"
+              variant={configure ? "secondary" : "link"}
+              data-needs-setup={configure || undefined}
+              disabled={loading}
+              aria-label={action + "：" + title}
+              aria-haspopup="dialog"
+              onClick={(event) => openService(event.currentTarget, service.id, entry)}
+            >
+              {action}
+            </Button>
+            {defaultIssue === "failed" && <span role="status" className="text-xs text-destructive">未保存，请重试</span>}
+            {defaultIssue === "unknown" && <Button size="xs" variant="outline" onClick={recheck}>核对状态</Button>}
+          </div>
           {defaults && !draft && (
-            <Tooltip>
-              <TooltipTrigger
-                data-slot="switch"
-                render={
-                  <Switch
-                    ref={toggle}
-                    size="sm"
-                    className="mx-1 cursor-pointer"
-                    checked={defaults.enabled.has(service.id)}
-                    aria-label={"默认启用「" + title + "」"}
-                    disabled={changing || loading || (teamAuth && !defaults.enabled.has(service.id))}
-                    onCheckedChange={(enabled) => {
-                      const accountId = defaultConnectorAccount(service, defaults.bindings.get(service.id))
-                      if (enabled && personal && (!accountId || pending)) {
-                        if (toggle.current) openService(toggle.current, service.id, "enable")
-                        return
-                      }
-                      changeDefault(row, enabled, enabled && personal ? accountId : undefined)
-                    }}
-                  />
-                }
-              />
-              <TooltipContent>在此设备的新会话中默认启用</TooltipContent>
-            </Tooltip>
+            <div className="connector-resource-default">
+              <Tooltip>
+                <TooltipTrigger
+                  data-slot="switch"
+                  render={
+                    <Switch
+                      ref={toggle}
+                      size="sm"
+                      className="cursor-pointer"
+                      checked={defaults.enabled.has(service.id)}
+                      aria-label={"默认启用「" + title + "」"}
+                      aria-busy={changing}
+                      disabled={defaultsUnavailable || changing || loading || (teamAuth && !defaults.enabled.has(service.id))}
+                      onCheckedChange={(enabled) => {
+                        const accountId = defaultConnectorAccount(service, defaults.bindings.get(service.id))
+                        if (enabled && personal && (!accountId || pending)) {
+                          if (toggle.current) openService(toggle.current, service.id, "enable")
+                          return
+                        }
+                        changeDefault(row, enabled, enabled && personal ? accountId : undefined)
+                      }}
+                    />
+                  }
+                />
+                <TooltipContent>在此设备的新会话中默认启用</TooltipContent>
+              </Tooltip>
+            </div>
           )}
-        </CardFooter>
-      </Card>
+        </div>
     </li>
   )
 }
@@ -559,23 +509,19 @@ function Directory({ user }: { user: string }) {
   const opened = useRef(false)
   const { showToast } = useAppToast()
   const device = useContext(DeviceSkillContext)
-  const [preferences, setPreferences] = useState<{
-    device: typeof device
-    defaults?: ConnectorDefaults
-    initialDefaults?: ReadonlySet<string>
-    error?: string
-  }>()
-  const initialDefaults = device && device === preferences?.device ? preferences?.initialDefaults : undefined
-  const defaults =
-    device && device === preferences?.device && !device.connectionSignal?.aborted
-      ? preferences?.defaults
-      : undefined
-  const preferenceError = device && device === preferences?.device ? preferences?.error : undefined
+  const { library, settings } = useDeviceSettings(device)
+  useEffect(() => { void device?.defaultViews?.connect() }, [device])
+  const defaults = settings?.connectors
+  const [initial, setInitial] = useState<{ library: typeof library; values: ReadonlySet<string> }>()
+  const initialDefaults = initial?.library === library ? initial?.values : defaults?.enabled
+  const preferenceError = settings && (settings.failed || (!settings.cached && !defaults))
+    ? defaults ? "默认设置刷新失败，当前显示上次确认的设置。" : "未能读取设备的默认设置。"
+    : ""
   const [onlyDefaults, setOnlyDefaults] = useState(false)
   const [changing, setChanging] = useState(false)
-  const write = useRef<AbortController | null>(null)
-  const read = useRef<AbortController | null>(null)
-  const [reloadPreferences, setReloadPreferences] = useState(0)
+  function reloadPreferences() {
+    library?.refreshSettings()
+  }
   const client = useMemo(() => connectorClient(() => restoreDeviceGrant(user)?.token), [user])
   // 未收到目录与已确认的空目录不同，刷新时保留现有来源和操作焦点。
   const pages = useSettingPages(user)
@@ -598,10 +544,18 @@ function Directory({ user }: { user: string }) {
   const before = editor?.before
   const canWrite = policy === "allow" || policy === "approval"
   const [saving, setSaving] = useState(false)
-  const [auth, setAuth] = useState<ConnectorAuth>("none")
+  const [auth, setAuth] = useState<ConnectorAuth | null>("none")
   const [showSecret, setShowSecret] = useState(false)
-  const headers = useCredentialHeaders()
+  const draft = !editor?.id ? setup?.create : undefined
+  const authHint =
+    draft && !draft.auth
+      ? draft.conflict
+        ? "接入说明有冲突，未自动填写。请核对服务提供方的配置。"
+        : "接入说明未明确认证方式，请核对后选择。"
+      : undefined
+  const headers = useCredentialHeaders(setup?.create ? [setup.create.header ?? ""] : undefined)
   const inlineHeaders = !editor?.id && auth === "http_header" && policy === "allow"
+  const withCredential = inlineHeaders && (!!draft || headers.hasRows)
   const [issue, setIssue] = useState<Error>()
   const [publicIssues, setPublicIssues] = useState<Partial<Record<"name" | "description", string>>>({})
   const [credentialIssues, setCredentialIssues] = useState<{ id: string; message: string }[]>([])
@@ -650,6 +604,7 @@ function Directory({ user }: { user: string }) {
     setSelection({ id, entry, enableDevice: entry === "enable" ? device : undefined })
   }
   function closeService() {
+    if (setup?.id && setup.id === selection?.id) return setup.close()
     setSelection(undefined)
     requestAnimationFrame(() =>
       (opener.current?.isConnected && !opener.current.disabled ? opener.current : search.current)?.focus()
@@ -662,12 +617,23 @@ function Directory({ user }: { user: string }) {
     requestAnimationFrame(() => authorizeButton.current?.focus())
   }, [])
   const refresh = () => {
+    reloadPreferences()
     pages?.invalidate("connector")
     activeTest.current?.abort()
     activeTest.current = null
     setTest(undefined)
     setLoading(true)
     setRevision((v) => v + 1)
+  }
+  function tested(service: Connector, account?: ConnectorAccount) {
+    setCatalog((current) => current?.map((item) => {
+      if (item !== service) return item
+      if (!account) return { ...item, connection_status: "connected" }
+      const credentials = item.credentials?.map((entry) =>
+        entry === account ? { ...entry, connection_status: "connected", last_checked_at: new Date().toISOString() } : entry
+      )
+      return { ...item, credentials }
+    }))
   }
   async function testConnection(row: ConnectorRow) {
     if (loading || activeTest.current || row.draft || row.personal || row.teamAuth) return
@@ -687,9 +653,7 @@ function Directory({ user }: { user: string }) {
         setTest(undefined)
         showToast({ status: "success", title: message })
       }
-      setCatalog((current) =>
-        current?.map((item) => (item === service ? { ...item, connection_status: "connected" } : item))
-      )
+      tested(service)
     } catch (reason) {
       if (activeTest.current !== controller) return
       if (reason instanceof WorkspaceAuthError) {
@@ -714,68 +678,18 @@ function Directory({ user }: { user: string }) {
   useEffect(() => {
     setOnlyDefaults(false)
     setChanging(false)
-    setPreferences(undefined)
-    return () => {
-      write.current?.abort()
-      write.current = null
-    }
   }, [device])
   useEffect(() => {
-    if (!device?.skillConfig || !device.canWrite || device.connectionSignal?.aborted) return
-    function load() {
-      if (!device || write.current || device.connectionSignal?.aborted) return
-      read.current?.abort()
-      const controller = new AbortController()
-      read.current = controller
-      const timeout = window.setTimeout(() => controller.abort(), 15000)
-      void readConnectorDefaults(device, controller.signal)
-        .then((value) => {
-          if (read.current === controller)
-            setPreferences((previous) => ({
-              device,
-              defaults: value,
-              // 只在进入当前设备目录时确定优先顺序，改变开关不移动用户正在操作的卡片。
-              initialDefaults:
-                previous?.device === device ? (previous.initialDefaults ?? value.enabled) : value.enabled,
-            }))
-        })
-        .catch(() => {
-          if (read.current === controller) setPreferences({ device, error: "未能读取设备的默认设置。" })
-        })
-        .finally(() => window.clearTimeout(timeout))
-    }
-    load()
-    const unsubscribe = device.watchConfig?.(load)
-    return () => {
-      unsubscribe?.()
-      read.current?.abort()
-      read.current = null
-    }
-  }, [device, revision, reloadPreferences])
+    // 只在进入当前设备目录时确定优先顺序，改变开关不移动用户正在操作的卡片。
+    if (defaults && !settings?.cached && initial?.library !== library) setInitial({ library, values: defaults.enabled })
+  }, [defaults, initial, library, settings?.cached])
   async function changeDefault(row: ConnectorRow, enabled: boolean, accountId?: string) {
-    if (!device || !defaults || write.current || loading) return
+    if (!device || !library || !defaults || settings?.cached || preferenceError || defaults.pending?.has(row.service.id) || loading) return
     const confirming = selection?.entry === "enable"
     if (confirming && (selection.enableDevice !== device || selection.id !== row.service.id)) return
-    const controller = new AbortController()
-    write.current = controller
-    read.current?.abort()
-    read.current = null
-    setChanging(true)
-    const timeout = window.setTimeout(() => controller.abort(), 30000)
-    try {
-      const value = await changeConnectorDefault(device, row, enabled, controller.signal, accountId)
-      if (write.current !== controller) return
-      setPreferences({ device, defaults: value, initialDefaults })
-      if (confirming && enabled) closeService()
-    } catch {
-      if (write.current === controller) setPreferences({ device, error: "未确认默认设置，请刷新核对。" })
-    } finally {
-      window.clearTimeout(timeout)
-      if (write.current === controller) {
-        write.current = null
-        setChanging(false)
-      }
-    }
+    const saving = library.changeConnectorDefault(row, enabled, accountId)
+    if (confirming && enabled) closeService()
+    await saving.catch(() => { /* 错误随对应连接器行展示 */ })
   }
   useEffect(
     () => () => {
@@ -818,6 +732,10 @@ function Directory({ user }: { user: string }) {
     setShowSecret(false)
     setEditor(undefined)
   }
+  function cancelEditor() {
+    if (draft && setup) setup.close()
+    else closeEditor()
+  }
   async function openEditor(button?: HTMLButtonElement, id?: string, removing = false) {
     if (inFlight.current || (!removing && !canWrite) || (removing && !id)) return
     if (
@@ -835,7 +753,7 @@ function Directory({ user }: { user: string }) {
     editOpener.current = button ?? null
     setIssue(undefined)
     setPublicIssues({})
-    setAuth((!id && setup?.create?.auth) || "none")
+    setAuth(!id && setup?.create ? (setup.create.auth ?? null) : "none")
     setShowSecret(false)
     headers.reset()
     setEditor({ id, removing })
@@ -939,6 +857,7 @@ function Directory({ user }: { user: string }) {
       !editor ||
       editor.removing ||
       !canWrite ||
+      !auth ||
       (editor.id && before?.id !== editor.id) ||
       issue instanceof ConnectorRefreshRequired
     )
@@ -948,7 +867,6 @@ function Directory({ user }: { user: string }) {
       return
     }
     const data = new FormData(form)
-    const withCredential = inlineHeaders && headers.hasRows
     const values = withCredential ? headers.read(form, data) : undefined
     if (withCredential && !values) return
     const controller = new AbortController()
@@ -973,9 +891,14 @@ function Directory({ user }: { user: string }) {
         data,
         auth,
         controller.signal,
-        values ? { user, headers: values } : undefined
+        values || draft ? { user, headers: values } : undefined
       )
       if (inFlight.current !== controller) return
+      if (draft && setup) {
+        // 聊天接入由原请求接管，不跳转到设置目录，也不把定义已保存当成启用成功。
+        setup.created(receipt, auth, String(data.get("name")).trim())
+        return
+      }
       let message = ""
       if (receipt.pending && values) message = "已提交审核，个人凭证未保存。"
       else if (receipt.credential === "unconfirmed") message = "连接器已创建，凭证保存结果未确认。"
@@ -990,7 +913,6 @@ function Directory({ user }: { user: string }) {
           title: receipt.credential === "saved" ? "连接器和个人凭证已保存" : "连接器已创建",
         })
       showMine()
-      if (setup?.create) setup.created(receipt)
     } catch (reason) {
       if (inFlight.current !== controller) return
       if (reason instanceof WorkspaceAuthError) {
@@ -1237,10 +1159,10 @@ function Directory({ user }: { user: string }) {
   const policyLabel = restriction || (unknownRules ? "权限未确认" : "")
   const hint = "连接应用和服务，让助手查询日程、更新工单等。需要认证时，使用你自己的凭证。"
   return (
-    <section aria-label="连接器管理" className="flex min-w-0 flex-col gap-6 text-sm [container-type:inline-size]">
-      <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="flex min-w-[min(100%,180px)] flex-1 items-center gap-1.5 [container-type:inline-size]">
-          <h2 className="max-w-[calc(100%-30px)] shrink-0 text-[28px] font-semibold leading-9 tracking-tight [@container(max-width:340px)]:shrink">
+    <section aria-label="连接器管理" data-layout={layout} className="connector-directory flex min-w-0 flex-col gap-6 text-sm">
+      <header className="connector-header">
+        <div className="connector-heading">
+          <h2 className="connector-title text-2xl font-semibold">
             连接器
           </h2>
           <Popover>
@@ -1316,7 +1238,7 @@ function Directory({ user }: { user: string }) {
             </PopoverContent>
           </Popover>
         </div>
-        <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+        <div className="connector-header-actions">
           <Button
             variant="ghost"
             size="icon-sm"
@@ -1333,7 +1255,7 @@ function Directory({ user }: { user: string }) {
             onOpenChange={(open, details) => {
               if (!open && (inFlight.current || details.reason === "outside-press")) return details.cancel()
               if (open) void openEditor()
-              else closeEditor()
+              else cancelEditor()
             }}
           >
             <DialogTrigger
@@ -1347,7 +1269,7 @@ function Directory({ user }: { user: string }) {
               }
               render={<Button variant="secondary" size="sm" />}
             >
-              <HugeiconsIcon icon={PlusSignIcon} className="size-3.5" aria-hidden="true" />
+              <HugeiconsIcon icon={writeDenied ? LockKeyIcon : PlusSignIcon} size={14} aria-hidden="true" />
               新建连接器
             </DialogTrigger>
             <DialogContent
@@ -1362,7 +1284,7 @@ function Directory({ user }: { user: string }) {
                   : true
               }
               showCloseButton={!saving}
-              className="flex min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
+              className="connector-editor-dialog flex min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
             >
               {editor?.removing ? (
                 <>
@@ -1497,7 +1419,7 @@ function Directory({ user }: { user: string }) {
                               </FieldLabel>
                               <Input
                                 {...field("name")}
-                                defaultValue={before?.name ?? setup?.create?.name}
+                                defaultValue={before?.name ?? draft?.name}
                                 required
                                 autoFocus
                                 maxLength={200}
@@ -1509,7 +1431,7 @@ function Directory({ user }: { user: string }) {
                               <FieldLabel htmlFor={field("description").id}>描述</FieldLabel>
                               <Textarea
                                 {...field("description")}
-                                defaultValue={before?.description ?? setup?.create?.description}
+                                defaultValue={before?.description ?? draft?.description}
                                 rows={2}
                               />
                               {fieldError("description")}
@@ -1520,7 +1442,7 @@ function Directory({ user }: { user: string }) {
                               </FieldLabel>
                               <Input
                                 {...field("url")}
-                                defaultValue={before?.url ?? setup?.create?.url}
+                                defaultValue={before?.url ?? draft?.url}
                                 required={!before?.urlRedacted}
                                 type="url"
                                 dir="ltr"
@@ -1530,6 +1452,17 @@ function Directory({ user }: { user: string }) {
                                 spellCheck={false}
                               />
                               {fieldError("url")}
+                            </Field>
+                            <Field orientation="horizontal">
+                              <FieldLabel htmlFor={errorId + "-tls"}>跳过 TLS 证书校验</FieldLabel>
+                              <Switch
+                                id={errorId + "-tls"}
+                                name="skip_tls_verify"
+                                value="true"
+                                uncheckedValue="false"
+                                defaultChecked={before?.skipTlsVerify ?? false}
+                                disabled={!canWrite || saving || issue instanceof ConnectorRefreshRequired}
+                              />
                             </Field>
                             <Field>
                               <FieldLabel htmlFor={errorId + "-auth"}>认证方式</FieldLabel>
@@ -1549,10 +1482,14 @@ function Directory({ user }: { user: string }) {
                                   }
                                 }}
                               >
-                                <SelectTrigger id={errorId + "-auth"} className="w-full">
-                                  <SelectValue />
+                                <SelectTrigger
+                                  id={errorId + "-auth"}
+                                  className="w-full"
+                                  aria-describedby={authHint ? errorId + "-auth-hint" : undefined}
+                                >
+                                  <SelectValue placeholder="请选择认证方式" />
                                 </SelectTrigger>
-                                <SelectContent alignItemWithTrigger={false}>
+                                <SelectContent alignItemWithTrigger={false} className="connector-auth-menu">
                                   {Object.entries(authentication).map(([key, label]) => (
                                     <SelectItem key={key} value={key}>
                                       {label}
@@ -1560,12 +1497,39 @@ function Directory({ user }: { user: string }) {
                                   ))}
                                 </SelectContent>
                               </Select>
+                              {authHint && (
+                                <p id={errorId + "-auth-hint"} className="text-xs text-muted-foreground">
+                                  {authHint}
+                                </p>
+                              )}
+                              {draft?.keyPage && (
+                                <a
+                                  href={draft.keyPage}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-sm underline underline-offset-4 [overflow-wrap:anywhere]"
+                                >
+                                  打开个人密钥页面 · <bdi>{draft.keyPage}</bdi>
+                                </a>
+                              )}
                             </Field>
                             {inlineHeaders && (
                               <div className="min-w-0 space-y-2">
                                 <h3 className="text-sm font-medium">我的凭证</h3>
                                 {headers.render(saving || issue instanceof ConnectorRefreshRequired)}
+                                <p className="text-xs leading-relaxed text-muted-foreground">
+                                  {draft?.header && draft.scheme && headers.hasHeader(draft.header)
+                                    ? "填写格式：" + draft.scheme + " + 一个半角空格 + 个人凭证；只在这里填写。"
+                                    : draft
+                                      ? "按服务提供方的要求填写完整请求头值。"
+                                      : "凭证仅自己可见。暂不填写可删除这一行，之后在「凭证与工具」中添加。"}
+                                </p>
                               </div>
+                            )}
+                            {before && auth === "http_header" && (
+                              <p className="text-xs text-muted-foreground">
+                                请求头凭证按账号单独保存，在「凭证与工具」中添加或更换。
+                              </p>
                             )}
                             {before && before.auth !== "none" && auth === "none" && (
                               <p role="alert" className="text-sm text-destructive">
@@ -1594,60 +1558,41 @@ function Directory({ user }: { user: string }) {
                                   key !== "client_secret" &&
                                   key !== "scopes" &&
                                   !(key === "client_id" && before?.oauth.registration_url)
-                                const secret = key === "client_secret"
-                                const revealLabel = showSecret ? "隐藏内容" : "显示内容"
                                 return (
                                   <Field key={key} data-invalid={!!fieldMessage(key)} className="min-w-0">
                                     <FieldLabel htmlFor={field(key).id}>
                                       {label}
                                       {required && <span aria-hidden="true">*</span>}
                                     </FieldLabel>
-                                    <div className="relative min-w-0">
+                                    {key === "client_secret" ? (
+                                      <ConnectorSecretInput
+                                        {...field(key)}
+                                        label={label}
+                                        placeholder={before?.secretConfigured ? "未修改时留空" : undefined}
+                                        visible={showSecret}
+                                        toggleDisabled={saving || issue instanceof ConnectorRefreshRequired}
+                                        onToggle={() => setShowSecret((visible) => !visible)}
+                                      />
+                                    ) : (
                                       <Input
                                         {...field(key)}
                                         defaultValue={
-                                          key === "client_secret"
-                                            ? undefined
-                                            : (before?.oauth[key] ??
-                                              (key === "authorization_url"
-                                                ? setup?.create?.authorizationUrl
-                                                : key === "token_url"
-                                                  ? setup?.create?.tokenUrl
-                                                  : undefined))
+                                          before?.oauth[key] ??
+                                          (key === "authorization_url"
+                                            ? draft?.authorizationUrl
+                                            : key === "token_url"
+                                              ? draft?.tokenUrl
+                                              : undefined)
                                         }
-                                        placeholder={
-                                          secret && before?.secretConfigured ? "未修改时留空" : undefined
-                                        }
-                                        type={secret && showSecret ? "text" : type}
-                                        className={secret ? "bg-background pr-9 shadow-none" : undefined}
-                                        autoComplete={secret ? "new-password" : "off"}
+                                        type={type}
+                                        autoComplete="off"
                                         dir="ltr"
                                         autoCorrect="off"
                                         autoCapitalize="none"
                                         required={required}
                                         spellCheck={false}
                                       />
-                                      {secret && (
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="icon-xs"
-                                          className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                                          disabled={saving || issue instanceof ConnectorRefreshRequired}
-                                          title={revealLabel}
-                                          aria-label={revealLabel + "：Client Secret"}
-                                          aria-controls={field(key).id}
-                                          aria-pressed={showSecret}
-                                          onClick={() => setShowSecret((visible) => !visible)}
-                                        >
-                                          <HugeiconsIcon
-                                            icon={showSecret ? ViewOffSlashIcon : ViewIcon}
-                                            className="size-[15px]"
-                                            aria-hidden="true"
-                                          />
-                                        </Button>
-                                      )}
-                                    </div>
+                                    )}
                                     {fieldError(key)}
                                   </Field>
                                 )
@@ -1660,7 +1605,7 @@ function Directory({ user }: { user: string }) {
                           )}
                         </div>
                         <DialogFooter className="shrink-0 border-t px-6 py-4">
-                          <Button type="button" variant="outline" disabled={saving} onClick={closeEditor}>
+                          <Button type="button" variant="outline" disabled={saving} onClick={cancelEditor}>
                             取消
                           </Button>
                           {issue instanceof ConnectorRefreshRequired ? (
@@ -1668,16 +1613,18 @@ function Directory({ user }: { user: string }) {
                               查看我创建的
                             </Button>
                           ) : (
-                            <Button type="submit" loading={saving} disabled={!canWrite}>
+                            <Button type="submit" loading={saving} disabled={!canWrite || !auth}>
                               {saving
                                 ? "正在提交…"
                                 : policy === "approval"
                                   ? "提交审核"
-                                  : before
+                                  : before || (draft && auth === "oauth")
                                     ? "保存"
-                                    : inlineHeaders && headers.hasRows
-                                      ? "创建并保存凭证"
-                                      : "创建"}
+                                    : draft
+                                      ? "保存并在本会话启用"
+                                      : withCredential
+                                        ? "创建并保存凭证"
+                                        : "创建"}
                             </Button>
                           )}
                         </DialogFooter>
@@ -1693,7 +1640,7 @@ function Directory({ user }: { user: string }) {
       {preferenceError && !error && !selection && (
         <Alert className="flex flex-wrap items-center justify-between gap-2">
           <AlertDescription>{preferenceError}</AlertDescription>
-          <Button size="xs" variant="outline" onClick={() => setReloadPreferences((n) => n + 1)}>
+          <Button size="xs" variant="outline" onClick={reloadPreferences}>
             刷新默认设置
           </Button>
         </Alert>
@@ -1792,36 +1739,36 @@ function Directory({ user }: { user: string }) {
               }
             }}
           >
-            <div className="grid min-w-0 gap-3">
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-5 gap-y-3">
-                <TabsList
-                  aria-label="连接器来源"
-                  className="min-w-0 max-w-full rounded-[9px] border [@container(max-width:400px)]:!h-auto [@container(max-width:400px)]:min-h-9 [@container(max-width:400px)]:w-full [@container(max-width:400px)]:items-stretch"
-                >
+            <div className="connector-toolbar-block">
+              <div className="connector-toolbar">
+                <TabsList aria-label="连接器来源" className="relative isolate max-w-full">
+                  <BaseTabs.Indicator
+                    aria-hidden="true"
+                    className="connector-source-indicator rounded-md bg-background shadow-sm dark:border dark:border-input dark:bg-input/30"
+                  />
                   {sources.map((key) => (
                     <TabsTrigger
                       key={key}
                       ref={key === "我创建的" ? mineTab : undefined}
                       value={key}
                       aria-label={connectorSources[key]}
-                      className="min-w-0 flex-auto gap-[7px] px-2.5 text-xs [@container(max-width:400px)]:h-auto [@container(max-width:400px)]:min-h-[30px] [@container(max-width:400px)]:gap-1 [@container(max-width:400px)]:whitespace-normal [@container(max-width:400px)]:px-1.5 [@container(max-width:400px)]:text-center"
                     >
                       {connectorSources[key]}
                       <span
                         aria-hidden="true"
-                        className="min-w-[1.5em] truncate text-center text-[11px] tabular-nums text-muted-foreground"
+                        className="connector-category-count truncate"
                       >
                         {counts[key]}
                       </span>
                     </TabsTrigger>
                   ))}
                 </TabsList>
-                <div className="ms-auto flex min-w-0 max-w-full items-center justify-end gap-2 [@container(max-width:640px)]:ms-0 [@container(max-width:640px)]:w-full">
+                <div className="connector-toolbar-controls">
                   {(catalog.length > 0 || filtered) && (
                     <>
                       <InputGroup
                         data-search-field=""
-                        className="h-[34px] w-[190px] rounded-[8px] border-transparent bg-muted shadow-none dark:bg-muted [@container(max-width:640px)]:w-auto [@container(max-width:640px)]:flex-1"
+                        className="connector-search"
                       >
                         <InputGroupAddon>
                           <HugeiconsIcon icon={Search01Icon} size={16} aria-hidden="true" />
@@ -1829,7 +1776,7 @@ function Directory({ user }: { user: string }) {
                         <InputGroupInput
                           ref={search}
                           type="search"
-                          className="h-full text-xs md:text-xs [&::-webkit-search-cancel-button]:appearance-none"
+                          className="h-full [&::-webkit-search-cancel-button]:appearance-none"
                           aria-label={hidden ? "搜索连接器、用途或标签" : "搜索连接器、用途、标签、创建者或账号"}
                           placeholder="搜索连接器"
                           value={query}
@@ -1868,7 +1815,7 @@ function Directory({ user }: { user: string }) {
                             <Button
                               variant="ghost"
                               size="icon-sm"
-                              className="relative text-muted-foreground data-[active]:bg-muted data-[active]:text-foreground"
+                              className="connector-filter-trigger"
                               data-active={filtersActive || undefined}
                               aria-label="筛选连接器"
                               title="筛选连接器"
@@ -1879,14 +1826,14 @@ function Directory({ user }: { user: string }) {
                           {filtersActive && (
                             <span
                               aria-hidden="true"
-                              className="absolute right-[3px] top-[3px] size-[5px] rounded-full bg-primary"
+                              className="connector-filter-dot"
                             />
                           )}
                         </PopoverTrigger>
                         <PopoverContent
                           align="end"
                           aria-label="筛选连接器"
-                          className="max-h-[min(80dvh,var(--available-height))] w-72 max-w-[85vw] gap-3 overflow-y-auto overscroll-contain p-3"
+                          className="connector-filters max-h-[min(80dvh,var(--available-height))] w-72 max-w-[85vw] gap-3 overflow-y-auto overscroll-contain p-3"
                         >
                           {defaults && (
                             <Field orientation="horizontal" className="justify-between gap-3 border-b pb-3">
@@ -2021,7 +1968,7 @@ function Directory({ user }: { user: string }) {
                       </Popover>
                     </>
                   )}
-                  <div role="group" aria-label="目录布局" className="flex gap-0.5 border-s ps-2">
+                  <div role="group" aria-label="目录布局" className="connector-layout-toggle">
                     {(["list", "cards"] as const).map((value) => {
                       const label = value === "list" ? "紧凑列表" : "双列卡片"
                       return (
@@ -2032,7 +1979,7 @@ function Directory({ user }: { user: string }) {
                                 type="button"
                                 size="icon-sm"
                                 variant="ghost"
-                                className="size-[29px] text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+                                className="connector-layout-button"
                                 aria-pressed={layout === value}
                                 aria-label={label}
                                 onClick={() => setLayout(value)}
@@ -2053,7 +2000,7 @@ function Directory({ user }: { user: string }) {
                 </div>
               </div>
               {filtered && (
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="connector-active-filters">
                   {selectedDefaults && (
                     <Button
                       size="xs"
@@ -2102,7 +2049,6 @@ function Directory({ user }: { user: string }) {
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-[26px] text-xs text-muted-foreground"
                     onClick={clearFilters}
                   >
                     清除筛选
@@ -2122,27 +2068,22 @@ function Directory({ user }: { user: string }) {
               {loading && !visible.length ? (
                 loadingStatus
               ) : !visible.length ? (
-                <Empty role="status" className="min-h-[260px] px-6">
+                <Empty role="status" className="connector-empty">
                   <EmptyHeader>
-                    <EmptyTitle className="text-sm font-normal text-muted-foreground">{emptyTitle}</EmptyTitle>
+                    <EmptyTitle className="text-sm font-normal tracking-normal text-muted-foreground">{emptyTitle}</EmptyTitle>
                   </EmptyHeader>
                 </Empty>
               ) : (
                 <ul
                   aria-label="连接器列表"
                   aria-busy={loading}
-                  className={
-                    layout === "cards"
-                      ? "grid grid-cols-1 gap-4 [@container(min-width:641px)]:grid-cols-2"
-                      : "grid grid-cols-1 gap-1"
-                  }
+                  className="connector-resource-list"
                 >
                   {visible.slice(0, limit).map((row) => (
                     <CatalogItem
                       key={row.service.id}
                       row={row}
                       client={client}
-                      list={layout === "list"}
                       hidden={hidden}
                       loading={loading}
                       changeTags={changeTags}
@@ -2153,7 +2094,10 @@ function Directory({ user }: { user: string }) {
                       test={test}
                       onTest={testConnection}
                       defaults={defaults}
-                      changing={changing}
+                      changing={changing || !!defaults?.pending?.has(row.service.id)}
+                      defaultIssue={defaults?.issues?.get(row.service.id)}
+                      recheck={() => void library?.retryDefault("connector", row.service.id)}
+                      defaultsUnavailable={!!settings?.cached || !!preferenceError || defaults?.issues?.get(row.service.id) === "unknown"}
                       changeDefault={changeDefault}
                     />
                   ))}
@@ -2220,15 +2164,16 @@ function Directory({ user }: { user: string }) {
                     setChanging(false)
                   }
                 }
-              : defaults && !deviceChanged
+              : defaults && !settings?.cached && !preferenceError && !deviceChanged
                 ? (accountId) => changeDefault(detail, true, accountId)
                 : undefined
           }
           preferenceError={deviceChanged || setup ? undefined : preferenceError}
-          reloadPreferences={() => setReloadPreferences((n) => n + 1)}
-          changingDefault={changing}
+          reloadPreferences={reloadPreferences}
+          changingDefault={changing || (!setup && !!defaults?.pending?.has(detail.service.id))}
           requestId={detail.pending ? requests.get(selection.id) : undefined}
           onCredentialSaved={() => dismissCredentialIssue(detail.service.id)}
+          onTested={tested}
           onWorkspaceAuthError={authFailed}
           onRequestChange={(id) => {
             authorizationRecord(user, selection.id).write(id)

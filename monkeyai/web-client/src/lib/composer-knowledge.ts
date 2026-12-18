@@ -74,6 +74,18 @@ export function pickerBookHints(user: string) {
   }
   return {
     clear,
+    // “只看已选”取消一项时，其余行还在本次核对范围内。只供显示，不替代重新核对。
+    preview(ids: string[]) {
+      const page = account?.preview("all")
+      if (!page?.ready || page.page !== first || revision !== knowledgeRevision()) return
+      const remaining = new Map<string, Book>()
+      for (const id of ids) {
+        const book = selected.get(id)
+        if (!book || !availableBook(book)) return
+        remaining.set(id, book)
+      }
+      return remaining
+    },
     forList() {
       const page = account?.peek("all")
       return (book: Book) => {

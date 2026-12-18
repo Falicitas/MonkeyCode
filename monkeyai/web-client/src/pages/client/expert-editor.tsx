@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowLeft01Icon, Cancel01Icon, PlusSignIcon, PencilEdit02Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
@@ -67,7 +67,10 @@ async function encodeAvatar(file: File) {
     img.close()
   }
 }
-function selected(form: ExpertForm, kind: Kind) {
+type Links = Pick<ExpertForm, "skill_ids" | "rule_ids" | "knowledge_base_ids" | "connectors">
+const pageSize = 50
+
+function selected(form: Links, kind: Kind) {
   if (kind === "skills") return form.skill_ids
   if (kind === "rules") return form.rule_ids
   if (kind === "kb") return form.knowledge_base_ids
@@ -121,7 +124,7 @@ function useChoices(client: ExpertClient, kind: Kind, enabled: boolean) {
     enabled
   )
 }
-function ResourcePanel({
+const ResourcePanel = memo(function ResourcePanel({
   client,
   user,
   form,
@@ -129,22 +132,30 @@ function ResourcePanel({
 }: {
   client: ExpertClient
   user: string
-  form: ExpertForm
-  change: (value: ExpertForm) => void
+  form: Links
+  change: (value: Links) => void
 }) {
   const [active, open] = useState<Kind>()
   const [query, search] = useState("")
-  const panel = useRef<HTMLElement>(null)
+  const [page, setPage] = useState(0)
+  const panel = useRef<HTMLDivElement>(null)
   const states = {
     skills: useChoices(client, "skills", active === "skills" || !!form.skill_ids.length),
     rules: useChoices(client, "rules", active === "rules" || !!form.rule_ids.length),
     kb: useChoices(client, "kb", active === "kb" || !!form.knowledge_base_ids.length),
     connectors: useChoices(client, "connectors", active === "connectors" || !!form.connectors.length),
   }
+  function showPage(index: number) {
+    setPage(index)
+    if (panel.current) panel.current.scrollTop = 0
+  }
+  function filter(text: string) {
+    search(text)
+    showPage(0)
+  }
   function switchTo(kind?: Kind) {
     open(kind)
-    search("")
-    if (panel.current) panel.current.scrollTop = 0
+    filter("")
   }
   function toggle(kind: Kind, id: string, checked: boolean) {
     const ids = selected(form, kind)
@@ -163,17 +174,26 @@ function ResourcePanel({
       })
   }
   const rows = active ? states[active].value : undefined
-  const visible = rows?.filter((item) => matches(item, query, true))
-  const picked = active ? selected(form, active) : []
+  const counts = useMemo(() => {
+    const names = new Map<string, number>()
+    for (const item of rows ?? []) {
+      const name = title(item)
+      names.set(name, (names.get(name) ?? 0) + 1)
+    }
+    return names
+  }, [rows])
+  const visible = useMemo(() => query.trim() ? rows?.filter((item) => matches(item, query, true)) : rows, [rows, query])
+  const pages = Math.ceil((visible?.length ?? 0) / pageSize)
+  const index = Math.max(0, Math.min(page, pages - 1))
+  const picked = new Set(active ? selected(form, active) : [])
   return (
     <aside
-      ref={panel}
       aria-label="关联资源"
-      className="min-h-0 min-w-0 space-y-2 border-t bg-muted/40 p-5 md:overflow-y-auto md:overscroll-contain md:border-s md:border-t-0 md:p-6"
+      className="flex min-h-0 min-w-0 flex-col gap-2 border-t bg-muted/40 p-5 md:border-s md:border-t-0 md:p-6"
     >
+      {!active && <h3 className="shrink-0 text-lg font-semibold">已选资源</h3>}
       {!active ? (
-        <>
-          <h3 className="text-lg font-semibold">已选资源</h3>
+        <div className="-mx-1 min-h-0 space-y-2 overflow-y-auto px-1 max-md:max-h-[50dvh] md:overscroll-contain">
           {kinds.map((kind) => {
             const ids = selected(form, kind),
               state = states[kind]
@@ -203,7 +223,7 @@ function ResourcePanel({
                       return (
                         <li
                           key={id}
-                          className="flex items-start gap-2 rounded-md p-1 text-[13px] hover:bg-accent focus-within:bg-accent"
+                          className="flex items-start gap-2 rounded-md py-1 ps-1 text-[13px] leading-6 hover:bg-accent focus-within:bg-accent"
                         >
                           <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                             {item
@@ -237,10 +257,10 @@ function ResourcePanel({
               </section>
             )
           })}
-        </>
+        </div>
       ) : (
-        <Tabs value={active} onValueChange={(v) => switchTo(v as Kind)} className="min-w-0 flex-col">
-          <div className="sticky -top-5 z-10 space-y-2 bg-popover pb-3 pt-1 md:-top-6">
+        <Tabs value={active} onValueChange={(v) => switchTo(v as Kind)} className="min-h-0 min-w-0 flex-1 flex-col">
+          <div className="shrink-0 space-y-2 pb-3 pt-1">
             <Button variant="ghost" size="sm" onClick={() => switchTo()}>
               <HugeiconsIcon icon={ArrowLeft01Icon} size={16} />
               已选资源
@@ -254,9 +274,16 @@ function ResourcePanel({
                 ))}
               </TabsList>
             </div>
-            <ExpertSearch query={query} change={search} label={"搜索" + resources[active]} />
+            <ExpertSearch query={query} change={filter} label={"搜索" + resources[active]} />
+            {pages > 1 && (
+              <nav aria-label="资源分页" className="flex items-center justify-between gap-1 text-xs">
+                <Button size="xs" variant="outline" disabled={!index} onClick={() => showPage(index - 1)}>上一页</Button>
+                <span aria-live="polite">{index + 1} / {pages}</span>
+                <Button size="xs" variant="outline" disabled={index + 1 === pages} onClick={() => showPage(index + 1)}>下一页</Button>
+              </nav>
+            )}
           </div>
-          <TabsContent value={active}>
+          <TabsContent ref={panel} value={active} className="min-h-0 overflow-y-auto max-md:max-h-[50dvh] md:overscroll-contain">
             {!rows ? (
               <LoadState {...states[active]} />
             ) : !visible?.length ? (
@@ -265,8 +292,8 @@ function ResourcePanel({
               </p>
             ) : (
               <div className="space-y-1">
-                {visible.map((item) => {
-                  const checked = picked.includes(item.id),
+                {visible.slice(index * pageSize, (index + 1) * pageSize).map((item) => {
+                  const checked = picked.has(item.id),
                     dep = active === "connectors" && form.connectors.find((c) => c.connector_id === item.id)
                   return (
                     <div key={item.id} className={cn("rounded-lg hover:bg-accent", checked && "bg-background")}>
@@ -274,7 +301,7 @@ function ResourcePanel({
                         <Checkbox
                           className="mt-0.5"
                           checked={checked}
-                          disabled={active === "kb" && !checked && picked.length >= 50}
+                          disabled={active === "kb" && !checked && picked.size >= 50}
                           onCheckedChange={(v) => toggle(active, item.id, v)}
                         />
                         <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -282,7 +309,7 @@ function ResourcePanel({
                           <small className="block text-muted-foreground">
                             {groups[category(item, user)]}
                             {item.command_name ? " · /" + item.command_name : ""}
-                            {rows.some((r) => r.id !== item.id && title(r) === title(item))
+                            {(counts.get(title(item)) ?? 0) > 1
                               ? " · " + item.id.slice(0, 8)
                               : ""}
                           </small>
@@ -312,7 +339,7 @@ function ResourcePanel({
       )}
     </aside>
   )
-}
+})
 type Props = {
   client: ExpertClient
   user: string
@@ -357,6 +384,12 @@ function Editor({
   onSuccess,
 }: Props & { before?: ExpertEdit }) {
   const [form, set] = useState(before?.form ?? emptyExpert())
+  const { skill_ids, rule_ids, knowledge_base_ids, connectors } = form
+  const links = useMemo(
+    () => ({ skill_ids, rule_ids, knowledge_base_ids, connectors }),
+    [skill_ids, rule_ids, knowledge_base_ids, connectors]
+  )
+  const changeLinks = useCallback((next: Links) => set((current) => ({ ...current, ...next })), [])
   const [busy, saving] = useState(false)
   const [processing, prepare] = useState(false)
   const [problem, report] = useState<Error>()
@@ -426,7 +459,7 @@ function Editor({
     >
       <DialogContent
         data-workspace-settings=""
-        className={removing ? "gap-4" : wideDialog}
+        className={removing ? "gap-4" : cn(wideDialog, "md:h-[min(816px,calc(100dvh-3rem))]")}
         showCloseButton={!busy}
         initialFocus={removing ? cancel : input}
         closeLabel="关闭"
@@ -449,9 +482,9 @@ function Editor({
           )}
         </DialogHeader>
         {!removing && (
-          <fieldset
-            disabled={busy}
-            className="grid min-h-0 min-w-0 grid-cols-1 overflow-y-auto overscroll-contain border-t md:grid-cols-[minmax(0,1.5fr)_minmax(280px,1fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden"
+          <div
+            inert={busy}
+            className="grid min-h-0 min-w-0 flex-auto auto-rows-max grid-cols-1 overflow-y-auto overscroll-contain border-t md:flex-1 md:grid-cols-[minmax(0,1.5fr)_minmax(280px,1fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden"
           >
             <div className="flex min-h-0 min-w-0 flex-col gap-5 p-5 md:overflow-y-auto md:overscroll-contain md:px-8 md:pb-8 md:pt-7">
               <div className="flex min-w-0 items-end gap-3">
@@ -568,8 +601,8 @@ function Editor({
                 <FieldError>{fields.prompt}</FieldError>
               </Field>
             </div>
-            <ResourcePanel client={client} user={user} form={form} change={set} />
-          </fieldset>
+            <ResourcePanel client={client} user={user} form={links} change={changeLinks} />
+          </div>
         )}
         {problem && (
           <p role="alert" className="px-6 py-2 text-sm text-destructive">

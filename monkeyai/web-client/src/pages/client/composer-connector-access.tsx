@@ -1,15 +1,157 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { McpServerIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
 import type { PendingQuestion } from "@/lib/device-interactions"
-import { recoveryCandidates, type Connection, type ConnectorRecovery } from "@/lib/device-connectors"
+import {
+  connectorCreationStep,
+  recoveryCandidates,
+  type Connection,
+  type ConnectorRecovery,
+} from "@/lib/device-connectors"
 import type { ChangeConnector, Library, View } from "./composer-connectors"
 import { ChatSetupContext, type ChatSetup } from "./workspace-connector-settings"
 import { WorkspaceSettings } from "./workspace-settings"
 
+type CardSkip = { label?: string; disabled?: boolean; onClick(): void }
+
+function ConnectorAccessCard({
+  name,
+  description,
+  status,
+  action,
+  checked,
+  disabled,
+  onAction,
+  secondaryAction,
+  onSecondary,
+  skip,
+  actionDisabled = disabled,
+}: {
+  name: string
+  description?: string
+  status: string
+  action?: string
+  checked?: boolean
+  disabled?: boolean
+  onAction?: () => void
+  secondaryAction?: string
+  onSecondary?: () => void
+  skip?: CardSkip
+  actionDisabled?: boolean
+}) {
+  return (
+    <section
+      aria-label={name + "连接器"}
+      className="connector-access-card relative mb-3 w-full min-w-0 max-w-[27rem] rounded-xl border bg-background p-4 text-sm"
+    >
+      <div className="flex items-center gap-3">
+        <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-md bg-muted">
+          <HugeiconsIcon icon={McpServerIcon} size={20} />
+        </span>
+        <h3 className="min-w-0 break-words font-semibold">{name}</h3>
+      </div>
+      {description && (
+        <p className="mt-2 line-clamp-2 break-words text-muted-foreground" title={description}>
+          {description}
+        </p>
+      )}
+      <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+        <span role="status" className={"text-xs text-muted-foreground" + (checked === undefined ? " w-full" : "")}>
+          {status}
+        </span>
+        {skip && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={skip.disabled ?? disabled}
+            onClick={skip.onClick}
+          >
+            {skip.label ?? "跳过"}
+          </Button>
+        )}
+        {action && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={actionDisabled}
+            onClick={onAction}
+          >
+            {action}
+          </Button>
+        )}
+        {secondaryAction && (
+          <Button type="button" size="sm" disabled={disabled} onClick={onSecondary}>
+            {secondaryAction}
+          </Button>
+        )}
+        {checked !== undefined && (
+          <Switch
+            aria-label={"在本会话启用" + name}
+            checked={checked}
+            disabled={actionDisabled || checked}
+            onCheckedChange={(next) => {
+              if (next) onAction?.()
+            }}
+          />
+        )}
+      </div>
+    </section>
+  )
+}
+
+function CreateConnectorCard({
+  name,
+  label,
+  status,
+  disabled,
+  skip,
+  onAction,
+}: {
+  name: string
+  label: string
+  status: string
+  disabled?: boolean
+  skip?: CardSkip
+  onAction(): void
+}) {
+  return (
+    <section
+      aria-label={"创建 " + name + " 连接器"}
+      className="mb-3 w-full min-w-0 max-w-[27rem] rounded-xl border bg-background px-5 py-4"
+    >
+      <div className="min-w-0">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <h3 className="mt-1 break-words text-lg font-semibold">{"创建 " + name + " 连接器"}</h3>
+      </div>
+      <p className="mt-1 text-sm text-muted-foreground">{status}</p>
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        {skip && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={skip.disabled ?? disabled}
+            onClick={skip.onClick}
+          >
+            {skip.label ?? "跳过"}
+          </Button>
+        )}
+        <Button type="button" size="sm" disabled={disabled} onClick={onAction}>
+          创建连接器
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 // 专用交互属于设备请求而不是组件：切换会话再回来不能重复创建或重复启用。
-const created = new WeakMap<PendingQuestion, { id: string; pending: boolean }>()
+type Created = { id: string; name: string; step: ReturnType<typeof connectorCreationStep> }
+const created = new WeakMap<PendingQuestion, Created>()
 const applied = new WeakMap<PendingQuestion, { id: string; key: string; account?: string }>()
 export function useConnectorAccess({
   library,
@@ -24,6 +166,7 @@ export function useConnectorAccess({
   resume,
   authorize,
   scope,
+  plan,
 }: {
   library?: Library
   view?: View
@@ -34,10 +177,12 @@ export function useConnectorAccess({
   disabled: boolean
   manage: () => void
   refreshExpert: () => void
-  resume: (onStart: () => void) => Promise<void>
+  resume?: (onStart: () => void) => Promise<void>
   authorize: () => void
   scope: object
+  plan?: boolean
 }) {
+  const { t } = useTranslation("schedule")
   const access = request?.connectorAccess
   const [setup, open] = useState<ChatSetup>(),
     [error, fail] = useState(""),
@@ -84,10 +229,10 @@ export function useConnectorAccess({
       .then(refreshExpert)
       .catch(() => {})
   }
-  function close() {
+  function close(refetch = true) {
     liveSetup.current = undefined
     open(undefined)
-    refresh()
+    if (refetch) refresh()
   }
   async function run(action: () => Promise<void>) {
     if (lock.current || !active() || disabled) return
@@ -119,10 +264,15 @@ export function useConnectorAccess({
       (access?.repair && !required)
     )
       throw new Error("未确认原失败工具，请刷新会话后核对。")
-    if (dialog) await library.refreshConnectors(session)
+    const saved = request && created.get(request)
+    if (dialog || saved) await library.refreshConnectors(session)
+    // 授权同步可能同时广播目录变更。等已有读取收敛，再按最新目录试连，不重复同步。
+    if (dialog && plan && current()) await library.readSettings()
     if (!current()) throw new Error("请求已失效。")
     const item = library.connectors(session, "").connections.find((c) => c.key === key)
     if (!item) throw new Error("设备目录中没有此连接器，请刷新。")
+    if (saved && (item.server !== saved.id || item.mode !== (account ? "independent" : "none")))
+      throw new Error("连接器或认证方式已变化，请重新核对。")
     if (retry && (item.restricted || !recoveryCandidates(retry, [item]).length))
       throw new Error("连接器或会话权限已变化，请重新核对。")
     const previous = request && applied.get(request)
@@ -146,35 +296,58 @@ export function useConnectorAccess({
       if (request) await answer(id)
       else setRepaired({ key, account, tool: required, call: retry?.call ?? repairCall })
     }
-    if (current() && dialog) close()
+    if (current() && dialog) close(!plan)
   }
   function configure(c?: Connection, account?: string, retry?: ConnectorRecovery) {
     if (c && !c.personal) {
       manage()
       return
     }
+    openSetup(c?.server, account || c?.account?.id, retry)
+  }
+  function openSetup(id?: string, account?: string, retry?: ConnectorRecovery) {
     const dialog: ChatSetup = {
-      id: c?.server,
-      account: account || c?.account?.id,
-      create: c ? undefined : access?.setup,
-      created: (result) => {
-        if (request) created.set(request, result)
-        if (!active()) return
-        close()
-        if (result.pending && request) void run(() => answer("pending_approval"))
+      id,
+      account,
+      create: id ? undefined : access?.setup,
+      close,
+      created: (result, auth, name) => {
+        if (!request || id || !access?.setup) return
+        const step = connectorCreationStep(result, auth)
+        // 先记住已落库的服务，再尝试同步或启用。取消授权、同步失败均不能退回新建。
+        created.set(request, { id: result.id, name, step })
+        if (!active() || liveSetup.current !== dialog) return
+        liveSetup.current = undefined
+        open(undefined)
+        if (step.kind === "pending") void run(() => answer("pending_approval"))
+        else if (step.kind === "configure") openSetup(result.id)
+        else if (step.kind === "enable") void run(() => enable(result.id, step.account))
+        else refresh()
       },
       enable: async (key) => {
-        if (!c?.server || !active() || liveSetup.current !== dialog) throw new Error("会话已变化。")
-        await enable(c.server, key, dialog, retry)
+        try {
+          if (!id || !active() || liveSetup.current !== dialog) throw new Error("会话已变化。")
+          await enable(id, key, dialog, retry)
+        } catch (error) {
+          if (!plan) throw error
+          if (!active() || liveSetup.current !== dialog) return
+          throw new Error(t(error instanceof Error && error.message === "schedule_credential_unconfirmed"
+            ? "connectorPicker.unconfirmed" : "connectorPicker.saveFailed"))
+        }
       },
     }
     liveSetup.current = dialog
     open(dialog)
   }
   const blocked = disabled || busy || !!view?.writing || !!view?.loading
-  const icon = <HugeiconsIcon icon={McpServerIcon} size={16} aria-hidden="true" />
-  function action(c: Connection, id: string, repairing = false, retry?: ConnectorRecovery) {
-    const key = access?.credentialId || c.account?.id
+  const skipBlocked = busy || !!view?.writing
+  const skipRequest: CardSkip | undefined = request && {
+    label: "跳过",
+    disabled: skipBlocked,
+    onClick: () => void run(() => request.answer({ cancelled: true })),
+  }
+  function action(c: Connection, id: string, repairing = false, retry?: ConnectorRecovery, skip?: CardSkip) {
+    const key = receipt?.step.kind === "enable" ? receipt.step.account : access?.credentialId || c.account?.id
     const needs =
       c.personal &&
       (!!c.authIssue ||
@@ -195,42 +368,41 @@ export function useConnectorAccess({
           : c.selected
             ? "验证并继续"
             : "在本次对话启用"
-    return (
-      <div key={id} className="flex min-w-0 flex-wrap items-center gap-2">
-        {icon}
-        <span className="min-w-0 truncate font-medium" title={c.name}>
-          {c.name}
-          {retry && matches.length > 1 && (c.local ? " · 设备本地" : " · " + c.server)}
-        </span>
-        <span className="text-muted-foreground">
-          {repairing ? "凭证需要更新" : c.issue || (!c.selected ? "尚未启用" : "已启用")}
-        </span>
-        <Button
-          size="xs"
-          type="button"
-          variant="outline"
+    const name = c.name + (retry && matches.length > 1 ? (c.local ? " · 设备本地" : " · " + c.server) : "")
+    const status = repairing ? "凭证需要更新" : c.authIssue || (c.issue && t("connectorPicker." + c.issue)) || (c.selected ? "已在本会话启用" : "在本会话启用")
+    if (needs || c.authIssue || repairing)
+      return (
+        <ConnectorAccessCard
+          key={id}
+          name={name}
+          description={c.description}
+          status={status}
           disabled={blocked || c.restricted}
-          onClick={() =>
+          action={repairing ? "已修复，重新验证" : undefined}
+          actionDisabled={blocked}
+          onAction={repairing ? () => void run(() => enable(id, key)) : undefined}
+          secondaryAction={label}
+          onSecondary={() =>
             needs || c.authIssue ? configure(c, key, retry) : void run(() => enable(id, key, undefined, retry))
           }
-        >
-          {label}
-        </Button>
-        {repairing && (
-          <Button
-            type="button"
-            variant="link"
-            size="xs"
-            disabled={blocked}
-            onClick={() => void run(() => enable(id, key))}
-          >
-            已修复，重新验证
-          </Button>
-        )}
-      </div>
+          skip={skip}
+        />
+      )
+    return (
+      <ConnectorAccessCard
+        key={id}
+        name={name}
+        description={c.description}
+        status={status}
+        checked={c.selected}
+        disabled={blocked || c.restricted}
+        action={c.selected ? label : undefined}
+        onAction={() => void run(() => enable(id, key, undefined, retry))}
+        skip={skip}
+      />
     )
   }
-  const candidates = receipt ? [{ id: receipt.id, name: access?.name }] : (access?.candidates ?? [])
+  const candidates = receipt ? [receipt] : (access?.candidates ?? [])
   function dismissFailure(key: string, call?: string) {
     if (call) dismiss(call)
     if (connections.some((c) => c.key === key && c.failure)) ignore((old) => [...old, key])
@@ -241,67 +413,101 @@ export function useConnectorAccess({
     dismissFailure(repaired.key, repaired.call)
     setRepaired(undefined)
   }
+  const dismissedFailureSkip: CardSkip = {
+    label: "跳过",
+    disabled: skipBlocked,
+    onClick: () => {
+      if (failed) dismiss(failed.call)
+      fail("")
+    },
+  }
+  const repairedConnector = repaired ? connections.find((c) => c.key === repaired.key) : undefined
   const card =
     access && request ? (
-      <div className="dw-feedback grid gap-2" data-interaction="question" role="group" aria-label="连接器接入">
-        {access.evidence && <span>{access.evidence}</span>}
+      <div className="dw-feedback" data-interaction="question" role="group" aria-label="连接器接入">
+        {access.evidence && <p className="mb-2 text-sm text-muted-foreground">{access.evidence}</p>}
         {!library ? (
-          <Button type="button" size="xs" onClick={authorize}>
-            授权读取设备资源
-          </Button>
-        ) : receipt?.pending ? (
-          <Button
-            type="button"
-            size="xs"
+          <ConnectorAccessCard
+            name={access.name || "连接器"}
+            description={access.setup?.description}
+            status="请先授权读取设备资源"
+            secondaryAction="授权读取设备资源"
+            onSecondary={authorize}
+            skip={skipRequest}
+          />
+        ) : receipt?.step.kind === "pending" ? (
+          <ConnectorAccessCard
+            name={receipt.name || access.name}
+            status="已提交审核，等待确认"
             disabled={blocked}
-            onClick={() => void run(() => answer("pending_approval"))}
-          >
-            已提交审核，告知助理
-          </Button>
+            secondaryAction="已提交审核，告知助理"
+            onSecondary={() => void run(() => answer("pending_approval"))}
+            skip={skipRequest}
+          />
+        ) : receipt && receipt.step.kind !== "enable" ? (
+          <ConnectorAccessCard
+            name={receipt.name}
+            status={
+              receipt.step.kind === "review"
+                ? "服务信息未确认，请在「我创建的」中核对。"
+                : receipt.step.kind === "select"
+                  ? "连接器已创建，请核对本次对话要使用的凭证。"
+                  : "请先授权个人凭证，再验证并启用。"
+            }
+            disabled={blocked}
+            secondaryAction={
+              receipt.step.kind === "review" ? "管理连接器" : receipt.step.kind === "select" ? "核对凭证" : "配置凭证"
+            }
+            onSecondary={receipt.step.kind === "review" ? manage : () => openSetup(receipt.id)}
+            skip={skipRequest}
+          />
         ) : access.setup && !receipt ? (
-          <div className="flex items-center gap-2">
-            {icon}
-            {access.name}
-            <Button type="button" size="xs" variant="outline" disabled={blocked} onClick={() => configure()}>
-              新建连接器
-            </Button>
-          </div>
+          <CreateConnectorCard
+            name={access.name}
+            label="连接器"
+            status="先创建连接器，再在本会话中使用。"
+            disabled={blocked}
+            onAction={() => configure()}
+            skip={skipRequest}
+          />
         ) : candidates.length ? (
           candidates.map(({ id, name }) => {
             const service = connections.find((c) => c.key === keyOf(id))
             return service ? (
-              action(service, id, !!access.repair)
+              action(service, id, !!access.repair, undefined, skipRequest)
             ) : (
-              <div key={id}>
-                {name} · {view?.loading ? "正在加载…" : "当前设备未确认此连接器"}
-                <Button type="button" variant="link" size="xs" disabled={blocked} onClick={refresh}>
-                  刷新
-                </Button>
-              </div>
+              <ConnectorAccessCard
+                key={id}
+                name={name}
+                status={view?.loading ? "正在加载…" : "当前设备未确认此连接器"}
+                disabled={blocked}
+                action="刷新"
+                onAction={refresh}
+                skip={skipRequest}
+              />
             )
           })
         ) : (
-          <span>当前没有可用的连接器。</span>
+          <ConnectorAccessCard
+            name={access.name || access.id || "连接器"}
+            status="连接器暂不可用"
+            disabled={blocked}
+            skip={skipRequest}
+          />
         )}
-        <Button
-          type="button"
-          className="justify-self-start"
-          variant="link"
-          size="xs"
-          disabled={busy || !!view?.writing}
-          onClick={() => void run(() => request.answer({ cancelled: true }))}
-        >
-          跳过
-        </Button>
       </div>
-    ) : repaired ? (
-      <div className="dw-feedback flex items-center gap-2">
-        {repaired.tool ? "已验证所需工具。" : "已确认连接器可用。"}
-        <Button
-          type="button"
-          size="xs"
+    ) : repaired && resume ? (
+      <div className="dw-feedback">
+        <ConnectorAccessCard
+          name={repairedConnector?.name || "连接器"}
+          description={repairedConnector?.description}
+          status={repaired.tool ? "已验证所需工具。" : "已确认连接器可用。"}
           disabled={blocked}
-          onClick={() =>
+          action="关闭"
+          actionDisabled={busy}
+          onAction={dismissVerified}
+          secondaryAction="继续原任务"
+          onSecondary={() =>
             void run(async () => {
               const { key, tool, account } = repaired
               if (!library) throw new Error("请先重新连接设备。")
@@ -311,64 +517,48 @@ export function useConnectorAccess({
               await resume(dismissVerified)
             })
           }
-        >
-          继续原任务
-        </Button>
-        <Button type="button" size="xs" variant="link" disabled={busy} onClick={dismissVerified}>
-          关闭
-        </Button>
+        />
       </div>
     ) : repair && repair.server ? (
-      <div className="dw-feedback flex flex-wrap gap-2">
-        {action(repair, repair.server, true)}
-        <Button
-          type="button"
-          variant="link"
-          size="xs"
-          disabled={blocked}
-          onClick={() => dismissFailure(repair.key, repairCall)}
-        >
-          稍后处理
-        </Button>
+      <div className="dw-feedback">
+        {action(repair, repair.server, true, undefined, {
+          label: "稍后处理",
+          disabled: blocked,
+          onClick: () => dismissFailure(repair.key, repairCall),
+        })}
       </div>
     ) : failed ? (
-      <div className="dw-feedback grid gap-2" role="group" aria-label="连接器接入未完成">
+      <div className="dw-feedback" role="group" aria-label="连接器接入未完成">
         {!library ? (
-          <Button className="justify-self-start" type="button" size="xs" onClick={authorize}>
-            授权读取设备资源
-          </Button>
+          <ConnectorAccessCard
+            name={failed.label || "连接器"}
+            status="请先授权读取设备资源"
+            secondaryAction="授权读取设备资源"
+            onSecondary={authorize}
+            skip={dismissedFailureSkip}
+          />
         ) : view?.error || !matches.length ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {view?.error || (view?.loading ? "正在核对连接器…" : "接入未完成，设备目录中未找到匹配的连接器。")}
-            <Button type="button" size="xs" variant="outline" disabled={blocked} onClick={manage}>
-              管理连接器
-            </Button>
-            <Button type="button" size="xs" variant="link" disabled={blocked} onClick={refresh}>
-              刷新
-            </Button>
-          </div>
+          <ConnectorAccessCard
+            name={failed.label || "连接器"}
+            status={view?.error || (view?.loading ? "正在核对连接器…" : "接入未完成，设备目录中未找到匹配的连接器。")}
+            disabled={blocked}
+            action="刷新"
+            onAction={refresh}
+            secondaryAction="管理连接器"
+            onSecondary={manage}
+            skip={dismissedFailureSkip}
+          />
         ) : (
           <>
-            <span>接入未完成，请确认本次对话使用的连接器。</span>
-            {matches.map((c) => action(c, c.server ?? "local:" + c.key, false, failed))}
+            <p className="mb-2 text-sm text-muted-foreground">接入未完成，请确认本次对话使用的连接器。</p>
+            {matches.map((c) =>
+              action(c, c.server ?? "local:" + c.key, false, failed, dismissedFailureSkip)
+            )}
           </>
         )}
-        <Button
-          type="button"
-          className="justify-self-start"
-          variant="link"
-          size="xs"
-          disabled={busy || !!view?.writing}
-          onClick={() => {
-            dismiss(failed.call)
-            fail("")
-          }}
-        >
-          跳过
-        </Button>
       </div>
     ) : unresolved.length ? (
-      <div className="dw-feedback grid gap-2">{unresolved.map((c) => action(c, c.server ?? "local:" + c.key))}</div>
+      <div className="dw-feedback">{unresolved.map((c) => action(c, c.server ?? "local:" + c.key))}</div>
     ) : null
   return {
     configure,
@@ -376,7 +566,7 @@ export function useConnectorAccess({
     blocked: !session && !!unresolved.length,
     dialog: setup && (
       <ChatSetupContext.Provider value={setup}>
-        <WorkspaceSettings startAt="connectors" onClose={close} />
+        <WorkspaceSettings key={setup.id ?? ""} startAt="connectors" onClose={close} />
       </ChatSetupContext.Provider>
     ),
     feedback: (

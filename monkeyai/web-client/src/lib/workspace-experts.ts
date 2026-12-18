@@ -1,4 +1,5 @@
 import {
+  publishedResourceETag,
   workspaceResourceClient,
   ConnectorRefreshRequired as RefreshRequired,
   WorkspaceAuthError,
@@ -11,7 +12,7 @@ import type { FirstPage } from "./resource-first-pages"
 export { RefreshRequired, WorkspaceAuthError }
 export const groups = { team: "团队", mine: "我创建的", shared: "他人分享" }
 export type Source = keyof typeof groups
-export const resources = { skills: "技能库", rules: "规则", connectors: "连接器", kb: "知识库" }
+export const resources = { skills: "技能", rules: "规则", connectors: "连接器", kb: "知识库" }
 export type Kind = keyof typeof resources
 export const knowledgeConnector = "c7b5d0e2-4a1f-4f3e-9b2a-0d6e8c5f1a73"
 export type CatalogItem = Pick<
@@ -38,6 +39,7 @@ export type CatalogItem = Pick<
   issues?: { code: string }[]
   version?: string
   enabled?: boolean
+  permissions?: { can_read?: boolean }
   content?: string
   required?: boolean
   package_sha256?: string
@@ -143,6 +145,8 @@ export function issueText(code: string) {
       return "关联连接器不可用"
     case "authorization_required":
       return "关联连接器需要授权"
+    case "credential_selection_required":
+      return "请为关联连接器选择凭证"
     default:
       return "部分关联资源不可用"
   }
@@ -262,6 +266,7 @@ export function resourceReader(request: ReturnType<typeof workspaceResourceClien
             includeDrafts ||
             kind === "experts" ||
             (item.has_effective_content !== false &&
+              !(kind === "kb" && item.permissions?.can_read === false) &&
               item.enabled !== false &&
               !(kind === "connectors" && item.id === knowledgeConnector))
         )
@@ -270,7 +275,7 @@ export function resourceReader(request: ReturnType<typeof workspaceResourceClien
     }
   }
   async function owned(kind: "rules" | "experts", id: string, signal: AbortSignal) {
-    const { data, etag } = await read("/" + kind + "/" + idOf(id), signal)
+    const { data, etag: header } = await read("/" + kind + "/" + idOf(id), signal)
     const invalid = new RefreshRequired("无法确认资源的归属或版本，请刷新目录。")
     const unpublished = data.has_effective_content === false
     const draft = object(data.draft) ? data.draft : undefined
@@ -279,12 +284,8 @@ export function resourceReader(request: ReturnType<typeof workspaceResourceClien
       data.review_status === "pending" || data.review_status === "rejected" ? data.review_status : undefined
     if (!owner || data.id !== id || data.ownership_type !== "user") throw invalid
     if ((!unpublished || data.user != null) && (!object(data.user) || data.user.id !== owner)) throw invalid
-    if (
-      unpublished
-        ? !draft || etag || data.revision != null
-        : !etag || !/^"[1-9][0-9]*"$/.test(etag) || (data.revision != null && etag !== '"' + data.revision + '"')
-    )
-      throw invalid
+    const etag = publishedResourceETag(header, data.revision)
+    if (unpublished ? !draft || header || data.revision != null : !etag) throw invalid
     if ((draft || review || approval) && !(draft && review && approval)) throw invalid
     return {
       id,
@@ -302,7 +303,7 @@ export function resourceReader(request: ReturnType<typeof workspaceResourceClien
   return { read, catalog, owned }
 }
 export function expertClient(getToken: () => string | undefined, owner: string) {
-  const { request, sharing } = workspaceResourceClient(getToken, "expert")
+  const { request, sharing, image } = workspaceResourceClient(getToken, "expert")
   const { read, catalog, owned } = resourceReader(request, owner)
   async function edit(id: string, signal: AbortSignal): Promise<ExpertEdit> {
     const { data, draft, raw, ...version } = await owned("experts", id, signal)
@@ -364,6 +365,11 @@ export function expertClient(getToken: () => string | undefined, owner: string) 
     edit,
     save,
     ...sharing,
+    async tags(signal: AbortSignal) {
+      const { data } = await read("/experts/tags", signal)
+      if (!Array.isArray(data.tags)) throw new Error("无法读取专家标签。")
+      return data.tags.map(checkedItem).map(({ id, name }) => ({ id, name }))
+    },
     async importPolicies(signal: AbortSignal) {
       const { data } = await read("/settings/member_resource_policy", signal)
       const value = object(data.value) ? data.value : {}
@@ -382,6 +388,7 @@ export function expertClient(getToken: () => string | undefined, owner: string) 
       const res = await request(step.kind === "skill" ? "/skills" : "/rules", signal, "POST", body)
       const data = await res.json().catch(() => null)
       signal.throwIfAborted()
+      if (step.kind === "skill") invalidateSkillCatalog()
       if (data?.approval_id && typeof data.approval_id === "string") return { approval: data.approval_id as string }
       if (
         res.status !== 201 ||
@@ -392,16 +399,14 @@ export function expertClient(getToken: () => string | undefined, owner: string) 
         data.review_status === "pending"
       )
         throw new RefreshRequired("依赖创建结果未确认，请先核对个人目录。")
-      if (step.kind === "skill") invalidateSkillCatalog()
       return { id: idOf(data.id) }
     },
     async support(kind: "avatar" | "knowledge", signal: AbortSignal) {
       const { data } = await read("/experts/" + kind + "-support", signal)
       return data.version === 1 && data.available === true
     },
-    async avatar(id: string, signal: AbortSignal) {
-      const res = await request("/experts/" + idOf(id) + "/avatar", signal)
-      return res.blob()
+    async avatar(id: string, signal: AbortSignal, path: string) {
+      return image(id, "/experts/" + idOf(id) + "/avatar", path, signal)
     },
     async manifest(id: string, signal: AbortSignal) {
       const { data } = await read("/experts/" + idOf(id) + "/manifest", signal)
@@ -411,10 +416,13 @@ export function expertClient(getToken: () => string | undefined, owner: string) 
         if (!Array.isArray(v)) throw new Error("专家资源清单不完整。")
         return v.map(checkedItem)
       }
+      if (data.issues != null && (!Array.isArray(data.issues) || data.issues.some((issue) => typeof issue?.code !== "string")))
+        throw new Error("专家资源状态无效。")
       return {
         prompt: data.prompt,
+        model: typeof data.default_model_id === "string" ? data.default_model_id : undefined,
         version: typeof data.version === "string" ? data.version : undefined,
-        blocked: data.available === false || (Array.isArray(data.issues) && data.issues.some((i) => i?.blocking)),
+        blocked: data.available !== true || (Array.isArray(data.issues) && data.issues.some((i) => i?.blocking)),
         blockers: Array.isArray(data.issues)
           ? data.issues
               .filter((i) => i?.blocking)

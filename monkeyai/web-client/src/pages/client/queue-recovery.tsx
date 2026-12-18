@@ -1,23 +1,46 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
+import { useLocation } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import type { DeviceChannel } from "@/lib/device-connection"
-import { queueReceipt, type QueueState } from "@/lib/device-workspace"
+import type { ScheduleRunRef } from "@/lib/schedule-chat"
+import type { QueueState } from "@/lib/device-workspace"
 import type { composerDrafts } from "./composer-drafts"
+import { submissionIssue, supportsQuickDraft, type ResultReplies } from "./schedule-result-reply"
 
-const labels: Record<QueueState, string> = {
-  pending: "正在提交",
-  accepted: "已受理",
-  running: "正在处理",
-  completed: "已确认",
-  failed: "提交失败",
-  outcome_unknown: "结果尚未确认",
-  not_found: "执行设备暂未找到这次提交",
+export const receiptLabels: Record<QueueState, string> = {
+  pending: "submitting",
+  accepted: "receiptAccepted",
+  running: "status_running",
+  completed: "receiptDone",
+  failed: "receiptFailed",
+  outcome_unknown: "pendingReceipt",
+  not_found: "receiptMissing",
 }
 type Drafts = ReturnType<typeof composerDrafts>
 type Row = ReturnType<Drafts["records"]>[number]
 
+export function useRecoveryScope(scope: DeviceChannel["schedules"], changed: () => void) {
+  const [scopeFailed, setScopeFailed] = useState<typeof scope>()
+  const [attempt, retry] = useState(0)
+  const redraw = useEffectEvent(changed)
+  useEffect(() => {
+    if (!scope) return
+    let active = true
+    setScopeFailed(undefined)
+    void scope.ensureScope().then(() => {
+      if (active) redraw()
+    }, () => {
+      if (active) setScopeFailed(scope)
+    })
+    return () => { active = false }
+  }, [scope, attempt])
+  return scope && scopeFailed === scope ? () => retry(n => n + 1) : undefined
+}
+
 export function QueueRecovery({
   drafts,
+  replies,
   user,
   machine,
   channel,
@@ -26,46 +49,54 @@ export function QueueRecovery({
   submitting,
 }: {
   drafts: Drafts
+  replies: ResultReplies
   user: string
   machine: string
   channel?: DeviceChannel
-  open: (id: string) => void
+  open: (id: string, run?: ScheduleRunRef) => void
   changed: () => void
   submitting?: string
 }) {
+  const { t } = useTranslation("schedule")
+  const { key: route } = useLocation()
   const rows = drafts
     .records(user, machine)
     .filter(
-      (r) => !(r.session === submitting && r.entry.receiptState === "pending")
+      (r) => r.quick ? r.key !== replies.sending : !(r.session === submitting && r.entry.receiptState === "pending")
     )
+    .map(row => ({ ...row, issue: submissionIssue(channel, user, machine, row.entry, row.quick),
+      deleted: !!row.session && channel?.interactions.deleted(row.session) }))
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("")
-  const live = useRef(channel)
-  live.current = channel
+  const live = useRef({ channel, route })
+  useLayoutEffect(() => {
+    live.current = { channel, route }
+    return () => { live.current = { channel: undefined, route: "" } }
+  }, [channel, route])
+  const scope = rows.some(row => row.issue === "loading") ? channel?.schedules : undefined
+  const retryScope = useRecoveryScope(scope, changed)
   const unresolved = rows.filter(
     (r) =>
-      r.entry.pendingOperation &&
+      !r.issue && r.entry.pendingOperation &&
       !["completed", "failed"].includes(r.entry.receiptState || "")
   )
   async function check(row: Row) {
     const id = row.entry.pendingOperation
-    if (!channel || !id) throw new Error("缺少可查询的设备提交记录。")
-    const state = await queueReceipt(channel, row.session, id, user, machine)
-    if (
-      live.current !== channel ||
-      drafts.read(row.key).pendingOperation !== id
-    )
-      throw new Error("提交记录已变更。")
-    drafts.update(row.key, { receiptState: state })
-    changed()
-    return state
+    if (!channel || !id || channel !== live.current.channel) throw new Error(t("checkReplyFailed"))
+    try { return await replies.check(channel, row.key, row.session, id) }
+    catch { throw new Error(t("checkReplyFailed")) }
   }
   const fingerprint = JSON.stringify(
     unresolved.map((r) => r.entry.pendingOperation)
   )
   const refresh = useRef(async () => {})
   refresh.current = async () => {
-    for (const row of unresolved) await check(row)
+    let failed = false
+    for (const row of unresolved) {
+      if (live.current.channel !== channel) return
+      try { await check(row) } catch { failed = true }
+    }
+    if (failed) throw new Error(t("checkReplyFailed"))
   }
   useEffect(() => {
     if (!channel) return
@@ -89,80 +120,92 @@ export function QueueRecovery({
       setBusy(false)
     }
   }
+  function available(row: Row) {
+    const entry = drafts.read(row.key)
+    return channel === live.current.channel && route === live.current.route &&
+      entry.invalidRecovery === row.entry.invalidRecovery && entry.pendingOperation === row.entry.pendingOperation &&
+      !submissionIssue(channel, user, machine, entry, row.quick)
+  }
+  function canVisit(row: Row) {
+    return !!channel && !channel.connectionSignal?.aborted && (!row.session || !channel.interactions.deleted(row.session)) && available(row)
+  }
   async function restore(row: Row) {
-    const state = await check(row)
-    if (state !== "failed" && state !== "not_found") {
-      open(row.session)
+    const { pendingScheduleRun, pendingOperation } = row.entry
+    if (!channel?.canWrite || !pendingOperation || !canVisit(row) ||
+      ((row.quick || pendingScheduleRun) && !supportsQuickDraft(channel, pendingScheduleRun))) return
+    if (row.quick) {
+      const issue = replies.restore(channel, row.session, pendingScheduleRun, pendingOperation)
+      if (issue) throw new Error(t(issue))
+      open(row.session, pendingScheduleRun)
       return
     }
-    const d = drafts.read(row.key)
-    if (d.text || d.files?.length || d.quotes?.length)
-      throw new Error("当前会话已有草稿，请先处理后再恢复。")
-    drafts.update(
-      row.key,
-      {
-        text: d.pending || "",
-        files: d.pendingFiles,
-        skill: d.pendingSkill,
-        pendingSkill: undefined,
-        quotes: d.pendingQuotes,
-        pending: undefined,
-        pendingOperation: undefined,
-        pendingQuotes: undefined,
-        pendingFiles: undefined,
-        receiptState: undefined,
-      },
-      true
-    )
+    const state = await check(row)
+    if (!canVisit(row) || !channel.canWrite || (pendingScheduleRun && !channel.schedules?.options.runFollowUp)) return
+    if (state !== "failed" && state !== "not_found") return
+    const issue = drafts.restore(row.key, pendingOperation, channel.schedules?.scope[2])
+    if (issue) throw new Error(t(issue))
     changed()
-    open(row.session)
+    open(row.session, pendingScheduleRun)
   }
   if (!rows.length) return null
   return (
     <div className="shrink-0 border-b border-border/60 px-4 text-xs text-muted-foreground sm:px-6">
       <details>
-        <summary className="w-fit cursor-pointer py-2 font-medium">
-          查看 {rows.length} 条提交记录
+        <summary className="w-fit cursor-pointer rounded-sm py-2 font-medium hover:text-foreground focus-visible:outline-ring">
+          {t("submissionRecords", { count: rows.length })}
         </summary>
         <div className="max-h-[32vh] space-y-1 overflow-y-auto pb-2">
           {rows.map((row) => (
             <div
               key={row.key}
-              className="flex flex-wrap items-baseline gap-x-2"
+              className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 [overflow-wrap:anywhere]"
             >
-              <span>发送消息</span>
-              <span>{labels[row.entry.receiptState || "outcome_unknown"]}</span>
-              <Button
+              <span>{t(!row.session ? "replyNewChat" : row.entry.pendingScheduleRun ? "runFollowUp" : "chatMessage")}</span>
+              <span role="status">{t((!row.issue && row.entry.invalidRecovery) || (row.issue === "loading" && retryScope) ? "checkReplyFailed" : row.issue ??
+                (row.quick && row.entry.receiptState === "completed" ? "replyCreated" : receiptLabels[row.entry.receiptState || "outcome_unknown"]))}</span>
+              {!row.issue && row.quick && <bdi className="line-clamp-2 w-full [overflow-wrap:anywhere]">{row.entry.pending}</bdi>}
+              {!row.issue && row.deleted && <span role="status">{t("session_unavailable")}</span>}
+              {!row.issue && !row.deleted && !row.entry.invalidRecovery && row.session && <Button
                 variant="link"
                 size="sm"
+                className="h-auto min-h-8 max-w-full whitespace-normal"
                 disabled={!channel || busy}
-                onClick={() => open(row.session)}
+                onClick={() => { if (canVisit(row)) open(row.session, row.entry.pendingScheduleRun) }}
               >
-                打开会话
-              </Button>
-              <Button
+                {t("view")}
+              </Button>}
+              {!row.issue && !row.deleted && (row.entry.receiptState === "failed" ||
+                (row.quick ? row.entry.receiptState === "completed" : row.entry.receiptState === "not_found")) && <Button
                 variant="link"
                 size="sm"
-                disabled={!channel || busy || !row.entry.pendingOperation}
+                className="h-auto min-h-8 max-w-full whitespace-normal"
+                disabled={!channel?.canWrite || busy || !row.entry.pendingOperation ||
+                  ((row.quick || !!row.entry.pendingScheduleRun) && !supportsQuickDraft(channel, row.entry.pendingScheduleRun))}
                 onClick={() => void perform(() => restore(row))}
               >
-                恢复到草稿
-              </Button>
-              <Button
+                {t("restoreDraft")}
+              </Button>}
+              {!row.issue && ((!row.quick && !row.entry.pendingScheduleRun) ||
+                !["pending", "accepted", "running"].includes(row.entry.receiptState ?? "")) && <Button
                 variant="ghost"
                 size="sm"
+                className="h-auto min-h-8 max-w-full whitespace-normal"
                 disabled={busy}
                 onClick={() => {
-                  drafts.settle(row.key, true)
+                  if (!available(row)) return
+                  if (row.quick) replies.forget(row.key)
+                  else drafts.settle(row.key, true)
                   changed()
                 }}
               >
-                关闭提示
-              </Button>
+                {t("forgetReceipt")}
+              </Button>}
             </div>
           ))}
         </div>
       </details>
+      {retryScope && <Button variant="link" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal px-0 text-xs"
+        onClick={retryScope}>{t("retry")}</Button>}
       {!!unresolved.length && (
         <Button
           variant="link"
@@ -171,7 +214,7 @@ export function QueueRecovery({
           disabled={!channel || busy}
           onClick={() => void perform(refresh.current)}
         >
-          {busy ? "正在查看…" : "查看状态"}
+          {t(busy ? "loading" : "checkToggle")}
         </Button>
       )}
       {error && <p role="alert">{error}</p>}

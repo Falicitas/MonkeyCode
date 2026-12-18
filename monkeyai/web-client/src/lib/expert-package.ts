@@ -72,7 +72,13 @@ async function unpack(file: File, signal: AbortSignal) {
     const part = bytes.subarray(start, start + packed)
     let result = part
     if (method === 8) {
-      const reader = new Blob([part]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader()
+      let stream: DecompressionStream
+      try {
+        stream = new DecompressionStream("deflate-raw")
+      } catch {
+        throw new Error("当前浏览器不支持解压此 ZIP，请升级浏览器或使用无压缩 ZIP。")
+      }
+      const reader = new Blob([part]).stream().pipeThrough(stream).getReader()
       result = new Uint8Array(size)
       let written = 0
       try {
@@ -145,7 +151,7 @@ async function avatar(data: Uint8Array<ArrayBuffer>) {
           : ""
   check(type, "包内头像格式无效。")
   const blob = new Blob([data], { type }),
-    image = await createImageBitmap(blob)
+    image = await createImageBitmap(blob).catch(() => { throw new Error("包内头像无法解码，请检查图片。") })
   try {
     check(image.width <= 512 && image.height <= 512, "包内头像尺寸不能超过 512 像素。")
   } finally {
@@ -221,14 +227,20 @@ export async function parseExpertPackage(file: File, signal: AbortSignal): Promi
       body.length <= 512 * 1024 && entries.reduce((sum, e) => sum + e.file.size, 0) <= 50 * MiB,
       "技能超过大小限制：" + name
     )
-    const attrs = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(decode.decode(body))?.[1] ?? ""
-    const field = (key: string) =>
-      attrs
-        .match(new RegExp("^" + key + ":[ \\t]*(.+)$", "m"))?.[1]
-        .trim()
-        .replace(/^['"]|['"]$/g, "")
-    const desc = field("description")
-    check(field("name") === name && desc, "请检查技能 " + name + " 的 SKILL.md 名称与描述。")
+    // 与服务端技能包解析一致，避免正则把块标记、注释或重复键当成可提交的字段。
+    const attrs = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(decode.decode(body))?.[1]
+    const invalid = "请检查技能 " + name + " 的 SKILL.md 元信息、名称与描述。"
+    check(attrs, invalid)
+    const { parse } = await import("yaml")
+    let fields: unknown
+    try {
+      fields = parse(attrs, { maxAliasCount: 50, logLevel: "error" })
+    } catch {
+      throw new Error(invalid)
+    }
+    check(fields && typeof fields === "object" && "name" in fields && fields.name === name && "description" in fields, invalid)
+    const desc = fields.description
+    check(typeof desc === "string" && desc.trim(), invalid)
     const zip = archive(name, entries),
       digest = await crypto.subtle.digest("SHA-256", await zip.arrayBuffer())
     steps.push({
@@ -262,6 +274,7 @@ export function reusable(step: Step, rows: CatalogItem[]) {
   check(
     candidates.length === 1 &&
       row.name === step.name &&
+      row.enabled !== false &&
       row.has_effective_content !== false &&
       (step.kind === "skill" ? row.package_sha256 === step.hash : row.content === step.content),
     "同名资源内容不同或尚未发布：" + step.name + "。未覆盖已有资源。"
@@ -302,7 +315,7 @@ export function bindings(
   }
 }
 export async function prepareImport(client: ExpertClient, pkg: ExpertPackage, signal: AbortSignal) {
-  const [policy, skills, rules, kb, connectors, avatarSupport, kbSupport] = await Promise.all([
+  const [policy, skills, rules, kb, connectors, avatarSupport, kbSupport, experts] = await Promise.all([
     client.importPolicies(signal),
     pkg.steps.some((s) => s.kind === "skill") ? client.catalog("skills", signal, true) : [],
     pkg.steps.some((s) => s.kind === "rule") ? client.catalog("rules", signal, true) : [],
@@ -310,7 +323,11 @@ export async function prepareImport(client: ExpertClient, pkg: ExpertPackage, si
     pkg.connectors.length ? client.catalog("connectors", signal) : [],
     pkg.avatar ? client.support("avatar", signal) : true,
     pkg.books.length ? client.support("knowledge", signal) : true,
+    client.catalog("experts", signal, true),
   ])
+  signal.throwIfAborted()
+  check(!experts.some(item => item.name.trim().toLowerCase() === pkg.name.trim().toLowerCase()),
+    "「我创建的」已有同名专家，请先核对已有专家或修改包内名称。")
   check(avatarSupport && kbSupport, "当前服务不支持包内的头像或知识库。")
   check(["allow", "approval"].includes(policy.expert), "未获得创建专家权限。")
   const plan = pkg.steps.map((step) => {

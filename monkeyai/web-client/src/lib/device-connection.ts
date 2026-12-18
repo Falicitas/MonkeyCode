@@ -1,7 +1,24 @@
 import { usableDeviceGrant, validMachineId, type DeviceGrant } from "./workspace-oauth.ts"
 import { deviceQuoteLimit } from "./device-message-quotes.ts"
 import { supportsGoals } from "./device-goal.ts"
-import { receiveDeviceSkills } from "./device-skill-library.ts"
+import { deviceDesign } from "./device-design.ts"
+import { designReader } from "./device-design-read.ts"
+import { designStyleWriter } from "./device-design-style.ts"
+import { compactModelDirectory, readModelDirectory, scheduleModelSettings, type ModelEntry } from "./schedule-model-settings.ts"
+import { accountModelDirectory } from "./device-config-store.ts"
+import { scheduleNoticeFeed } from "./schedule-notices.ts"
+import { followUpInputs } from "./schedule-chat.ts"
+import { queueOperationSupported, quickCreationSupported } from "./schedule-reply-destination.ts"
+import { readScheduleOrigin } from "./schedule-origin-resources.ts"
+import { scheduleConnectorReader, type ReadScheduleConnector } from "./schedule-connector.ts"
+import {
+  checkCalendarWindow, checkScheduleSave, localScheduleZone, readAttachmentPreviews, readScheduleCalendar, readSchedulePlans, readSchedulePreview,
+  readScheduleRuns, readSessionReminders, scheduleOptions, scheduleSession, sessionReadLimit, supportsSchedules,
+  supportsSessionReminders, type DeviceSchedules, type ReadReminders, type ScheduleSession,
+} from "./device-schedules.ts"
+import { deviceSkillLibrary, receiveDeviceSkills } from "./device-skill-library.ts"
+import { deviceConfigCache, type DeviceConfigCache } from "./device-config-cache.ts"
+import { defaultWriter, type DefaultViews } from "./device-defaults.ts"
 import { createDeviceInteractions } from "./device-interactions.ts"
 import {
   uploadFile,
@@ -166,15 +183,29 @@ type SessionListener = (
   params: Record<string, unknown>
 ) => void
 export interface DeviceChannel {
+  readonly followUpInputs?: ReturnType<typeof followUpInputs>
+  quickChatCreation?: boolean
+  quickChatAdd?: boolean
+  scheduleSendNow?: boolean
   interactions: Pick<ReturnType<typeof createDeviceInteractions>,
-    "current" | "subscribe" | "reported" | "pendingKind" | "change" | "revision" | "applyList" | "watchSession">
-  models(): Promise<ChatModel[]>
+    "current" | "subscribe" | "reported" | "pendingKind" | "alert" | "change" | "revision" | "applyList" | "watchSession" |
+    "deleted" | "forgetSessions">
+  models(caller?: AbortSignal, directory?: (rows: ModelEntry[]) => void): Promise<ChatModel[]>
   readonly connectionSignal?: AbortSignal
-  skillConfig?(sync?: boolean, readSignal?: AbortSignal, kind?: "skill" | "expert" | "rule" | "connector"): Promise<unknown>
-  watchConfig?(listener: () => void): () => void
+  readonly configCache?: DeviceConfigCache
+  defaultViews?: DefaultViews
+  skillConfig?(sync?: boolean, readSignal?: AbortSignal, kind?: "skill" | "expert" | "rule" | "connector" | "model"): Promise<unknown>
+  deferConfigNotifications?(): () => void
   skillContent?(id: string, readSignal: AbortSignal): Promise<string>
   canWrite: boolean
   goalMode?: boolean
+  design?: ReturnType<typeof deviceDesign>
+  readDesign?: ReturnType<typeof designReader>
+  styleWriter?: ReturnType<typeof designStyleWriter>
+  schedules?: DeviceSchedules
+  scheduleGrantMissing?: boolean
+  scheduleConnector?: ReadScheduleConnector
+  reminders?: ReadReminders
   quoteLimit?: number
   fileGrant?: boolean
   uploads?: UploadLimits
@@ -187,18 +218,21 @@ export interface DeviceChannel {
     file: File,
     progress: (offset: number) => void
   ): Promise<UploadedFile>
-  queue(sessionId: string, signal?: AbortSignal): Promise<unknown>
+  queue(sessionId: string, signal?: AbortSignal, scheduled?: boolean): Promise<unknown>
   stateDetails(sessionId: string, signal: AbortSignal): Promise<{ eventSeq: number; state: Record<string, unknown> }>
   canBrowseFolders: boolean
-  download?(sessionId: string, path: string, maxBytes?: number): Promise<Blob>
+  folderPageLimit?: number
+  download?(sessionId: string, path: string, maxBytes?: number, caller?: AbortSignal): Promise<Blob>
   canCreateFolders: boolean
   request(method: string, params?: Record<string, unknown>, readSignal?: AbortSignal): Promise<unknown>
   history(sessionId: string, cursor?: string, options?: {
-    reading?: "open" | "tail" | "page"
+    reading?: "open" | "tail" | "page" | "jump" | "result"
+    direction?: "older" | "newer"
     messageId?: string
     signal?: AbortSignal
   }): Promise<unknown>
   toolDetail(sessionId: string, toolCallId: string, signal: AbortSignal): Promise<{ input?: unknown; output?: string }>
+  toolOutput(sessionId: string, toolCallId: string, signal: AbortSignal): Promise<string>
   listen(listener: SessionListener): () => void
 }
 
@@ -210,8 +244,54 @@ function folderSupport(result: Record<string, unknown>) {
     record(caps) &&
     record(caps._meta) &&
     record(caps._meta.directories) &&
-    caps._meta.directories.version === 1
+    caps._meta.directories.version === 1 &&
+    typeof caps._meta.directories.maxPageEntries === "number" &&
+    Number.isSafeInteger(caps._meta.directories.maxPageEntries) &&
+    caps._meta.directories.maxPageEntries > 0 && caps._meta.directories.maxPageEntries <= 100
   ) ? caps._meta.directories : undefined
+}
+
+function scheduleRead(method: string) {
+  return method === "_monkeyai/session/reminders" || method === "_monkeyai/session/resources" || method.startsWith("_monkeyai/schedules/")
+}
+
+class InterruptedScheduleRead extends Error {}
+
+// 会话读取预算按实际解码前的字节数执行，不能只依赖网关的 Content-Length。
+async function scheduleEnvelope(response: Response, limit: number, signal: AbortSignal) {
+  const reader = response.body?.getReader()
+  if (!reader) return null
+  const decoder = new TextDecoder("utf-8", { fatal: true })
+  const chunks: string[] = []
+  let bytes = 0
+  const cancel = () => { void reader.cancel().catch(() => {}) }
+  signal.addEventListener("abort", cancel, { once: true })
+  try {
+    signal.throwIfAborted()
+    for (;;) {
+      const { done, value } = await reader.read()
+      signal.throwIfAborted()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > limit) throw new Error("设备返回的任务数据超过读取上限。")
+      chunks.push(decoder.decode(value, { stream: true }))
+    }
+    chunks.push(decoder.decode())
+    return JSON.parse(chunks.join(""))
+  } catch (error) {
+    signal.throwIfAborted()
+    if (response.ok && !bytes && error instanceof TypeError) throw new InterruptedScheduleRead("设备读取中断。")
+    throw error
+  } finally {
+    signal.removeEventListener("abort", cancel)
+    cancel()
+    reader.releaseLock()
+  }
+}
+
+// 定时任务 v1 的保存、删除和人工核查成功时只返回空对象。其他形状只能按未确认处理。
+function checkScheduleAck(reply: unknown) {
+  if (!isRecord(reply) || Object.keys(reply).length) throw new Error("schedule_unconfirmed")
 }
 
 export function connectWorkspaceDevice(
@@ -224,22 +304,28 @@ export function connectWorkspaceDevice(
   const { signal } = controller
   let socket: WebSocket | undefined
   let configHTTP = false
-  const configListeners = new Set<() => void>()
   let connected = false,
     seq = 0,
     ticket = ""
   let renewal: ReturnType<typeof setTimeout> | undefined
   const pending = new Map<
     number,
-    { resolve(value: unknown): void; reject(error: Error): void }
+    { peer: WebSocket; resolve(value: unknown): void; reject(error: Error): void }
   >()
   const listeners = new Set<SessionListener>()
+  const scheduleListeners = new Set<(sessionListChanged: boolean, fromWriter: boolean) => void>()
+  const sessionReadyListeners = new Set<(run: ScheduleSession) => void>()
+  let scheduleNotices: ReturnType<typeof scheduleNoticeFeed> | undefined
+  let scheduleServer: string | undefined
+  let configServer: string | undefined
+  let scheduleLimit: number | undefined
   const stop = () => {
     controller.abort()
     clearTimeout(timer)
     clearTimeout(renewal)
     listeners.clear()
-    configListeners.clear()
+    scheduleListeners.clear()
+    sessionReadyListeners.clear()
     interactions.clear()
     for (const p of pending.values())
       p.reject(new Error("设备连接已中断，请先核对会话记录。"))
@@ -248,6 +334,7 @@ export function connectWorkspaceDevice(
   }
   const fail = (detail: string, needsAuthorization = false) => {
     if (signal.aborted) return
+    if (needsAuthorization) channel.configCache?.remove()
     stop()
     update({ phase: "failed", detail, needsAuthorization })
   }
@@ -261,9 +348,11 @@ export function connectWorkspaceDevice(
     20000
   )
   const request: DeviceChannel["request"] = (method, params = {}, readSignal) =>
-    new Promise((resolve, reject) => {
+    rpc(socket, method, params, readSignal)
+  function rpc(peer: WebSocket | undefined, method: string, params: Record<string, unknown>, readSignal?: AbortSignal) {
+    return new Promise<unknown>((resolve, reject) => {
       if (readSignal?.aborted) return reject(new DOMException("已取消读取。", "AbortError"))
-      if (signal.aborted || socket?.readyState !== WebSocket.OPEN)
+      if (signal.aborted || peer?.readyState !== WebSocket.OPEN)
         return reject(new Error("未连接设备。"))
       const id = ++seq
       const cancelRead = () => {
@@ -279,6 +368,7 @@ export function connectWorkspaceDevice(
         readSignal?.removeEventListener("abort", cancelRead)
       }
       pending.set(id, {
+        peer,
         resolve: (value) => {
           cleanup()
           resolve(value)
@@ -290,13 +380,33 @@ export function connectWorkspaceDevice(
       })
       readSignal?.addEventListener("abort", cancelRead, { once: true })
       try {
-        socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }))
+        peer.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }))
       } catch {
         pending.get(id)?.reject(new Error("请求未能送达设备。"))
         pending.delete(id)
       }
     })
-  async function readDevice(route: "session" | "interaction" | "config", method: string, params: Record<string, unknown>, readSignal = signal) {
+  }
+  function reply(peer: WebSocket, msg: Record<string, unknown>) {
+    if (typeof msg.id !== "number") return
+    const p = pending.get(msg.id)
+    if (!p || p.peer !== peer) return
+    pending.delete(msg.id)
+    if (!msg.error) return p.resolve(msg.result)
+    const error = isRecord(msg.error) ? msg.error : {}
+    const reason = isRecord(error.data) && error.data.reason
+    p.reject(Object.assign(new Error(String(reason || error.message || "设备请求失败。")), {
+      code: error.code, rejected: true, configAccessDenied: reason === "permission_denied",
+    }))
+  }
+  function disconnectPeer(ws: WebSocket) {
+    for (const [id, p] of pending) if (p.peer === ws) {
+      pending.delete(id)
+      p.reject(new Error("设备偏好通道已断开。"))
+    }
+  }
+  async function readDevice(route: "session" | "interaction" | "config", method: string, params: Record<string, unknown>, readSignal = signal,
+    scheduled = route === "session" && scheduleRead(method)) {
     const response = await fetch(
       "/api/v1/endpoints/" + machine + "/proxy/read/" + route,
       {
@@ -311,9 +421,20 @@ export function connectWorkspaceDevice(
         },
         body: JSON.stringify({ method, params }),
       }
-    )
-    const body = await response.json().catch(() => null)
+    ).catch(error => {
+      if (scheduled && error instanceof TypeError && !readSignal.aborted) throw new InterruptedScheduleRead("设备读取中断。")
+      throw error
+    })
+    const limit = scheduled && scheduleLimit && (method === "_monkeyai/session/resources" ? Math.min(scheduleLimit, 96 * 1024) : scheduleLimit)
+    const body = limit
+      ? await scheduleEnvelope(response, limit, readSignal).catch(error => {
+        if (response.ok) throw error
+        return null
+      })
+      : await response.json().catch(() => null)
     readSignal.throwIfAborted()
+    if (scheduled && response.status === 503 && body?.error?.code === "device_offline")
+      throw new InterruptedScheduleRead("设备离线。")
     if (route === "session") {
       const subject = method === "_monkeyai/session/queue" ? "待发送队列" : "会话内容"
       if (response.status === 429 || body?.error?.data?.reason === "session_read_busy") {
@@ -327,37 +448,107 @@ export function connectWorkspaceDevice(
         throw Object.assign(new Error(message), { retryable: false })
       }
     }
+    if (route === "config" && (response.status === 401 || response.status === 403))
+      throw Object.assign(new Error("未获准读取设备技能，请检查设备资源管理授权。"), { configAccessDenied: true })
     if (response.status === 403)
-      throw new Error(route === "config" ? "未获准读取设备技能，请检查设备资源管理授权。" : "会话读取未获许可。请检查设备授权，以及服务端是否允许当前工作台来源。")
+      throw new Error("会话读取未获许可。请检查设备授权，以及服务端是否允许当前工作台来源。")
     if (route === "interaction" && ["interaction_not_found", "already_resolved"].includes(body?.error?.code))
       throw new Error(body.error.code)
     if (!response.ok || body?.error)
       throw new Error(body?.error?.message || (route === "config" ? "无法读取设备技能目录，请刷新后重试。" : route === "interaction" ? "未能读取交互请求。" : "无法读取会话消息。"))
     if (body?.target?.machineId !== machine || body.target.userId !== user)
-      throw Object.assign(new Error("设备返回的会话与当前目标不符。"), { retryable: false })
+      throw Object.assign(new Error("设备返回的会话与当前目标不符。"), { retryable: false, configAccessDenied: route === "config" })
+    if (route === "config" && method === "_monkeyai/config/get" && channel.schedules) {
+      const server = body.target.serverId ?? ""
+      if (typeof server !== "string" || (configServer !== undefined && configServer !== server) ||
+          (scheduleServer && server && scheduleServer !== server))
+        throw Object.assign(new Error("设备返回的配置与当前目标不符。"), { retryable: false, configAccessDenied: true })
+      configServer = server
+    }
+    if (scheduled) {
+      // 旧设备不返回 serverId；同一连接内不允许计划列表和运行回执切换执行目标。
+      const server = body.target.serverId ?? ""
+      if (typeof server !== "string" || (scheduleServer !== undefined && server !== scheduleServer) ||
+          (configServer && server && configServer !== server))
+        throw Object.assign(new Error("设备返回的会话与当前目标不符。"), { retryable: false })
+      scheduleServer = server
+    }
     if (route === "session" && channel.historyFiles && typeof body.target.serverId === "string")
       channel.historyFiles.serverId = body.target.serverId
     return body.result
   }
+  // 同一连接只合并进行中的配置读取。通知到达后，后续读取不能接到变更前的请求上。
+  let configRead: { promise: Promise<unknown>; controller: AbortController; readers: number } | undefined
+  let deferred = 0, changed = false
+  function configChanged(params?: unknown) {
+    configRead = undefined
+    if (channel.defaultViews && isRecord(params) && params.defaults === true) {
+      receiveDeviceSkills(channel, "_monkeyai/config/changed", params)
+      return
+    }
+    if (deferred) { changed = true; return }
+    changed = false
+    receiveDeviceSkills(channel, "_monkeyai/config/changed", {})
+  }
+  async function currentConfig(caller: AbortSignal) {
+    signal.throwIfAborted()
+    caller.throwIfAborted()
+    if (!configRead) {
+      const controller = new AbortController()
+      const disconnect = () => controller.abort()
+      signal.addEventListener("abort", disconnect, { once: true })
+      const promise = readDevice("config", "_monkeyai/config/get", {}, controller.signal).finally(() => {
+        signal.removeEventListener("abort", disconnect)
+        if (configRead?.controller === controller) configRead = undefined
+      })
+      configRead = { controller, promise, readers: 0 }
+    }
+    const read = configRead
+    read.readers++
+    let cancel: () => void
+    const canceled = new Promise<never>((_, reject) => {
+      cancel = () => reject(caller.reason)
+      caller.addEventListener("abort", cancel, { once: true })
+    })
+    try {
+      return await Promise.race([read.promise, canceled])
+    } finally {
+      caller.removeEventListener("abort", cancel!)
+      read.readers--
+      if (!read.readers && caller.aborted) {
+        if (configRead === read) configRead = undefined
+        read.controller.abort()
+      }
+    }
+  }
   // 读取只属于当前视图：切换会话和底层通道关闭都应终止传输。
-  async function readSession(method: string, params: Record<string, unknown>, caller?: AbortSignal) {
+  async function readSession(method: string, params: Record<string, unknown>, caller?: AbortSignal, scheduled = scheduleRead(method)) {
     signal.throwIfAborted()
     caller?.throwIfAborted()
     const controller = new AbortController()
     const abort = () => controller.abort()
+    const input = scheduled ? structuredClone(params) : params
+    const timeout = scheduled ? setTimeout(abort, 120000) : undefined
     signal.addEventListener("abort", abort, { once: true })
     caller?.addEventListener("abort", abort, { once: true })
     try {
       // 仅限只读请求。发送、编辑等操作不能因回执丢失而重放。
       for (let attempt = 0; ; attempt++) {
         try {
-          return await readDevice("session", method, params, controller.signal)
+          controller.signal.throwIfAborted()
+          return await readDevice("session", method, input, controller.signal, scheduled)
         } catch (err) {
+          // 只恢复未收到正文或明确报告设备离线的只读请求，沿用同一目标、参数和总期限。
+          if (attempt === 0 && err instanceof InterruptedScheduleRead) {
+            await retryAfter(controller.signal, 500)
+            continue
+          }
           if (!(err instanceof BusyRead) || attempt >= 3 || err.retryAfter > 30_000) throw err
           await retryAfter(controller.signal, Math.max(err.retryAfter, 1000 * 2 ** attempt))
         }
       }
     } finally {
+      clearTimeout(timeout)
       signal.removeEventListener("abort", abort)
       caller?.removeEventListener("abort", abort)
     }
@@ -372,11 +563,17 @@ export function connectWorkspaceDevice(
   })
   const channel: DeviceChannel = {
     interactions,
+    followUpInputs: followUpInputs(signal),
     connectionSignal: signal,
     ...(grant.canManageResources && grant.canControlSessions ? {
-      watchConfig(listener: () => void) {
-        configListeners.add(listener)
-        return () => { configListeners.delete(listener) }
+      configCache: deviceConfigCache(user, machine),
+      deferConfigNotifications() {
+        deferred++
+        return () => {
+          configRead = undefined
+          deferred--
+          if (!deferred && changed && !signal.aborted) configChanged()
+        }
       },
       async skillContent(id: string, readSignal: AbortSignal) {
         const method = "_monkeyai/resources/skills/content"
@@ -384,9 +581,11 @@ export function connectWorkspaceDevice(
         if (!isRecord(result) || typeof result.content !== "string") throw new Error("未能读取技能正文。")
         return result.content
       },
-      async skillConfig(sync = false, readSignal = signal, kind: "skill" | "expert" | "rule" | "connector" = "skill") {
+      async skillConfig(sync = false, readSignal = signal, kind: "skill" | "expert" | "rule" | "connector" | "model" = "skill") {
         const readView = async (minimum: number) => {
-          const view = await readDevice("config", "_monkeyai/config/get", {}, readSignal)
+          const view = minimum || sync
+            ? await readDevice("config", "_monkeyai/config/get", {}, readSignal)
+            : await currentConfig(readSignal)
           if (!isRecord(view) || typeof view.viewRevision !== "number" || !Number.isSafeInteger(view.viewRevision) || view.viewRevision < minimum)
             throw new Error("设备技能目录仍在更新，请刷新后重试。")
           return view
@@ -402,21 +601,26 @@ export function connectWorkspaceDevice(
         return result
       },
     } : {}),
-    async models() {
+    async models(caller, directory) {
       const models: ChatModel[] = []
+      const entries: unknown[] = []
+      const readSignal = caller && AbortSignal.any ? AbortSignal.any([signal, caller]) : signal
       for (let page = 1, seen = 0; ; page++) {
+        caller?.throwIfAborted()
         const res = await fetch(
           "/api/v1/models?page=" + page + "&page_size=100",
           {
             headers: { Authorization: "Bearer " + grant.token },
-            signal,
+            signal: readSignal,
             credentials: "omit",
             redirect: "error",
             cache: "no-store",
           }
         )
         if (!res.ok)
-          throw new Error("无法读取账号模型目录（" + res.status + "）。")
+          throw Object.assign(new Error("无法读取账号模型目录（" + res.status + "）。"), {
+            modelsAccessDenied: res.status === 401 || res.status === 403,
+          })
         const data: unknown = await res.json()
         if (
           !isRecord(data) ||
@@ -441,8 +645,18 @@ export function connectWorkspaceDevice(
         models.push(
           ...data.models.flatMap((m) => catalogModel(m, user, gatewayHost))
         )
+        if (directory && channel.defaultViews && channel.schedules?.modelSettings) {
+          for (const item of data.models) entries.push(item)
+        }
         seen += data.models.length
-        if (seen >= data.total_count) return models
+        if (seen >= data.total_count) {
+          if (directory && channel.defaultViews && channel.schedules?.modelSettings) {
+            // 只缓存设置页展示字段，完整账号响应不进入 Redux 或磁盘。
+            try { directory(readModelDirectory({ models: { all: entries } }, user).rows) }
+            catch { /* 目录不完整时不影响聊天已有的可用模型。 */ }
+          }
+          return models
+        }
         if (!data.models.length) throw new Error("模型目录分页不完整。")
       }
     },
@@ -499,7 +713,17 @@ export function connectWorkspaceDevice(
         progress
       )
     },
-    request,
+    request(method, params, readSignal) {
+      // 排队消息按输入时的时区创建计划，不沿用长连接握手时的旧值。重用操作必须保留原摘要。
+      if (method === "_monkeyai/session/queue" && channel.schedules?.options.fixedTimeZone &&
+          (params?.action === "add" || params?.action === "update")) {
+        const meta = params._meta ?? {}
+        if (isRecord(meta) && (params.action === "update" || !Object.hasOwn(meta, "creatorTimeZone"))) {
+          params = { ...params, _meta: { ...meta, creatorTimeZone: localScheduleZone() ?? "" } }
+        }
+      }
+      return request(method, params, readSignal)
+    },
     listen(fn) {
       listeners.add(fn)
       return () => {
@@ -512,11 +736,11 @@ export function connectWorkspaceDevice(
         throw new Error("设备返回的会话状态无效。")
       return { eventSeq: result.eventSeq as number, state: result.state }
     },
-    queue(sessionId, readSignal) {
+    queue(sessionId, readSignal, scheduled) {
       return readSession("_monkeyai/session/queue", {
         sessionId,
         action: "get",
-      }, readSignal)
+      }, readSignal, scheduled)
     },
     async toolDetail(sessionId, toolCallId, readSignal) {
       const detail = await readSession("_monkeyai/session/tool_output", {
@@ -525,14 +749,30 @@ export function connectWorkspaceDevice(
       if (typeof detail?.output !== "string") throw new Error("工具详情无效。")
       return { input: detail.input, output: detail.hasOutput === false ? undefined : detail.output }
     },
+    async toolOutput(sessionId, toolCallId, readSignal) {
+      // 聊天回执只需要完整输出，不读取工具输入或展开执行步骤。
+      const result = await readSession("_monkeyai/session/tool_output", { sessionId, toolCallId }, readSignal)
+      readSignal.throwIfAborted()
+      if (typeof result?.output !== "string" || result.hasOutput === false || result.outputTruncated === true)
+        throw new Error("工具输出无效。")
+      if (result.length !== undefined) {
+        // 运行时按 Unicode 码点计数，不为长输出分配字符数组。
+        let length = 0
+        for (let i = 0; i < result.output.length; length++) i += result.output.codePointAt(i)! > 0xffff ? 2 : 1
+        if (result.length !== length) throw new Error("工具输出不完整。")
+      }
+      return result.output
+    },
     async history(sessionId, cursor, options = {}) {
       const { messageId, reading = cursor ? "page" : "tail" } = options
+      // steps 只投影一条助手消息；按编号定位需要包含原始消息和上下文的完整历史页。
+      const jump = reading === "jump" || reading === "result"
       const page = await readSession("_monkeyai/session/messages", {
         sessionId,
-        limit: messageId ? 2 : 20,
-        _meta: { reading: messageId ? "steps" : reading },
-        ...(messageId ? { messageId } : cursor ? { cursor, direction: "older" } : {}),
-      }, options.signal)
+        limit: reading === "result" ? 4 : messageId && !jump ? 2 : 20,
+        ...(!jump && { _meta: { reading: messageId ? "steps" : reading } }),
+        ...(messageId ? { messageId } : cursor ? { cursor, direction: options.direction ?? "older" } : {}),
+      }, options.signal, jump)
       if (page?.session?.id !== sessionId)
         throw Object.assign(new Error("设备返回的会话与当前目标不符。"), { retryable: false })
       return page
@@ -557,6 +797,7 @@ export function connectWorkspaceDevice(
     if (!next?.canReadSessions) throw new DeviceConnectionError("需要重新授权才能连接。", true)
     if (grant.canControlSessions !== next.canControlSessions || grant.canManageResources !== next.canManageResources ||
       grant.canReadFiles !== next.canReadFiles || grant.canUploadFiles !== next.canUploadFiles) {
+      if (!next.canControlSessions || !next.canManageResources) channel.configCache?.remove()
       throw new DeviceConnectionError("设备权限已变化，请重新连接。")
     }
     grant = next
@@ -590,10 +831,11 @@ export function connectWorkspaceDevice(
       if (signal.aborted) return
       const endpoint = await issue()
       if (signal.aborted) return
-      const ws = new WebSocket(endpoint.href, [
+      const open = () => new WebSocket(endpoint.href, [
         "monkeyai.v1",
         "monkeyai.token." + ticket,
       ])
+      const ws = open()
       socket = ws
       ws.onmessage = ({ data }) => {
         if (signal.aborted) return
@@ -616,9 +858,32 @@ export function connectWorkspaceDevice(
               })
             )
           } else {
-            if (channel.skillConfig) receiveDeviceSkills(channel, msg.method, msg.params)
-            if (msg.method === "_monkeyai/config/changed") for (const notify of configListeners) notify()
+            if (msg.method === "_monkeyai/capabilities/changed") channel.design?.update(msg.params)
+            if (channel.skillConfig) {
+              if (msg.method === "_monkeyai/config/changed") configChanged(msg.params)
+              else receiveDeviceSkills(channel, msg.method, msg.params)
+            }
+            // 计划变更属于设备而非单个会话，通知没有 sessionId。
+            if (channel.schedules && msg.method === "_monkeyai/schedules/changed") {
+              void scheduleNotices?.check()
+              for (const fn of scheduleListeners) fn(msg.params?.sessionListChanged === true, msg.params?.fromWriter === true)
+              return
+            }
+            if (channel.schedules && msg.method === "_monkeyai/schedules/finished") {
+              scheduleNotices?.receive(msg.params)
+              return
+            }
+            if (channel.schedules && msg.method === "_monkeyai/schedules/sessionReady") {
+              const ready = scheduleSession(msg.params)
+              if (ready && channel.schedules.canOpenSession(ready.session)) for (const fn of sessionReadyListeners) fn(ready)
+              return
+            }
             if (typeof msg.params?.sessionId !== "string") return
+            if (msg.method === "_monkeyai/session/deleted") {
+              scheduleNotices?.results.forgetSessions([msg.params.sessionId])
+              channel.followUpInputs?.forgetSessions([msg.params.sessionId])
+              interactions.forgetSessions([msg.params.sessionId])
+            }
             if (msg.method === "_monkeyai/session/state") interactions.observeState(msg.params)
             if (msg.method === "_monkeyai/session/request_cancelled") interactions.cancel(msg.params)
             for (const fn of listeners)
@@ -626,19 +891,7 @@ export function connectWorkspaceDevice(
           }
           return
         }
-        const p = pending.get(msg.id)
-        if (!p) return
-        pending.delete(msg.id)
-        if (msg.error)
-          p.reject(
-            Object.assign(
-              new Error(
-                msg.error.data?.reason || msg.error.message || "设备请求失败。"
-              ),
-              { code: msg.error.code }
-            )
-          )
-        else p.resolve(msg.result)
+        reply(ws, msg)
       }
       ws.onopen = () => {
         if (ws.protocol !== "monkeyai.v1")
@@ -648,6 +901,7 @@ export function connectWorkspaceDevice(
           clientCapabilities: {
             _meta: {
               historyHTTP: true,
+              creatorTimeZone: localScheduleZone(),
               queueHTTP: true,
               stateHTTP: true,
               ...(channel.skillConfig && { configHTTP: true }),
@@ -673,6 +927,7 @@ export function connectWorkspaceDevice(
               grant.canReadFiles === true &&
               !!folders
             channel.canCreateFolders = channel.canBrowseFolders && grant.canUploadFiles === true && folders?.canCreate === true
+            if (channel.canBrowseFolders && folders) channel.folderPageLimit = Number(folders.maxPageEntries)
             channel.quoteLimit = deviceQuoteLimit(result)
             channel.goalMode = supportsGoals(result)
             const caps = "agentCapabilities" in result && result.agentCapabilities
@@ -680,10 +935,11 @@ export function connectWorkspaceDevice(
             configHTTP = !!channel.skillConfig && isRecord(reads) && reads.version === 1
             const links = isRecord(caps) && isRecord(caps._meta) && caps._meta.fileLinks
             if (channel.canWrite && grant.canReadFiles && isRecord(links) && links.version === 1 && Array.isArray(links.purposes) && links.purposes.includes("download")) {
-              channel.download = async (sessionId, path, maxBytes) => {
+              const download = async (sessionId: string, path: string, maxBytes: number | undefined, signal: AbortSignal) => {
                 const parts = path.split("/")
                 if (parts.some(p => !p || p === "." || p === "..") || /[\\\p{Cc}]/u.test(path) || /^[a-z]:/i.test(path)) throw new Error("请输入工作区内的相对文件路径。")
-                const link = await request("_monkeyai/workspace/link", { sessionId, path, purpose: "download" })
+                const link = await request("_monkeyai/workspace/link", { sessionId, path, purpose: "download" }, signal)
+                signal.throwIfAborted()
                 if (!isRecord(link) || !isRecord(link.fileRef) || link.fileRef.userId !== user || link.fileRef.machineId !== machine || link.fileRef.sessionId !== sessionId || link.fileRef.path !== path || typeof link.url !== "string") throw new Error("文件下载凭据与当前会话不匹配。")
                 const segments = new URL(link.url).pathname.split("/")
                 const token = segments[segments.length - parts.length - 1]
@@ -713,9 +969,183 @@ export function connectWorkspaceDevice(
                 }
                 return new Blob(chunks)
               }
+              channel.download = async (sessionId, path, maxBytes, caller) => {
+                if (!caller) return download(sessionId, path, maxBytes, signal)
+                signal.throwIfAborted()
+                caller.throwIfAborted()
+                const controller = new AbortController()
+                const abort = () => controller.abort()
+                signal.addEventListener("abort", abort)
+                caller.addEventListener("abort", abort)
+                try {
+                  return await download(sessionId, path, maxBytes, controller.signal)
+                } finally {
+                  signal.removeEventListener("abort", abort)
+                  caller.removeEventListener("abort", abort)
+                }
+              }
             }
             channel.uploads = uploadLimits(result)
             const meta = isRecord(caps) && caps._meta
+            if (configHTTP && isRecord(meta) && isRecord(meta.sessionReads) && meta.sessionReads.version === 1 && meta.sessionReads.state === 1) {
+              channel.defaultViews = {
+                connect: defaultWriter(signal, open, rpc, reply, disconnectPeer),
+                async read(check, caller) {
+                  caller.throwIfAborted()
+                  const controller = new AbortController()
+                  const cancel = () => controller.abort()
+                  const timer = setTimeout(cancel, 15_000)
+                  caller.addEventListener("abort", cancel, { once: true })
+                  try {
+                    return await readDevice("config", "_monkeyai/config/get", {
+                      section: "defaults", _meta: { resourceViews: 1 }, ...(check && { check }),
+                    }, controller.signal)
+                  } finally {
+                    clearTimeout(timer)
+                    caller.removeEventListener("abort", cancel)
+                  }
+                },
+              }
+            }
+            channel.design = deviceDesign(channel, meta, grant.canReadFiles === true)
+            if (channel.design) {
+              const read = designReader(machine, () => ticket, signal)
+              channel.styleWriter = designStyleWriter(channel, user, machine, () => ticket, signal)
+              channel.readDesign = async (name, args, readSignal) => {
+                if (!channel.design?.supports(name)) throw new Error("设计资源不可用")
+                const result = await read(name, args, readSignal)
+                if (!channel.design?.supports(name)) throw new Error("设计资源不可用")
+                return result
+              }
+            }
+            scheduleLimit = sessionReadLimit(meta)
+            // 运行端会在授权不足时省略 schedules；读取通道或已声明的版本不兼容则不引导重新授权。
+            channel.scheduleGrantMissing = !!scheduleLimit && isRecord(meta) &&
+              (meta.schedules === undefined || supportsSchedules(meta)) && (!channel.canWrite || !grant.canReadFiles)
+            // 会话工具目录只需要资源管理与会话读写，不以任务库的文件权限代替，也不另申请授权。
+            if (grant.canReadSessions && channel.canWrite && channel.skillConfig && configHTTP && scheduleLimit &&
+                isRecord(reads) && reads.resources === 1 && isRecord(meta) &&
+                isRecord(meta.sessionReads) && meta.sessionReads.state === 1) {
+              channel.scheduleConnector = scheduleConnectorReader((params, caller) =>
+                readSession("_monkeyai/session/resources", params, caller))
+            }
+            if (grant.canReadSessions && supportsSessionReminders(meta)) {
+              // 设备可能仍在遍历旧提醒文件。删除通知优先于在途列表，不要求来源聊天已在侧栏加载。
+              const available = (id: string) => !signal.aborted && !interactions.deleted(id)
+              channel.reminders = Object.assign(async (caller: AbortSignal) => {
+                const data = readSessionReminders(await readSession("_monkeyai/session/reminders", {}, caller))
+                return { ...data, items: data.items.filter(item => available(item.sessionId)) }
+              }, { available })
+            }
+            if (channel.canWrite && grant.canReadFiles && supportsSchedules(meta)) {
+              const options = scheduleOptions(meta.schedules)
+              const operations = "operations" in meta && meta.operations
+              channel.quickChatCreation = quickCreationSupported(operations)
+              channel.quickChatAdd = queueOperationSupported(operations, "add")
+              channel.scheduleSendNow = options.runFollowUp && queueOperationSupported(operations, "sendNow")
+              const readConfig = channel.skillConfig
+              const defaults = channel.defaultViews
+              const modelSettings = readConfig ? scheduleModelSettings(user, signal, async (sync, caller, fresh) => {
+                // 思考偏好写入不广播，写前和写后都不能接入旧的合并读取。
+                if (fresh || sync) configRead = undefined
+                const result = await readConfig(sync, caller, "model")
+                if (sync) configRead = undefined
+                return result
+              }, request, defaults ? async (sync, caller, fresh) => {
+                const library = deviceSkillLibrary(channel)
+                const shared = !sync && !fresh && await library.sharedModels()
+                if (shared) return shared
+                caller.throwIfAborted()
+                return library.loadModels(async () => {
+                  const [rows, view] = await Promise.all([
+                    accountModelDirectory(channel, sync, caller), defaults.read(undefined, caller),
+                  ])
+                  caller.throwIfAborted()
+                  return compactModelDirectory(rows, view)
+                }, fresh)
+              } : undefined) : undefined
+              scheduleNotices = scheduleNoticeFeed(signal, options.recoveredNotices
+                ? () => request("_monkeyai/schedules/takeRecoveredNotices", {}) : undefined)
+              let scopeRead: Promise<void> | undefined
+              channel.schedules = {
+                get scope() { return [location.origin, user, scheduleServer ?? "", machine] as const },
+                get scopeReady() { return scheduleServer !== undefined },
+                // 重连时先用不带旧聊天、运行或操作编号的只读请求确认实例。旧端明确省略 serverId 也算读取完毕。
+                async ensureScope() {
+                  signal.throwIfAborted()
+                  if (scheduleServer !== undefined) return
+                  return scopeRead ??= readSession("_monkeyai/schedules/list", {})
+                    .then(() => {}).finally(() => { scopeRead = undefined })
+                },
+                options,
+                onFinished: scheduleNotices.subscribe,
+                results: scheduleNotices.results,
+                // 普通历史分页只读存储中的偏好；打开会话资源则可能触发技能准备。不要保留消息正文。
+                originResources: grant.canReadSessions && channel.skillConfig ? async (target, caller) => {
+                  const page = await readSession("_monkeyai/session/messages", {
+                    sessionId: target.id, limit: 1, _meta: { reading: "page" },
+                  }, caller, true)
+                  return readScheduleOrigin(page, target)
+                } : undefined,
+                modelSettings,
+                async models(caller) {
+                  caller.throwIfAborted()
+                  if (modelSettings) return modelSettings.catalog(caller)
+                  // 未授予资源管理时只读账号公开目录，不把首个模型当成设备默认值。
+                  const models = await channel.models(caller)
+                  caller.throwIfAborted()
+                  return { models }
+                },
+                async list(caller) {
+                  return readSchedulePlans(await readSession("_monkeyai/schedules/list", {}, caller))
+                },
+                async calendar({ start, end }, caller) {
+                  if (meta.schedules.calendar !== true) throw new Error("schedule_calendar_unsupported")
+                  const range = { start, end }
+                  checkCalendarWindow(range)
+                  return readScheduleCalendar(await readSession("_monkeyai/schedules/calendar", range, caller), range)
+                },
+                async preview(timing, caller) {
+                  const requestedAt = Date.now()
+                  return readSchedulePreview(await readSession("_monkeyai/schedules/preview", timing, caller), requestedAt)
+                },
+                async save(input) {
+                  checkScheduleSave(input, meta.schedules)
+                  checkScheduleAck(await request("_monkeyai/schedules/save", input))
+                },
+                async remove({ id, revision }) {
+                  checkScheduleAck(await request("_monkeyai/schedules/remove", { id, revision }))
+                },
+                async run({ id, requestId }) {
+                  const reply = await request("_monkeyai/schedules/run", { id, requestId })
+                  const [run] = readScheduleRuns([reply], id)
+                  if (!run.manual || run.id !== requestId) throw new Error("schedule_unconfirmed")
+                  return run
+                },
+                async review(id) {
+                  checkScheduleAck(await request("_monkeyai/schedules/review", { id }))
+                },
+                async removeRun({ plan, id }) {
+                  checkScheduleAck(await request("_monkeyai/schedules/removeRun", { id: plan, run: id }))
+                },
+                onSessionReady(listener) {
+                  sessionReadyListeners.add(listener)
+                  return () => sessionReadyListeners.delete(listener)
+                },
+                // 会话删除不抹掉运行记录。新建聊天可能尚未进入目录，只排除已确认删除的目标。
+                canOpenSession: id => !!id && !signal.aborted && !interactions.deleted(id),
+                async runs(params, caller) {
+                  return readScheduleRuns(await readSession("_monkeyai/schedules/runs", params, caller), params.id)
+                },
+                async attachmentPreviews(id, caller) {
+                  return readAttachmentPreviews(await readSession("_monkeyai/schedules/attachmentPreviews", { id }, caller))
+                },
+                onChange(listener) {
+                  scheduleListeners.add(listener)
+                  return () => scheduleListeners.delete(listener)
+                },
+              }
+            }
             if (channel.canWrite && grant.canReadFiles && isRecord(meta)) {
               channel.historyFiles = {
                 userId: user, machineId: machine,

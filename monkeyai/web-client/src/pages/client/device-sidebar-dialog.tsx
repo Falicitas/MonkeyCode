@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -14,6 +15,8 @@ import type {
   SidebarAction,
   SidebarActionResult,
 } from "@/lib/device-sidebar-actions"
+import type { ReadFolder } from "@/lib/device-folder-picker"
+export type { ReadFolder } from "@/lib/device-folder-picker"
 
 export type SidebarPrompt =
   | {
@@ -29,11 +32,6 @@ export type SidebarPrompt =
       userTitle?: boolean
     }
   | { kind: "delete"; ids: string[]; name: string; operationId: string }
-export type ReadFolder = (
-  path: string,
-  offset?: number,
-  revision?: string
-) => Promise<FolderPage>
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "无法完成操作。"
 
@@ -162,6 +160,7 @@ function FolderBrowser({
 
 export function SidebarDialog({
   target,
+  deleteIssue,
   act,
   read,
   canBrowseFolders,
@@ -169,12 +168,16 @@ export function SidebarDialog({
   returnTo,
 }: {
   target: SidebarPrompt
+  deleteIssue?: string
   act: (op: SidebarAction) => Promise<SidebarActionResult>
   read: ReadFolder
   canBrowseFolders: boolean
   close: () => void
   returnTo: HTMLElement | null
 }) {
+  const { t } = useTranslation("schedule")
+  const deleting = target.kind === "delete"
+  const multiple = deleting && target.ids.length > 1
   const relocating = target.kind === "relocate",
     browsing = target.kind === "browse",
     destructive = target.kind === "removeProject" || target.kind === "delete"
@@ -197,13 +200,9 @@ export function SidebarDialog({
             ? "打开工作区目录"
             : target.kind === "removeProject"
               ? "移除项目「" + target.name + "」？"
-              : "删除" +
-                (target.kind === "delete" && target.ids.length > 1
-                  ? "这 " + target.ids.length + " 个会话"
-                  : "会话「" + target.name + "」") +
-                "？"
+              : multiple ? t("sidebar.deleteManyTitle", { count: target.ids.length }) : t("sidebar.deleteTitle")
   async function submit(text: string) {
-    if (!open || lock.current || target.kind === "browse") return
+    if (!open || lock.current || target.kind === "browse" || (deleting && deleteIssue)) return
     lock.current = true
     setBusy(true)
     setError("")
@@ -244,10 +243,11 @@ export function SidebarDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {destructive && (
-            <DialogDescription>
+            <DialogDescription className="[overflow-wrap:anywhere]">
+              {deleting && !multiple && <bdi className="mb-2 block font-medium text-foreground">{target.name}</bdi>}
               {target.kind === "removeProject"
                 ? "只从侧栏移除项目。设备上的文件夹和项目里的会话都会保留。"
-                : "会话记录将从设备删除，无法撤销。工作区文件会保留。"}
+                : t(multiple ? "sidebar.deleteManyDesc" : "sidebar.deleteDesc")}
             </DialogDescription>
           )}
           {browsing && (
@@ -312,9 +312,9 @@ export function SidebarDialog({
                 }
               />
             )}
-          {error && (
+          {(error || (deleteIssue && !busy)) && (
             <p role="alert" className="break-all text-sm text-destructive">
-              {error}
+              {deleteIssue || error}
             </p>
           )}
           <DialogFooter>
@@ -335,7 +335,7 @@ export function SidebarDialog({
               disabled={busy}
               onClick={() => setOpen(false)}
             >
-              {browsing ? "关闭" : "取消"}
+              {browsing ? "关闭" : t("cancel")}
             </Button>
             {!browsing && (
               <Button
@@ -343,14 +343,15 @@ export function SidebarDialog({
                 variant={destructive ? "destructive" : "default"}
                 disabled={
                   busy ||
+                  (deleting && !!deleteIssue) ||
                   (!destructive && !value.trim()) ||
                   (relocating && value.trim() === target.cwd)
                 }
               >
                 {busy
-                  ? "处理中…"
+                  ? t("submitting")
                   : target.kind === "delete"
-                    ? "删除"
+                    ? t("sidebar.delete")
                     : target.kind === "removeProject"
                       ? "移除项目"
                       : "保存"}

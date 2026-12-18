@@ -1,5 +1,12 @@
-import type { Connector, ConnectorClient } from "./workspace-connectors"
+import {
+  connectorPublicFieldIssue,
+  type Connector,
+  type ConnectorAuth,
+  type ConnectorClient,
+  type CreationReceipt,
+} from "./workspace-connectors.ts"
 import type { Message } from "./device-workspace"
+import { scheduleService, type ScheduleConnector } from "./schedule-connector.ts"
 
 export type ConnectorChange =
   | { kind: "resource"; id: string; enabled: boolean }
@@ -15,7 +22,8 @@ const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is st
 const pairs = (v: unknown) => (row(v) ? Object.entries(v) : [])
 const flags = (v: unknown) =>
   new Map(pairs(v).flatMap(([k, b]) => (typeof b === "boolean" ? [[k, b] as const] : [])))
-const kb = "c7b5d0e2-4a1f-4f3e-9b2a-0d6e8c5f1a73"
+export const knowledgeConnectorId = "c7b5d0e2-4a1f-4f3e-9b2a-0d6e8c5f1a73"
+const kb = knowledgeConnectorId
 const infrastructure = new Set([
   "CapabilitySearch",
   "ToolSearch",
@@ -26,6 +34,7 @@ const infrastructure = new Set([
   "Workflow",
   "StructuredOutput",
 ])
+const legacyScheduleTools = new Set(["CronCreate", "CronList", "CronDelete", "ScheduleWakeup"])
 const id = (s: unknown): s is string => typeof s === "string" && /^[\w-]+$/.test(s) && s !== kb
 const name = (s: unknown): s is string => typeof s === "string" && !!s.trim() && !/[\x00-\x1f\x7f]/.test(s)
 const validKey = (s: unknown): s is string =>
@@ -183,11 +192,9 @@ export function connectorDirectory(config: Row) {
       prefs.tools.set(key, new Map([...flags(s.tool_states), ...(prefs.tools.get(key) ?? [])]))
       return { key, runtime: str(s.runtimeName) || key }
     })
-  const auto = pairs(config.capabilities).flatMap(([cap, v]) =>
-    row(v) && v.auto === true
-      ? list(v.servers)
-          .filter(validKey)
-          .map((key) => [key, cap] as const)
+  const capabilities = pairs(config.capabilities).flatMap(([cap, v]) =>
+    row(v)
+      ? list(v.servers).filter(validKey).map((key) => ({ key, cap, auto: v.auto === true }))
       : []
   )
   const services = rows(catalog)
@@ -205,9 +212,15 @@ export function connectorDirectory(config: Row) {
   return {
     prefs,
     services,
+    // 刷新期间仍可能返回上一次发布的列表，不能用它认定计划中的服务已下架。
+    catalogReady: !unavailable && (status === undefined || (row(status) && status.state === "ok")) &&
+      Array.isArray(catalog) && catalog.every(c => row(c) && (id(c.id) || c.id === kb)) &&
+      new Set(services.map(c => c.id)).size === services.length,
     local,
+    localComplete: Array.isArray(config.mcp) && config.mcp.length === local.length && !config.mcpError,
     hidden,
-    auto: new Map(auto),
+    auto: new Map(capabilities.filter((c) => c.auto).map((c) => [c.key, c.cap])),
+    hostServers: new Set(capabilities.map((c) => c.key)),
     experts: new Map(rows(config.expertSummaries).map((e) => [str(e.id), connectorDependencies(e.connectors)])),
     error: unavailable ? "设备连接器目录未确认，请刷新。" : "",
   }
@@ -229,6 +242,7 @@ export function connectorState(value: Row) {
       kind: str(i.kind),
       id: str(i.id),
       name: str(i.name),
+      source: i.source == null ? undefined : str(i.source),
       parent: parent(i),
       parentId: str(i.parent_id),
       enabled: i.enabled === true,
@@ -244,6 +258,7 @@ export function connectorState(value: Row) {
   )
   return {
     prefs: preferences(value.preferences),
+    missingSnapshot: value.snapshot === null || (Array.isArray(snapshot?.items) && !snapshot.items.length),
     dependencies: connectorDependencies(row(value.expert) ? value.expert.connectors : null),
     hidden: rows(value.connectors)
       .filter((c) => c.id === kb)
@@ -262,20 +277,33 @@ export function connectorState(value: Row) {
     ),
   }
 }
-type State = ReturnType<typeof connectorState>
+type State = ReturnType<typeof connectorState> & { schedule?: ScheduleConnector | null }
 type Directory = ReturnType<typeof connectorDirectory>
 type Item = State["items"][number]
+
+// 仅在会话快照被整份裁剪、或只剩下定时服务时补读，不给普通同名连接或草稿换来源。
+export function needsScheduleConnector(directory: Directory, state: State) {
+  if (directory.hostServers.has(scheduleService) ||
+      directory.local.some(c => c.key === scheduleService || c.runtime === scheduleService) ||
+      directory.services.some(c => c.runtime === scheduleService) || state.resolved.some(c => c.runtime === scheduleService) ||
+      state.hidden.includes(scheduleService) || directory.hidden.includes(scheduleService) ||
+      state.items.some(i => i.kind === "tool" && i.parent === scheduleService)) return false
+  const server = state.items.find(i => i.kind === "mcp_server" && i.name === scheduleService)
+  return server ? server.source === "mcp" : state.missingSnapshot
+}
+
 function issue(item?: Item) {
   if (!item) return ""
-  if (item.reason === "session_policy" || item.reason === "filtered") return "受会话策略限制"
-  if (item.status === "preparing" || item.status === "connecting") return "正在连接"
-  if (item.status === "draining") return "正在结束"
-  if (item.reason === "not_discovered" || (item.enabled && item.status === "disconnected" && !item.available))
-    return "尚未发现工具"
+  if (item.reason === "session_policy" || item.reason === "filtered") return "restricted"
+  if (item.status === "preparing" || item.status === "connecting") return "connecting"
+  if (item.status === "draining") return "finishing"
+  if (item.reason === "not_discovered" ||
+    (item.kind === "mcp_server" && item.enabled && item.status === "disconnected" && !item.available && !item.reason))
+    return "notDiscovered"
   return item.enabled &&
     !item.available &&
     !["resource_disabled", "tool_disabled", "workflow_internal"].includes(item.reason)
-    ? "暂不可用"
+    ? "unavailable"
     : ""
 }
 function builtinSelected(p: State["prefs"], key: string) {
@@ -286,13 +314,16 @@ export function projectConnectors(
   expert: string,
   changes: ConnectorChange[] = [],
   state?: State,
-  preview?: Dependencies
+  preview?: Dependencies,
+  frozen = false
 ) {
   const deps = state?.dependencies ?? preview ?? directory.experts.get(expert)
-  const source = state?.prefs ?? directory.prefs,
-    enabled = new Map(source.enabled),
-    bindings = new Map(source.bindings),
-    tools = new Map(source.tools)
+  // 来自聊天的快照只叠加任务中显式保存的开关，不继承设备后来绑定的凭证与工具。
+  const source = state?.prefs ?? directory.prefs
+  const defaults = !state && frozen ? undefined : source
+  const enabled = new Map(defaults?.enabled)
+  const bindings = new Map(defaults?.bindings)
+  const tools = new Map(defaults?.tools)
   if (!state) {
     for (const [id, d] of deps ?? []) if (d.required) enabled.set("mcp/server/" + id, true)
     for (const c of changes) {
@@ -320,16 +351,9 @@ export function projectConnectors(
     const key = byRuntime.get(runtime) ?? runtime
     if (validKey(key)) keys.add(key)
   }
-  const builtin = items
-    .filter((i) => i.kind === "tool" && i.id.startsWith("builtin-tool/") && !infrastructure.has(i.name))
-    .map((i) => ({
-      name: i.name,
-      description: "",
-      locked: issue(i) === "受会话策略限制",
-      issue: issue(i),
-      selected: builtinSelected(source, i.name),
-      change: { kind: "builtin_tool", name: i.name, enabled: true } as ConnectorChange,
-    }))
+  const supplement = state?.schedule !== undefined && needsScheduleConnector(directory, state) ? state.schedule : undefined
+  if (supplement) keys.add(scheduleService)
+  if (supplement === null) keys.delete(scheduleService)
   const connections = [...keys].filter(validKey).map((key) => {
     const c = catalog.get(key),
       r = resolved.get(key),
@@ -338,8 +362,7 @@ export function projectConnectors(
     const runtime = r?.runtime || c?.runtime || local.get(key) || key
     const item = items.find((i) => i.kind === "mcp_server" && i.name === runtime),
       change = { kind: "resource" as const, id: "mcp/" + key, enabled: true }
-    const selected = enabled.get(change.id) ?? item?.enabled ?? false,
-      dep = (server && deps?.get(server)) || undefined
+    const dep = (server && deps?.get(server)) || undefined
     const personal = c?.mode === "independent",
       choices = c?.accounts ?? [],
       bound = server ? bindings.get(server) : undefined
@@ -354,6 +377,13 @@ export function projectConnectors(
     const known = same ? r?.tools : undefined,
       listed = personal ? account?.tools : c?.tools
     const children = same ? items.filter((i) => i.kind === "tool" && i.parent === runtime) : []
+    // 名称不是来源。宿主能力、本地服务和已解析的账号连接都可能使用同一运行名。
+    const group = key === scheduleService ? supplement : undefined
+    const deviceSchedule = !!group ||
+      key === scheduleService && !service && !local.has(key) && !directory.hostServers.has(key) &&
+      (item?.source ?? children[0]?.source) === "mcp"
+    const restricted = group?.locked ?? (issue(item) === "restricted")
+    const selected = group?.selected ?? (deviceSchedule && restricted ? !!item?.enabled : enabled.get(change.id) ?? item?.enabled ?? false)
     const allowed = (n: string) => (!dep?.allow.length || dep.allow.includes(n)) && !dep?.deny.includes(n)
     const unsupported = server ? state?.unsupported.get(server) : undefined
     function project(definitions: ToolDefinition[], authoritative = false) {
@@ -365,16 +395,23 @@ export function projectConnectors(
       return [...byName].map(([name, description]) => {
         const child = children.find((i) => i.name === name),
           invalid = unsupported?.includes(name)
+        const preference = tools.get(key)?.get(name)
+        // 关闭后宿主可能把工具从白名单移除。只有本会话明确关闭的项能恢复，不能解锁策略禁用项。
+        const userDisabled = deviceSchedule && preference === false && child?.reason === "filtered"
+        const problem = userDisabled ? "" : issue(child)
+        const locked = problem === "restricted"
         return {
           name,
           description,
-          selected: tools.get(key)?.get(name) ?? child?.enabled ?? true,
-          locked: !!invalid || issue(child) === "受会话策略限制",
-          issue: invalid ? "工具名称不受支持" : selected ? issue(child) : "",
+          selected: deviceSchedule && locked ? !!child?.enabled : preference ?? child?.enabled ?? true,
+          locked: !!invalid || locked || (deviceSchedule && restricted),
+          issue: invalid ? "toolNameUnsupported" : selected ? problem : "",
           change: { kind: "mcp_tool", server: key, name, enabled: true } as ConnectorChange,
         }
       })
     }
+    // 首页需要核对授权，但只有展开菜单或校验具体工具时才需要生成完整工具列表。
+    let projected: ReturnType<typeof project> | undefined
     const authorized = personal ? !!account : c?.authorized,
       required = !!dep?.required
     const authIssue =
@@ -395,19 +432,18 @@ export function projectConnectors(
         ? "内置浏览器"
         : key === "monkeyai-office"
           ? "内置办公工具"
-          : key === "desktop_schedules"
-            ? "定时任务"
-            : key === "desktop_skills"
-              ? "技能、专家与连接器管理"
-              : key === "monkeyai-canvas"
-                ? "内置画布"
-                : key === "monkeyai-media"
-                  ? "内置媒体"
-                  : key
+          : key === "desktop_skills"
+            ? "技能、专家与连接器管理"
+            : key === "monkeyai-canvas"
+              ? "内置画布"
+              : key === "monkeyai-media"
+                ? "内置媒体"
+                : key
     return {
       key,
       server,
       local: local.has(key),
+      deviceSchedule,
       runtime,
       name: service?.name || (local.has(key) ? key : systemName),
       slug: c?.slug,
@@ -416,8 +452,8 @@ export function projectConnectors(
       icon: c?.icon,
       selected,
       required,
-      restricted: issue(item) === "受会话策略限制",
-      issue: authIssue || issue(item),
+      restricted,
+      issue: group?.issue ?? issue(item),
       authIssue,
       change,
       personal,
@@ -429,14 +465,43 @@ export function projectConnectors(
       lookup,
       project,
       count: c?.count,
-      tools: project(known ?? listed ?? [], !!known),
+      get tools() {
+        return projected ??= group ? group.tools.map(t => ({
+            ...t, locked: restricted || t.locked, description: "",
+            change: { kind: "mcp_tool", server: key, name: t.name, enabled: true } as ConnectorChange,
+          })) : project(known ?? listed ?? [], !!known)
+      },
+      set tools(value: ReturnType<typeof project>) { projected = value },
       allowed,
     }
   })
+  // 同一会话只给出一套可操作的定时工具；旧引擎独立运行的聊天仍保留原开关。
+  const hasSchedule = connections.some((c) => c.deviceSchedule)
+  const builtin = items
+    .filter((i) => i.kind === "tool" && i.id.startsWith("builtin-tool/") && !infrastructure.has(i.name) &&
+      !(hasSchedule && legacyScheduleTools.has(i.name)))
+    .map((i) => ({
+      name: i.name,
+      description: "",
+      locked: issue(i) === "restricted",
+      issue: issue(i),
+      selected: builtinSelected(source, i.name),
+      change: { kind: "builtin_tool", name: i.name, enabled: true } as ConnectorChange,
+    }))
   return { connections, builtin }
 }
 export type ConnectorView = ReturnType<typeof projectConnectors>
 export type Connection = ConnectorView["connections"][number]
+
+// 切换语言只影响当前菜单，详情和开关仍用同一个服务键。原名也能命中搜索。
+export function connectorMenuRows<T extends Connection>(rows: T[], scheduleTitle: string) {
+  return rows.map((c) => c.deviceSchedule ? { ...c, name: scheduleTitle } : c)
+}
+
+export function matchesConnector(query: string, ...fields: string[]) {
+  const text = fields.join(" ").normalize("NFKC").toLowerCase()
+  return query.normalize("NFKC").trim().toLowerCase().split(/\s+/u).every((word) => text.includes(word))
+}
 
 // 远程设备会拒绝向页面直接发接入请求，但会把失败的工具调用写入本轮历史。
 // 仅用于提示用户自行处理；不是待回答的问题，不能凭工具参数创建服务或发起授权。
@@ -502,18 +567,18 @@ export function recoveryCandidates(recovery: ConnectorRecovery, items: Connectio
   })
 }
 
+export function connectorKey(change: Exclude<ConnectorChange, { kind: "builtin_tool" }>) {
+  return change.kind === "connector_credential" ? "server/" + change.connectorId :
+    change.kind === "resource" ? change.id.slice(4) : change.server
+}
+
 export function connectorTarget(view: ConnectorView, change: ConnectorChange) {
   if (!cleanConnectorChanges([change]).length) throw new Error("无效的连接器选择。")
   if (change.kind === "builtin_tool") {
     if (!view.builtin.some((t) => t.name === change.name && !t.locked)) throw new Error("当前不能更改此内置工具。")
     return
   }
-  const key =
-    change.kind === "connector_credential"
-      ? "server/" + change.connectorId
-      : change.kind === "resource"
-        ? change.id.slice(4)
-        : change.server
+  const key = connectorKey(change)
   const item = view.connections.find((c) => c.key === key)
   if (!item || item.restricted || (!item.server && key.startsWith("server/")))
     throw new Error("连接器不可用，请刷新后重新选择。")
@@ -612,11 +677,26 @@ export async function connectorTools(
     throw new Error("连接器未提供所需工具：" + requiredTool)
   return available
 }
+// 新建成功不等于已启用。只凭本次回执决定下一步，不能用目录里的首个账号代替保存结果。
+export function connectorCreationStep(result: CreationReceipt, auth: ConnectorAuth) {
+  if (result.pending) return { kind: "pending" } as const
+  if (result.unverified || result.credential === "skipped")
+    return { kind: "review" } as const
+  if (auth === "oauth") return { kind: "configure" } as const
+  if (auth === "http_header" && (result.credential !== "saved" || !result.credentialId))
+    return { kind: "select" } as const
+  return { kind: "enable", account: auth === "http_header" ? result.credentialId : undefined } as const
+}
+
 export type AccessSetup = {
   name: string
+  conflict?: boolean
   url?: string
+  keyPage?: string
   description?: string
   auth?: "none" | "http_header" | "oauth"
+  header?: string
+  scheme?: string
   authorizationUrl?: string
   tokenUrl?: string
 }
@@ -631,6 +711,42 @@ export type ConnectorAccess = {
   candidates: { id: string; name: string }[]
   setup?: AccessSetup
 }
+
+// 只接收专用接入请求里的公开说明，不从工具输入、原始请求头或凭证推导默认值。
+function readAccessSetup(name: string, setup: unknown): AccessSetup {
+  if (!row(setup)) return { name }
+  if (setup.conflict) return { name, conflict: true }
+  function publicUrl(value: unknown) {
+    const raw = str(value)
+    if (raw.length > 512 || !/^https:\/\//i.test(raw) || /[\s?#%\\@]/.test(raw)) return
+    try {
+      const url = new URL(raw)
+      if (/^(?:\/[a-z][a-z0-9._~-]{0,31})*\/?$/i.test(url.pathname)) return url.href
+    } catch {
+      return
+    }
+  }
+  const auth = setup.auth
+  const description = str(setup.description)
+  const header = str(setup.header)
+  const scheme = str(setup.scheme)
+  return {
+    name,
+    url: publicUrl(setup.url),
+    keyPage: publicUrl(setup.keyPage),
+    description: connectorPublicFieldIssue("description", description) ? "" : description,
+    auth: auth === "oauth" || auth === "http_header" || auth === "none" ? auth : undefined,
+    ...(auth === "http_header" && /^[a-z][a-z0-9-]{0,63}$/i.test(header) && {
+      header,
+      scheme: /^(Bearer|Token|Basic)$/i.test(scheme) ? scheme : undefined,
+    }),
+    ...(auth === "oauth" && {
+      authorizationUrl: publicUrl(setup.authorizationUrl),
+      tokenUrl: publicUrl(setup.tokenUrl),
+    }),
+  }
+}
+
 export function readConnectorAccess(v: unknown): ConnectorAccess | undefined {
   if (!row(v) || !Array.isArray(v.candidates)) return
   const action = str(v.action) || "enable",
@@ -652,15 +768,6 @@ export function readConnectorAccess(v: unknown): ConnectorAccess | undefined {
     (target && !candidates.some((c) => c.id === target))
   )
     return
-  const setup = row(v.setup) ? v.setup : {}
-  const publicUrl = (v: unknown) => {
-    try {
-      const url = new URL(str(v))
-      if (url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash) return url.href
-    } catch {
-      return
-    }
-  }
   if (action === "create" && (target || candidates.length || !name(v.name) || !name(v.requiredTool))) return
   const account = repair?.credentialId || v.credentialId
   return {
@@ -672,21 +779,6 @@ export function readConnectorAccess(v: unknown): ConnectorAccess | undefined {
     evidence: target ? undefined : str(v.evidence),
     repair: repair ? str(repair.reason) || "unknown" : undefined,
     candidates: target ? candidates.filter((c) => c.id === target) : candidates,
-    setup:
-      action === "create"
-        ? {
-            name: str(v.name),
-            ...(!setup.conflict && {
-              url: publicUrl(setup.url),
-              description: str(setup.description),
-              auth:
-                setup.auth === "oauth" || setup.auth === "http_header" || setup.auth === "none"
-                  ? setup.auth
-                  : undefined,
-              authorizationUrl: publicUrl(setup.authorizationUrl),
-              tokenUrl: publicUrl(setup.tokenUrl),
-            }),
-          }
-        : undefined,
+    setup: action === "create" ? readAccessSetup(str(v.name), v.setup) : undefined,
   }
 }

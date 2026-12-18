@@ -82,13 +82,8 @@
     width: 2rem;
     height: 2rem;
   }
-  & .kb-book-body strong {
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-  }
   & .kb-book-description {
     -webkit-line-clamp: 1;
-    font-size: 0.8125rem;
   }
 }
 @container knowledge (min-width: 36rem) {

@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bookAvatarVersion, bookSharingSummary, knowledgeClient, KnowledgeAuthorizationError, KnowledgeListAccessError, KnowledgeReadInterrupted, type Book, type KnowledgeClient, type Owner } from "./knowledge.ts"
 import { restoreDeviceGrant, type DeviceGrant } from "./workspace-oauth.ts"
+import { clearKnowledgePreviews, knowledgeOwners, readKnowledgePreview, saveKnowledgePreview } from "./knowledge-previews.ts"
 
 type Page = Awaited<ReturnType<KnowledgeClient["list"]>>
 type CachedPage = { time: number; page: Page; interrupted?: boolean; previousStats?: WeakSet<Page> }
@@ -65,6 +66,21 @@ function hasLearning(book: Book) {
 
 function createPages(user: string, identity: string, expiresAt: number) {
   const pages = new Map<Owner, CachedPage>()
+  // 仅设置入口启用跨刷新预览。选库先读到的热首页也能复用，不重新计时或请求。
+  let persistPreviews = false
+  function preloadSettings() {
+    if (!active() || authorizationRequired) return
+    if (!persistPreviews) {
+      persistPreviews = true
+      for (const [owner, entry] of pages)
+        if (fresh(entry)) saveKnowledgePreview(user, expiresAt, owner, entry.time, entry.page)
+    }
+    for (const owner of knowledgeOwners) void read(owner).catch(() => {})
+  }
+  function settingsPreview(owner: Owner) {
+    if (!pages.has(owner) && !needsRefresh.has(owner) && !authorizationRequired && active())
+      return readKnowledgePreview(user, expiresAt, owner)
+  }
   // 更新展示统计不推进知识库版本，否则会触发搜索和聊天选库重读。
   const countListeners = new Set<() => void>()
   function subscribeCounts(listener: () => void) {
@@ -120,6 +136,7 @@ function createPages(user: string, identity: string, expiresAt: number) {
   }
   const icons = new Map<string, {
     version: string; time: number; request: Promise<Blob>; controller: AbortController; readers: number
+    src?: string
   }>()
   const pending = new Map<Owner, { request: Promise<Page>; observed: Map<string, string | undefined> }>()
   const needsRefresh = new Map<Owner, "conflict" | 403 | 404 | Map<string, string>>()
@@ -145,8 +162,16 @@ function createPages(user: string, identity: string, expiresAt: number) {
     return false
   }
   function forgetIcon(id: string, reason?: Error) {
-    icons.get(id)?.controller.abort(reason)
+    const icon = icons.get(id)
+    icon?.controller.abort(reason)
+    if (icon?.src) URL.revokeObjectURL(icon.src)
     icons.delete(id)
+  }
+  function trimIcons() {
+    for (const [key, item] of icons) {
+      if (icons.size <= 32) break
+      if (!item.readers) forgetIcon(key)
+    }
   }
   function reconcileIcons(books: Book[]) {
     for (const book of books) {
@@ -156,6 +181,7 @@ function createPages(user: string, identity: string, expiresAt: number) {
   }
   function clear(reason?: Error) {
     clearedAt = ++sequence
+    clearKnowledgePreviews()
     const hadPages = pages.size > 0
     // 搜索和后续页不存入 pages。首次失权仍须撤下这些视图，重复的 401 不再触发重读。
     const lostAuthorization = reason instanceof KnowledgeAuthorizationError && !authorizationRequired
@@ -185,12 +211,12 @@ function createPages(user: string, identity: string, expiresAt: number) {
     if (latest === page || pages.get(owner)?.previousStats?.has(page)) return latest
   }
   const client = knowledgeClient(() => accountGrant(user)?.token)
-  // 仅短时复用有版本的库图标。原件和正文插图不走这里，Blob 地址由每个视图自行释放。
-  async function bookIcon(id: string, version: string, caller: AbortSignal) {
+  // 菜单反复挂载时按版本复用图片地址，失效仍由目录换图、撤权和账号切换统一处理。
+  async function bookIcon(id: string, version: string, caller: AbortSignal, menu = false) {
     caller.throwIfAborted()
     if (!active() || authorizationRequired) throw new KnowledgeAuthorizationError()
     let entry = icons.get(id)
-    if (!entry || entry.version !== version || Date.now() - entry.time >= 15_000) {
+    if (!entry || entry.version !== version || (!menu && Date.now() - entry.time >= 15_000)) {
       if (entry) forgetIcon(id)
       const controller = new AbortController()
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
@@ -203,7 +229,11 @@ function createPages(user: string, identity: string, expiresAt: number) {
     icons.delete(id)
     icons.set(id, entry)
     const icon = entry
-    const discard = () => { if (icons.get(id) === icon) icons.delete(id) }
+    const discard = () => {
+      if (icons.get(id) !== icon) return
+      if (icon.src) URL.revokeObjectURL(icon.src)
+      icons.delete(id)
+    }
     const leave = () => {
       if (--icon.readers === 0) {
         discard()
@@ -211,34 +241,40 @@ function createPages(user: string, identity: string, expiresAt: number) {
       }
     }
     icon.readers++
-    caller.addEventListener("abort", leave, { once: true })
+    // 菜单关闭不打断下载；已交给视图的共享 URL 在视图卸载前不能被容量淘汰。
+    if (!menu) caller.addEventListener("abort", leave, { once: true })
     try {
       const blob = await icon.request
       icon.controller.signal.throwIfAborted()
       if (!active()) throw new KnowledgeAuthorizationError()
       if (!version.includes("?v=") || blob.size > 256 * 1024) discard()
+      else if (menu && icons.get(id) === icon) icon.src ??= URL.createObjectURL(blob)
       caller.throwIfAborted()
-      return { blob, discard }
+      if (menu && icon.src) {
+        icon.readers++
+        caller.addEventListener("abort", () => {
+          icon.readers--
+          trimIcons()
+        }, { once: true })
+      }
+      return { blob, discard, src: menu ? icon.src : undefined }
     } catch (error) {
-      if (!caller.aborted) {
+      if (!caller.aborted || (menu && !icon.src)) {
         discard()
         if (error instanceof KnowledgeAuthorizationError && !icon.controller.signal.aborted && active() && clear(error)) notify()
       }
       throw error
     } finally {
       caller.removeEventListener("abort", leave)
-      if (!caller.aborted) icon.readers--
-      // 只淘汰已经读完的图标；在途请求须能在撤权时被找到并取消。
-      if (icons.size > 32) for (const [key, item] of icons) {
-        if (!item.readers) icons.delete(key)
-        if (icons.size <= 32) break
-      }
+      if (menu || !caller.aborted) icon.readers--
+      trimIcons()
     }
   }
   function denied(owner: Owner, error: KnowledgeListAccessError) {
     // 同一分类的搜索、翻页和首页共用权限。先阻止旧请求回填，再通知订阅者，不能由通知重试。
     const prior = needsRefresh.get(owner)
     needsRefresh.set(owner, error.status)
+    clearKnowledgePreviews()
     for (const id of icons.keys()) forgetIcon(id, error)
     pages.delete(owner)
     pending.delete(owner)
@@ -265,6 +301,7 @@ function createPages(user: string, identity: string, expiresAt: number) {
       needsRefresh.set(owner, expected)
       changed = true
     }
+    if (changed) clearKnowledgePreviews()
     return changed
   }
   async function list(owner: Owner, q: string, page: number, caller: AbortSignal, source?: ListReader) {
@@ -336,6 +373,7 @@ function createPages(user: string, identity: string, expiresAt: number) {
         // 没有本分类的旧版本可供比较，不能用相互矛盾的权限反复覆盖另一分类。
         const disputed = !pages.has(owner) && changed.size > 0
         if (disputed && !attempt) continue
+        if (changed.size) clearKnowledgePreviews()
         for (const id of changed) forgetIcon(id)
         reconcileIcons(page.knowledge_bases)
         for (const [source, entry] of pages) {
@@ -357,7 +395,9 @@ function createPages(user: string, identity: string, expiresAt: number) {
         authorizationRequired = false
         needsRefresh.delete(owner)
         page.knowledge_bases = learning(page.knowledge_bases)
-        pages.set(owner, { page, time: Date.now() })
+        const time = Date.now()
+        pages.set(owner, { page, time })
+        if (persistPreviews) saveKnowledgePreview(user, expiresAt, owner, time, page)
         if (changed.size || recovered) notify()
         return page
       }
@@ -370,6 +410,7 @@ function createPages(user: string, identity: string, expiresAt: number) {
       } else if (error instanceof KnowledgeReadInterrupted) {
         if (prior) prior.interrupted = true
       } else {
+        clearKnowledgePreviews(owner)
         if (error instanceof KnowledgeListAccessError && (prior || issue)) denied(owner, error)
         else pages.delete(owner)
       }
@@ -381,7 +422,7 @@ function createPages(user: string, identity: string, expiresAt: number) {
     pending.set(owner, { request, observed })
     return request
   }
-  const scope = { user, matches, active, peek, preview, currentPage, count, subscribeCounts, read, list, bookIcon, trackLearning, clear }
+  const scope = { user, matches, active, peek, preview, settingsPreview, preloadSettings, currentPage, count, subscribeCounts, read, list, bookIcon, trackLearning, clear }
   return scope
 }
 
@@ -410,10 +451,10 @@ export function accountKnowledge(user: string) {
       signal?.throwIfAborted()
       return learning ? learning([book])[0] : book
     },
-    async bookIcon(id: string, version: string, signal: AbortSignal) {
+    async bookIcon(id: string, version: string, signal: AbortSignal, menu = false) {
       const scope = knowledgeFirstPages(user)
       if (!scope) throw new KnowledgeAuthorizationError()
-      return scope.bookIcon(id, version, signal)
+      return scope.bookIcon(id, version, signal, menu)
     },
     async list(owner: Owner, q: string, page: number, signal: AbortSignal, source?: ListReader) {
       const scope = knowledgeFirstPages(user)

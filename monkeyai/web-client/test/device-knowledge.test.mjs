@@ -540,6 +540,8 @@ test("菜单连续勾选搜索结果、跨页增减只复用本次已选摘要�
     assert.doesNotMatch(JSON.stringify([...result.values()]), /私密/)
   }
   ids.splice(1, 1)
+  assert.deepEqual([...hints.preview(ids).keys()], ids)
+  assert.equal(hints.preview([...ids, uuid(40)]), undefined)
   assert.deepEqual([...(await read(ids)).keys()], ids)
   assert.equal(fetch.mock.callCount(), 1)
   records[56].enabled = false
@@ -569,10 +571,12 @@ test("菜单摘要不跨首页更新、授权轮换或新菜单复用，未发�
   assert.equal(fetch.mock.callCount(), 3)
   await read(pickerBookHints("me")); assert.equal(fetch.mock.callCount(), 4)
   records[20] = book(id, { name: "新名称" }); await first.read("all", true)
+  assert.equal(hints.preview([id]), undefined)
   remember(book(id, { name: "更新前的搜索结果" }))
   assert.equal((await read(hints)).get(id).name, "新名称")
   assert.equal(fetch.mock.callCount(), 6)
   saveDeviceGrant("me", { token: "local-rotated", expiresAt: Date.now() + 60_000 })
+  assert.equal(hints.preview([id]), undefined)
   records[20].permissions.can_read = false
   assert.equal((await read(hints)).size, 0)
   assert.equal(fetch.mock.callCount(), 8)

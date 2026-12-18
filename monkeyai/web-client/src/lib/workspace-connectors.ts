@@ -1,5 +1,6 @@
 import type { DeviceChannel } from "./device-connection"
-import { invalidateResourcePages, type FirstPage } from "./resource-first-pages.ts"
+import type { DefaultWriter } from "./device-defaults"
+import { invalidateResourceImage, invalidateResourcePages, resourceImage, type FirstPage } from "./resource-first-pages.ts"
 import type { Recipient, ShareReview } from "./workspace-skill-sharing"
 
 export type ConnectorAccount = {
@@ -67,7 +68,13 @@ export const rootGroupId = "00000000-0000-0000-0000-000000000000"
 export const recipientKey = (recipient: Pick<Recipient, "type" | "id">) => recipient.type + "/" + recipient.id
 export const shareLimit = 100
 export type ConnectorAuth = "none" | "http_header" | "oauth"
-type CreationReceipt = { id: string; pending: boolean; credential?: "saved" | "skipped" | "unconfirmed" }
+export type CreationReceipt = {
+  id: string
+  pending: boolean
+  credential?: "saved" | "skipped" | "unconfirmed"
+  credentialId?: string
+  unverified?: boolean
+}
 
 export type ConnectorEdit = {
   id: string
@@ -81,6 +88,7 @@ export type ConnectorEdit = {
   description: string
   auth: ConnectorAuth
   url: string
+  skipTlsVerify: boolean
   urlRedacted: boolean
   oauthRedacted: boolean
   secretConfigured: boolean
@@ -144,10 +152,15 @@ function connectorDefinition(data: FormData, auth: ConnectorAuth, before?: Conne
   }
   const sameAuth = auth === before?.auth
   const keepUrl = before && value("url") === before.url
+  const tls = data.get("skip_tls_verify")
+  const skipTlsVerify = tls === "true"
   const definition = {
     name,
     description: value("description"),
     url: keepUrl ? undefined : address("url"),
+    ...((tls === "true" || tls === "false") && skipTlsVerify !== (before?.skipTlsVerify ?? false) && {
+      skip_tls_verify: skipTlsVerify,
+    }),
     ...(!sameAuth && {
       authorization_mode: auth === "none" ? "none" : "independent",
       authorization_method: auth === "none" ? null : auth,
@@ -169,6 +182,12 @@ function connectorDefinition(data: FormData, auth: ConnectorAuth, before?: Conne
     oauth_config: { ...original, authorization_url, token_url, client_id, scopes: value("scopes") },
     oauth_client_secret: secret,
   }
+}
+
+// 旧服务可能忽略新字段。缺省只可沿用原设置，不能据此确认开关已改变。
+function checkConnectorTls(actual: unknown, requested?: boolean, previous = false) {
+  if ((actual === undefined ? previous : actual) !== (requested ?? previous))
+    throw new ConnectorRefreshRequired("连接器已保存，但未能确认 TLS 设置。请在「我创建的」中重新打开连接器核对。")
 }
 
 // 只存请求编号。授权地址仅供本次跳转，不随刷新恢复。
@@ -403,7 +422,7 @@ export function groupConnectors(
   return { groups, counts, tagCounts }
 }
 
-type PreferenceDevice = Pick<DeviceChannel, "request" | "skillConfig" | "canWrite" | "connectionSignal">
+type PreferenceDevice = Pick<DeviceChannel, "request" | "skillConfig" | "canWrite" | "connectionSignal" | "deferConfigNotifications">
 export type ConnectorDefaults = { enabled: Set<string>; bindings: Map<string, string> }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -413,13 +432,21 @@ function record(value: unknown): value is Record<string, unknown> {
 // 设备的完整配置还包含其他资源；页面只保留服务编号和默认绑定，不缓存网关地址。
 export async function readConnectorDefaults(
   device: PreferenceDevice,
-  signal: AbortSignal
+  signal: AbortSignal,
+  receipt?: unknown
 ): Promise<ConnectorDefaults> {
   signal.throwIfAborted()
   device.connectionSignal?.throwIfAborted()
-  const config = await device.skillConfig?.(false, signal)
+  const ref = record(receipt) && record(receipt._meta) && receipt._meta.configRead
+  const config = record(receipt) && record(receipt.resourcePreferences) ? receipt : await device.skillConfig?.(false, signal)
   signal.throwIfAborted()
   device.connectionSignal?.throwIfAborted()
+  if (record(ref) && (!Number.isSafeInteger(ref.viewRevision) || !record(config) || !Number.isSafeInteger(config.viewRevision) ||
+    Number(config.viewRevision) < Number(ref.viewRevision))) throw new Error("设备尚未返回最新的连接器偏好。")
+  return connectorDefaults(config)
+}
+
+export function connectorDefaults(config: unknown): ConnectorDefaults {
   const prefs = record(config) && config.resourcePreferences
   if (!record(prefs) || !record(prefs.enabled) || !record(prefs.connector_bindings))
     throw new Error("未能读取设备的连接器偏好。")
@@ -457,7 +484,9 @@ export async function changeConnectorDefault(
   row: ConnectorRow,
   enabled: boolean,
   signal: AbortSignal,
-  accountId?: string
+  accountId?: string,
+  confirm?: (reply: unknown) => Promise<ConnectorDefaults | undefined>,
+  compact?: { write: DefaultWriter; bound: (revision: number) => void }
 ) {
   const { service, personal, teamAuth, draft } = row
   const id = segment(service.id)
@@ -468,22 +497,34 @@ export async function changeConnectorDefault(
   }
   checkDevice()
   if (enabled && (draft || teamAuth || row.pending)) throw new Error("连接器暂不可用。")
-  if (enabled && personal) {
-    if (!accountId || defaultConnectorAccount(service, accountId) !== accountId)
-      throw new Error("请选择已授权的账号。")
-    const binding = { connectorId: id, credentialId: segment(accountId) }
-    const receipt = await device.request("_monkeyai/preferences/connector-credential/set", binding, signal)
-    checkDevice()
-    if (!record(receipt) || receipt.connectorId !== id || receipt.credentialId !== accountId)
-      throw new Error("设备未确认默认账号。")
+  // 绑定和开关各自都会通知目录。等两步结束后再通知，目录和面板可共用最终的读取。
+  const resume = compact ? undefined : device.deferConfigNotifications?.()
+  let receipt: unknown
+  try {
+    if (enabled && personal) {
+      if (!accountId || defaultConnectorAccount(service, accountId) !== accountId)
+        throw new Error("请选择已授权的账号。")
+      const binding = { connectorId: id, credentialId: segment(accountId) }
+      const bound = await device.request("_monkeyai/preferences/connector-credential/set", binding, signal)
+      checkDevice()
+      if (!record(bound) || bound.connectorId !== id || bound.credentialId !== accountId)
+        throw new Error("设备未确认默认账号。")
+      if (compact) {
+        if (typeof bound.viewRevision !== "number" || !Number.isSafeInteger(bound.viewRevision) || bound.viewRevision <= 0)
+          throw new Error("设备未确认默认账号版本。")
+        compact.bound(bound.viewRevision)
+      }
+    }
+    const change = { kind: "resource" as const, id: "mcp/server/" + id, enabled }
+    receipt = compact ? await compact.write(change, signal)
+      : await device.request("_monkeyai/resources/preferences/change", { change }, signal)
+  } finally {
+    resume?.()
   }
-  await device.request(
-    "_monkeyai/resources/preferences/change",
-    { change: { kind: "resource", id: "mcp/server/" + id, enabled } },
-    signal
-  )
-  const next = await readConnectorDefaults(device, signal)
-  if (next.enabled.has(id) !== enabled || (enabled && personal && next.bindings.get(id) !== accountId))
+  checkDevice()
+  const next = confirm ? await confirm(receipt) : await readConnectorDefaults(device, signal, receipt)
+  checkDevice()
+  if (!next || next.enabled.has(id) !== enabled || (enabled && personal && next.bindings.get(id) !== accountId))
     throw new Error("设备未确认默认设置。")
   return next
 }
@@ -643,6 +684,15 @@ function shareSnapshot(kind: ResourceKind, id: string, owner: string, data: unkn
   return { kind, id, owner, shares: [...shares.values()], history }
 }
 
+// 资源接口用发布版本生成 If-Match。代理压缩可能弱化 ETag，只有正文版本完全一致时才还原。
+export function publishedResourceETag(header: string | undefined, revision: unknown) {
+  if (!header) return
+  if (revision == null) return /^"[1-9][0-9]*"$/.test(header) ? header : undefined
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision <= 0) return
+  const published = '"' + revision + '"'
+  return header === published || header === "W/" + published ? published : undefined
+}
+
 // 仅限现有账号资源 API；Agent 的请求、订阅和续办由 Core 管理。
 export function workspaceResourceClient(getToken: () => string | undefined, kind: ResourceKind) {
   async function request(
@@ -650,7 +700,8 @@ export function workspaceResourceClient(getToken: () => string | undefined, kind
     signal: AbortSignal,
     method = "GET",
     body?: unknown,
-    version?: ConnectorAccount | string
+    version?: ConnectorAccount | string,
+    imageId?: string
   ) {
     signal.throwIfAborted()
     const token = getToken()
@@ -692,7 +743,8 @@ export function workspaceResourceClient(getToken: () => string | undefined, kind
       if (changesCatalog) invalidate()
     }
     signal.throwIfAborted()
-    if (response.status === 401 || response.status === 403) invalidateResourcePages(token)
+    if (response.status === 403 && imageId) invalidateResourceImage(token, kind, imageId)
+    else if (response.status === 401 || response.status === 403) invalidateResourcePages(token)
     if (response.status === 401 || getToken() !== token) throw new WorkspaceAuthError("工作台授权已变化。")
     if ([404, 409, 412, 428].includes(response.status)) invalidate()
     if (response.ok) return response
@@ -849,11 +901,21 @@ export function workspaceResourceClient(getToken: () => string | undefined, kind
       })
     },
   }
-  return { request, sharing }
+  function image(id: string, route: string, version: string | undefined, caller: AbortSignal) {
+    return resourceImage(getToken, kind, id, version, caller, async signal => {
+      const blob = await (await request(route, signal, "GET", undefined, undefined, id)).blob()
+      const supported = kind === "expert"
+        ? ["image/png", "image/jpeg", "image/webp"].includes(blob.type)
+        : blob.type.startsWith("image/")
+      if (!blob.size || !supported) throw new Error("资源图片不可用。")
+      return blob
+    })
+  }
+  return { request, sharing, image }
 }
 
 export function connectorClient(getToken: () => string | undefined) {
-  const { request, sharing } = workspaceResourceClient(getToken, "connector")
+  const { request, sharing, image } = workspaceResourceClient(getToken, "connector")
   async function readForEdit(id: string, owner: string, signal: AbortSignal): Promise<ConnectorEdit> {
     const response = await request("/connectors/" + segment(id), signal)
     const data = await response.json().catch(() => null)
@@ -865,20 +927,17 @@ export function connectorClient(getToken: () => string | undefined) {
       data.review_status === "pending" || data.review_status === "rejected" ? data.review_status : undefined
     const approvalId = typeof data.approval_id === "string" && data.approval_id ? data.approval_id : undefined
     const unpublished = data.has_effective_content === false
-    const etag = response.headers.get("ETag") ?? undefined
+    const header = response.headers.get("ETag") ?? undefined
+    const etag = publishedResourceETag(header, data.revision)
     // 首版审核稿没有已发布版本和创建者对象；该路由只返回当前账号本人的稿件。
     if (unpublished) {
-      if (!draft || !review || !approvalId || etag || data.revision != null) throw invalid
-    } else if (
-      !etag ||
-      !/^"[1-9][0-9]*"$/.test(etag) ||
-      (data.revision != null && etag !== '"' + data.revision + '"')
-    )
-      throw invalid
+      if (!draft || !review || !approvalId || header || data.revision != null) throw invalid
+    } else if (!etag) throw invalid
     if ((!unpublished || data.user != null) && (!record(data.user) || data.user.id !== owner)) throw invalid
     if ((review || draft || approvalId) && !(draft && review && approvalId)) throw invalid
     // 以草稿为准，显式空值和脱敏标志都不能回退到已发布配置。
     const item = { ...data, ...draft }
+    if (item.skip_tls_verify !== undefined && typeof item.skip_tls_verify !== "boolean") throw invalid
     const auth =
       item.authorization_mode === "none"
         ? "none"
@@ -906,6 +965,7 @@ export function connectorClient(getToken: () => string | undefined) {
       description: typeof item.description === "string" ? item.description : "",
       auth,
       url,
+      skipTlsVerify: item.skip_tls_verify === true,
       urlRedacted,
       oauthRedacted,
       secretConfigured: item.oauth_client_secret_configured === true,
@@ -939,7 +999,9 @@ export function connectorClient(getToken: () => string | undefined) {
     // 保存已成功，空回执只影响定位，不应导致再次提交。
     const saved = await response.json().catch(() => null)
     signal.throwIfAborted()
-    return typeof saved?.id === "string" && saved.id ? saved.id : undefined
+    if (saved?.connector_id != null && saved.connector_id !== service.id)
+      throw new ConnectorRefreshRequired("凭证回执与连接器不符，请刷新后核对。")
+    return typeof saved?.id === "string" && /^[\w-]+$/.test(saved.id) ? saved.id : undefined
   }
 
   return {
@@ -964,14 +1026,16 @@ export function connectorClient(getToken: () => string | undefined) {
       const receipt = await response.json().catch(() => null)
       signal.throwIfAborted()
       if (receipt?.id !== before.id) throw new ConnectorRefreshRequired("保存结果未确认，请刷新后核对。")
-      return { pending: !!receipt.approval_id || receipt.review_status === "pending" }
+      const pending = !!receipt.approval_id || receipt.review_status === "pending"
+      if (!pending) checkConnectorTls(receipt.skip_tls_verify, body.skip_tls_verify, before.skipTlsVerify)
+      return { pending }
     },
     ...sharing,
     async create(
       data: FormData,
       auth: ConnectorAuth,
       signal: AbortSignal,
-      credential?: { user: string; headers: Record<string, string> }
+      context?: { user: string; headers?: Record<string, string> }
     ): Promise<CreationReceipt> {
       const definition = connectorDefinition(data, auth)
       const token = getToken()
@@ -984,23 +1048,26 @@ export function connectorClient(getToken: () => string | undefined) {
         id: receipt.id as string,
         pending: !!receipt.approval_id || receipt.review_status === "pending",
       }
-      if (created.pending || !credential || auth !== "http_header") return created
-      // 只有创建回执能确认本人、原地址与认证方式时，才把个人请求头单独交给该服务。
+      if (created.pending) return created
+      checkConnectorTls(receipt.skip_tls_verify, definition.skip_tls_verify)
+      if (!context) return created
+      // 交付首份凭证或从聊天继续接入前，先核对服务归属、原地址与认证方式。
       if (
-        !credential.user ||
+        !context.user ||
         receipt.ownership_type !== "user" ||
-        receipt.user?.id !== credential.user ||
+        receipt.user?.id !== context.user ||
         receipt.url !== definition.url ||
-        receipt.authorization_mode !== "independent" ||
-        receipt.authorization_method !== "http_header" ||
+        receipt.authorization_mode !== definition.authorization_mode ||
+        (auth !== "none" && receipt.authorization_method !== auth) ||
         receipt.has_effective_content === false ||
         (receipt.review_status && receipt.review_status !== "approved") ||
         getToken() !== token
       )
-        return { ...created, credential: "skipped" }
+        return context.headers ? { ...created, credential: "skipped" } : { ...created, unverified: true }
+      if (!context.headers || auth !== "http_header") return created
       try {
-        await save(receipt, signal, "默认凭证", undefined, credential.headers)
-        return { ...created, credential: "saved" }
+        const credentialId = await save(receipt, signal, "默认凭证", undefined, context.headers)
+        return { ...created, credential: "saved", ...(credentialId && { credentialId }) }
       } catch (reason) {
         // 定义已落库，不能把第二次写入失败当成创建失败交给用户重试。
         if (reason instanceof WorkspaceAuthError)
@@ -1060,8 +1127,7 @@ export function connectorClient(getToken: () => string | undefined) {
     async icon(service: Connector, signal: AbortSignal) {
       const route = path(service) + "/icon"
       const version = service.icon_path?.split("?")[1]
-      const response = await request(route + (version ? "?" + new URLSearchParams(version) : ""), signal)
-      return response.blob()
+      return image(service.id, route + (version ? "?" + new URLSearchParams(version) : ""), service.icon_path, signal)
     },
     // resolve 只读已同步的工具。GET /tools 会访问上游、刷新凭证和快照，留给用户主动刷新。
     async toolSnapshot(service: Connector, signal: AbortSignal, account?: ConnectorAccount) {

@@ -39,6 +39,7 @@ import hljs from "highlight.js/lib/common"
 import {
   finalReplyIndex,
   hasReplyContent,
+  scheduleBatchLabel,
   traceToolState,
   traceToolSummary,
   type ChatPart,
@@ -50,6 +51,9 @@ import {
   readSteps,
 } from "@/lib/device-workspace"
 import type { DeviceChannel } from "@/lib/device-connection"
+import { creationTiming } from "@/lib/device-schedules"
+import { scheduleCreationCalls, scheduleCreationReceipt } from "@/lib/schedule-chat"
+import { scheduleToolAction, scheduleToolIdentity, type ScheduleSubjects } from "@/lib/schedule-tool-trace"
 import { ChevronRight, CircleAlert } from "lucide-react"
 import { ChatDeliveries, ChatFileCard, type ChatFileActions } from "./device-chat-files"
 import { GoalMessageLabel } from "./device-goal"
@@ -200,8 +204,9 @@ const MarkdownCode = memo(function MarkdownCode({
   language, text, closed, answer, streaming,
 }: Extract<MarkdownBlock, { type: "code" }> & BlockDisplay) {
   const [wrap, setWrap] = useState(false)
+  const { t } = useTranslation("schedule")
   const syntax = language && hljs.getLanguage(language)
-  const title = (syntax && syntax.name) || language || "纯文本"
+  const title = (syntax && syntax.name) || language || t("plainText")
   const highlighted = useMemo(() => syntax && closed
     ? DOMPurify.sanitize(hljs.highlight(text, { language }).value, {
         ALLOWED_TAGS: ["span"], ALLOWED_ATTR: ["class"],
@@ -276,6 +281,8 @@ const Body = memo(function Body({ text, answer = false, streaming = false }: {
   }
   return <div className="dc-markdown">{children(fragment, streaming)}</div>
 })
+export { Body as ChatMarkdownBody }
+
 function FooterAction({
   label,
   icon,
@@ -493,6 +500,8 @@ const TraceCodeBlock = memo(function TraceCodeBlock({
 })
 
 export const HistoryReader = createContext<HistoryScope | null>(null)
+// 独立于详情读取身份，标题推送不能触发工具输出或折叠步骤重读。
+export const ScheduleSubjectContext = createContext<ScheduleSubjects | undefined>(undefined)
 
 function useHistoryDetail<T>(id: string, enabled: boolean,
   load: (channel: DeviceChannel, session: string, id: string, signal: AbortSignal) => Promise<T>) {
@@ -513,6 +522,41 @@ function useHistoryDetail<T>(id: string, enabled: boolean,
 
 function readToolDetail(channel: DeviceChannel, session: string, id: string, signal: AbortSignal) {
   return channel.toolDetail(session, id, signal)
+}
+
+async function readCreationReceipt(channel: DeviceChannel, session: string, id: string, signal: AbortSignal) {
+  const output = await channel.toolOutput(session, id, signal)
+  return { receipt: scheduleCreationReceipt(output) }
+}
+
+type ViewSchedule = (id: string, opener: HTMLButtonElement) => void
+
+function ScheduleReceiptCard({ id, output, open }: {
+  id: string
+  output?: string
+  open?: ViewSchedule
+}) {
+  const { t, i18n } = useTranslation("schedule")
+  const { value, retry } = useHistoryDetail(id, output === undefined, readCreationReceipt)
+  const snapshot = useMemo(() => output === undefined ? undefined : scheduleCreationReceipt(output), [output])
+  const plan = output === undefined ? value?.receipt : snapshot
+  if (output === undefined && value === null) return <Button type="button" variant="outline" size="sm" onClick={retry}>
+    {t("retryReceipt")}
+  </Button>
+  if (!plan) return null
+  return <section data-creation-receipt="schedule" className="my-2 flex w-full max-w-lg flex-col gap-2 rounded-xl border bg-card px-4 py-3 text-card-foreground [overflow-wrap:anywhere]">
+    <span className="text-xs text-muted-foreground">{t("title")}</span>
+    <strong dir="auto" className="text-sm">{plan.name}</strong>
+    {plan.paused && <span className="text-xs text-muted-foreground">{t("pausedAtCreation")}</span>}
+    {plan.prompt && <span dir="auto" className="line-clamp-2 text-sm text-muted-foreground">{plan.prompt}</span>}
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
+      <span className="min-w-0 text-muted-foreground">{creationTiming(plan, i18n.language)}</span>
+      <Button type="button" size="sm" variant="outline" aria-haspopup="dialog" disabled={!open}
+        aria-label={t("viewReceipt") + " · " + plan.name} onClick={event => open?.(plan.id, event.currentTarget)}>
+        {t("viewReceipt")}
+      </Button>
+    </div>
+  </section>
 }
 
 function ToolDetail({ tool }: { tool: ToolPart }) {
@@ -538,6 +582,8 @@ function Block({
   childrenCalls?: ToolPart[]
 }) {
   const [toolOpen, setToolOpen] = useState(false)
+  const { i18n } = useTranslation("schedule")
+  const subjects = useContext(ScheduleSubjectContext)
   if (part.type === "tool_call") {
     const { shown, grouped, expandable, status, notice } = traceToolState(part, childrenCalls, live, active)
     const statusLabel = status === "completed" ? "已完成" : notice || undefined
@@ -550,9 +596,13 @@ function Block({
             ? icons[0]
             : Settings02Icon
           : actionIcon(part.name)
-    const { action, target, fullTarget } = childrenCalls.length > 1
-      ? { action: "批量执行", target: "" }
-      : traceToolSummary(shown)
+    const identity = scheduleToolIdentity(shown.name)
+    const legacy = scheduleToolAction(shown.name, i18n.language)
+    const batch = childrenCalls.length > 1 ? scheduleBatchLabel(childrenCalls, i18n.language, subjects) : undefined
+    const { action, target, fullTarget } = childrenCalls.length > 1 && !(batch && part.status === "failed")
+      ? { action: batch || "批量执行", target: "" }
+      : traceToolSummary(shown, i18n.language, subjects)
+    const tooltip = identity || legacy ? shown.name : shown.title
     const Row = expandable ? "details" : "div"
     const Trigger = expandable ? "summary" : "div"
     return (
@@ -575,12 +625,12 @@ function Block({
             <HugeiconsIcon icon={icon} size={18} strokeWidth={1.6} aria-hidden="true" />
           </span>
           <span className="dc-step-copy">
-            <span className="dc-step-label" title={grouped ? action : shown.title}>
+            <span className="dc-step-label" title={grouped ? action : tooltip}>
               {action}
             </span>
             {target && (
               <span className="dc-step-object" title={fullTarget || target}>
-                {target}
+                {identity ? <code dir="ltr">{target}</code> : legacy ? <bdi>{target}</bdi> : target}
               </span>
             )}
           </span>
@@ -791,6 +841,7 @@ export function ChatMessage({
   onReuse,
   onResend,
   onQuote,
+  onViewSchedule,
 }: {
   message: Message
   pending?: { preview: boolean; footer: ReactNode }
@@ -803,6 +854,7 @@ export function ChatMessage({
   onReuse?: (text: string) => void
   onResend?: (message: Message) => void
   onQuote?: (quote: MessageQuote) => void
+  onViewSchedule?: ViewSchedule
 }) {
   // 用户正在读详情时，回复结束也不把这段记录移进新的折叠容器。
   const [reading, setReading] = useState(false)
@@ -924,6 +976,7 @@ export function ChatMessage({
       {extras}
       {user && m.id.startsWith("u-goal-") && !!m.text && <GoalMessageLabel />}
       {visible}
+      {scheduleCreationCalls(m).map(call => <ScheduleReceiptCard key={call.id} {...call} open={onViewSchedule} />)}
       {showDelivery && !!m.delivered?.length && <ChatDeliveries files={m.delivered} actions={fileActions} />}
       {pending ? pending.footer : !active && (date || copyBody || m.steer?.state) && (
         <footer className="dc-footer">

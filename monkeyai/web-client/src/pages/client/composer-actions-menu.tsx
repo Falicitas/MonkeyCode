@@ -1,4 +1,6 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useContext, useRef, useState, type ReactNode } from "react"
+import { AtSign } from "lucide-react"
+import { ScheduleComposerContext } from "./device-skill-context"
 import { useTranslation } from "react-i18next"
 import { GoalIcon } from "./device-goal"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -29,10 +31,13 @@ import {
 } from "@/components/ui/tooltip"
 import { useUserMarkdown, setUserMarkdown } from "./user-markdown-preference"
 
-export type KnowledgeMenu = (close: () => void, open: boolean, onOpenChange: (open: boolean) => void) => ReactNode
+import { ComposerKnowledgeMenu, useKnowledgeSelection } from "./composer-knowledge-picker"
+
+export type KnowledgeMenu = (close: () => void) => Parameters<typeof useKnowledgeSelection>[0] & { scopeKey: string }
 
 export function ComposerActionsMenu({
   pickFiles,
+  onMention,
   onGoal,
   skillPanel,
   rulePanel,
@@ -46,6 +51,7 @@ export function ComposerActionsMenu({
   fileHint,
 }: {
   pickFiles?: () => void
+  onMention?: () => void
   onGoal?: () => void
   skillPanel?: (close: () => void) => ReactNode
   rulePanel?: (close: () => void) => ReactNode
@@ -54,12 +60,17 @@ export function ComposerActionsMenu({
   connectorCount?: number
   expertPanel?: (close: () => void) => ReactNode
   skillCount?: number
-  onActionsOpen: (open: boolean) => void
-  knowledgeMenu?: KnowledgeMenu
+  onActionsOpen?: (open: boolean) => void
+  knowledgeMenu: KnowledgeMenu
   fileHint?: string
 }) {
+  const planEditor = useContext(ScheduleComposerContext)
   const markdown = useUserMarkdown()
   const { t } = useTranslation("goal")
+  const connectorLabel = t("schedule:connectorPicker.label")
+  const ruleLabel = planEditor ? t("schedule:rulePicker.label") : "规则"
+  const expertLabel = planEditor ? t("schedule:expertPicker.label") : "专家"
+  const skillLabel = planEditor ? t("schedule:skillPicker.label") : "技能"
   const [open, setOpen] = useState(false)
   const [panel, setPanel] = useState<"rules" | "skills" | "experts" | "connectors" | "knowledge">()
   const connectorTrigger = useRef<HTMLDivElement>(null)
@@ -71,20 +82,26 @@ export function ComposerActionsMenu({
   const expertTrigger = useRef<HTMLDivElement>(null)
   const compact = useIsMobile(), trigger = useRef<HTMLDivElement>(null)
   const handoff = useRef(false)
-  function close() { handoff.current = true; setPanel(undefined); setOpen(false); onActionsOpen(false) }
+  function close() { handoff.current = true; setPanel(undefined); setOpen(false); onActionsOpen?.(false) }
+  const { scopeKey, ...knowledge } = knowledgeMenu(close)
+  const selection = useKnowledgeSelection(knowledge, panel === "knowledge", scopeKey)
+  const count = (ruleCount ?? 0) + (skillCount ?? 0) + (connectorCount ?? 0) + selection.count
+  const actionsLabel = planEditor ? t("schedule:menu") : "更多操作"
+  const hint = count ? (planEditor ? t("schedule:configured", { count }) : "已配置 " + count + " 项") : actionsLabel
   return (
-    <DropdownMenu modal={false} open={open} onOpenChange={v => { setOpen(v); onActionsOpen(v); if (v) handoff.current = false; else setPanel(undefined) }}>
+    <DropdownMenu modal={false} open={open} onOpenChange={v => { setOpen(v); onActionsOpen?.(v); if (v) handoff.current = false; else setPanel(undefined) }}>
       <Tooltip>
         <TooltipTrigger
           render={
             <DropdownMenuTrigger
-              aria-label="更多操作"
+              aria-label={count ? actionsLabel + " · " + hint : hint}
               render={
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
                   className="dc-chip dc-plus"
+                  data-has-resources={count ? "" : undefined}
                 />
               }
             />
@@ -97,76 +114,81 @@ export function ComposerActionsMenu({
             className="dc-plus-icon size-4"
             aria-hidden="true"
           />
+          {count > 0 && <span className="dc-plus-count" aria-hidden="true">{count}</span>}
         </TooltipTrigger>
         <TooltipContent align="start" side="top" sideOffset={8}>
-          更多操作
+          {hint}
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent
         side="top"
         align="start"
         sideOffset={8}
-        aria-label="更多操作"
+        aria-label={actionsLabel}
         className="dc-menu dc-plus-menu"
         finalFocus={() => !handoff.current}
       >
-        <DropdownMenuItem
+        {(!planEditor || pickFiles) && <DropdownMenuItem
           disabled={!pickFiles}
           onClick={pickFiles}
           title={fileHint}
         >
           <HugeiconsIcon icon={Attachment01Icon} size={16} />
           {fileHint || "添加附件"}
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={!onGoal} onClick={() => { close(); onGoal?.() }}>
+        </DropdownMenuItem>}
+        {!planEditor && <DropdownMenuItem disabled={!onGoal} onClick={() => { close(); onGoal?.() }}>
           <GoalIcon /><span>{t("label")}</span>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
+        </DropdownMenuItem>}
+        {onMention && <DropdownMenuItem onClick={() => { close(); onMention() }}>
+          <AtSign size={16} aria-hidden="true" /><span>{planEditor ? t("schedule:projectMenu.mention") : "添加引用"}</span>
+        </DropdownMenuItem>}
+        {(!planEditor || pickFiles || onMention) && <DropdownMenuSeparator />}
         <DropdownMenuSub open={rules} onOpenChange={v => toggle("rules",v)}>
-          <DropdownMenuSubTrigger ref={ruleTrigger} label="规则" aria-label={ruleCount?"规则，已选 "+ruleCount+" 条":"规则"} disabled={!rulePanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (rulePanel) setPanel("rules") }}>
-            <HugeiconsIcon icon={Shield01Icon} size={16} /><span>规则</span>{!!ruleCount && <small className="ml-auto text-muted-foreground">{ruleCount}</small>}
+          <DropdownMenuSubTrigger ref={ruleTrigger} label={ruleLabel} aria-label={ruleCount ? (planEditor ? t("schedule:rulePicker.selected", { count: ruleCount }) : "规则，已选 " + ruleCount + " 条") : ruleLabel} disabled={!rulePanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (rulePanel) setPanel("rules") }}>
+            <HugeiconsIcon icon={Shield01Icon} size={16} /><span>{ruleLabel}</span>{!!ruleCount && <small className="ms-auto text-muted-foreground">{ruleCount}</small>}
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent aria-label="规则" side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu">
-            {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); ruleTrigger.current?.focus() }}>返回更多操作</DropdownMenuItem>}
+          <DropdownMenuSubContent aria-label={ruleLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu dc-rule-menu">
+            {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); ruleTrigger.current?.focus() }}>{planEditor ? t("schedule:connectorPicker.backToActions") : "返回更多操作"}</DropdownMenuItem>}
             {rules && rulePanel?.(close)}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub open={experts} onOpenChange={v => toggle("experts",v)}>
-          <DropdownMenuSubTrigger ref={expertTrigger} label="专家" aria-label="专家" disabled={!expertPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (expertPanel) setPanel("experts") }}>
-            <HugeiconsIcon icon={GraduationCapIcon} size={16} /><span>专家</span>
+          <DropdownMenuSubTrigger ref={expertTrigger} label={expertLabel} aria-label={expertLabel} disabled={!expertPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (expertPanel) setPanel("experts") }}>
+            <HugeiconsIcon icon={GraduationCapIcon} size={16} /><span>{expertLabel}</span>
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent aria-label="专家" side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu">
-            {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); expertTrigger.current?.focus() }}>返回更多操作</DropdownMenuItem>}
+          <DropdownMenuSubContent aria-label={expertLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu">
+            {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); expertTrigger.current?.focus() }}>{planEditor ? t("schedule:connectorPicker.backToActions") : "返回更多操作"}</DropdownMenuItem>}
             {experts && expertPanel?.(close)}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub open={skills} onOpenChange={v => toggle("skills",v)}>
-        <DropdownMenuSubTrigger ref={trigger} label="技能" aria-label="技能" disabled={!skillPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (skillPanel) setPanel("skills") }}>
-          <HugeiconsIcon icon={BookOpen01Icon} size={16} /><span>技能</span>{!!skillCount && <small className="ml-auto text-muted-foreground" aria-label={"已选 " + skillCount + " 个技能"}>{skillCount}</small>}
+        <DropdownMenuSubTrigger ref={trigger} label={skillLabel} aria-label={planEditor && skillCount ? t("schedule:skillPicker.selected", { count: skillCount }) : skillLabel} disabled={!skillPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (skillPanel) setPanel("skills") }}>
+          <HugeiconsIcon icon={BookOpen01Icon} size={16} /><span>{skillLabel}</span>{!!skillCount && <small className="ms-auto text-muted-foreground" aria-label={planEditor ? undefined : "已选 " + skillCount + " 个技能"}>{skillCount}</small>}
         </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent aria-label="技能" side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="flex max-h-[min(28rem,70dvh)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden">
-          {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); trigger.current?.focus() }}>返回更多操作</DropdownMenuItem>}
+        <DropdownMenuSubContent aria-label={skillLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu rounded-2xl">
+          {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); trigger.current?.focus() }}>{planEditor ? t("schedule:connectorPicker.backToActions") : "返回更多操作"}</DropdownMenuItem>}
           {skills && skillPanel?.(close)}
         </DropdownMenuSubContent></DropdownMenuSub>
+        <ComposerKnowledgeMenu key={scopeKey} {...knowledge} selection={selection}
+          open={panel === "knowledge"} onOpenChange={v => toggle("knowledge", v)} />
         <DropdownMenuSub open={panel === "connectors"} onOpenChange={v => toggle("connectors",v)}>
-          <DropdownMenuSubTrigger ref={connectorTrigger} label="连接器" aria-label={connectorCount ? "连接器，已选 "+connectorCount+" 个" : "连接器"} disabled={!connectorPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (connectorPanel) setPanel("connectors") }}>
-            <HugeiconsIcon icon={McpServerIcon} size={16} /><span>连接器</span>{!!connectorCount && <small className="ml-auto text-muted-foreground">{connectorCount}</small>}
+          <DropdownMenuSubTrigger ref={connectorTrigger} label={connectorLabel} aria-label={connectorCount ? t("schedule:connectorPicker.selected", { count: connectorCount }) : connectorLabel} disabled={!connectorPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (connectorPanel) setPanel("connectors") }}>
+            <HugeiconsIcon icon={McpServerIcon} size={16} /><span>{connectorLabel}</span>{!!connectorCount && <small className="ms-auto text-muted-foreground">{connectorCount}</small>}
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent aria-label="连接器" side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu">
-            {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); connectorTrigger.current?.focus() }}>返回更多操作</DropdownMenuItem>}
+          <DropdownMenuSubContent aria-label={connectorLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu dc-connector-menu">
+            {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); connectorTrigger.current?.focus() }}>{t("schedule:connectorPicker.backToActions")}</DropdownMenuItem>}
             {panel === "connectors" && connectorPanel?.(close)}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
-        {knowledgeMenu?.(close, panel === "knowledge", v => toggle("knowledge", v))}
         <DropdownMenuSeparator />
         <DropdownMenuCheckboxItem
           checked={markdown}
           onCheckedChange={setUserMarkdown}
           closeOnClick={false}
-          title="气泡里显示标题、加粗、行内代码和代码块，已发送的也跟着变。不改变发出去的原文。"
+          title={planEditor ? undefined : "气泡里显示标题、加粗、行内代码和代码块，已发送的也跟着变。不改变发出去的原文。"}
         >
           <HugeiconsIcon icon={CodeIcon} size={16} />
-          Markdown 排版
+          {planEditor ? t("schedule:chatMarkdown") : "Markdown 排版"}
         </DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>

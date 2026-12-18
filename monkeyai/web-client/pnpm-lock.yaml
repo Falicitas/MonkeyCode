@@ -33,6 +33,9 @@ importers:
       "@noble/hashes":
         specifier: ^2.4.0
         version: 2.4.0
+      "@reduxjs/toolkit":
+        specifier: ^2.16.0
+        version: 2.16.0(@types/react@19.2.18)(react-redux@9.3.1(@types/react@19.2.18)(react@19.2.8)(redux@5.0.1))(react@19.2.8)
       "@tiptap/core":
         specifier: 3.31.4
         version: 3.31.4(@tiptap/pm@3.31.4)
@@ -102,12 +105,18 @@ importers:
       react-i18next:
         specifier: ^17.0.13
         version: 17.0.13(i18next@26.4.1(typescript@6.0.3))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(typescript@6.0.3)
+      react-redux:
+        specifier: ^9.3.1
+        version: 9.3.1(@types/react@19.2.18)(react@19.2.8)(redux@5.0.1)
       react-router-dom:
         specifier: ^7.18.3
         version: 7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       tailwind-merge:
         specifier: ^2.6.1
         version: 2.6.1
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
     devDependencies:
       "@types/node":
         specifier: ^24
@@ -672,6 +681,20 @@ packages:
   "@oxc-project/types@0.147.0":
     resolution:
       integrity: sha512-IJ3s6ltHLp45S0bh7phkX+gJO7A1Wuz2EaqpAhb8WjqDwbzMiWKHhyyT42tskaWjEYXtHtVCPpnBJVT9+dcRLg==
+  "@reduxjs/toolkit@2.16.0":
+    resolution:
+      integrity: sha512-MZAZNNvsNJrMttw/+rfBhay3+/zxPZNmuK/lFmahE+SAJTemxW643i+USptYg69guUohrtUu/4/XXbocOxVFIA==
+    peerDependencies:
+      "@types/react": "*"
+      react: ^16.9.0 || ^17.0.0 || ^18 || ^19
+      react-redux: ^7.2.1 || ^8.1.3 || ^9.0.0
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true
+      react:
+        optional: true
+      react-redux:
+        optional: true
   "@rolldown/binding-android-arm-eabi@1.2.6":
     resolution:
       integrity: sha512-b+jTcARdTiFLI6jB4a5XjTm0RWd6KcRfQj/I2356fxUZemiho9zQLxo0RtCuMDAyKcLo6cEltkgbQp6d1+sjjQ==
@@ -810,6 +833,12 @@ packages:
   "@rolldown/pluginutils@1.0.1":
     resolution:
       integrity: sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==
+  "@standard-schema/spec@1.1.0":
+    resolution:
+      integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==
+  "@standard-schema/utils@0.3.0":
+    resolution:
+      integrity: sha512-e7Mew686owMaPJVNNLs55PUvgz371nKgwsc4vxE49zsODpJEnxgxRo2y/OKrqueavXgZNMDVj3DdHFlaSAeU8g==
   "@tiptap/core@3.31.4":
     resolution:
       integrity: sha512-cIVUQYBycighzsk6GbmCef8ZiEDVxoT5EuAe4xg2q9dNkDqCXVqI4YGr9aavCQEiAS4uHiRwqvcsPqJHipFDfg==
@@ -1239,6 +1268,9 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+  immer@11.2.15:
+    resolution:
+      integrity: sha512-KbRz5Jw/RH4d3OYZrRLqoSLS6E7/8HP2MN31oxO9ZnLaWgEEHIyR7cByB+JbfTCrir4m3CYsP079x5FVYMN7ug==
   is-binary-path@2.1.0:
     resolution:
       integrity: sha512-ZMERYes6pDydyuGidse7OsHxtbI7WVeUEozgR/g7rd0xUimYNlvZRE/K2MgZTjWy725IfelLeVcEM97mmtRGXw==
@@ -1789,6 +1821,18 @@ packages:
         optional: true
       typescript:
         optional: true
+  react-redux@9.3.1:
+    resolution:
+      integrity: sha512-vxMLT0lalUjbZPkoTepWyKAZbjIIFssNx/CEL9lTfwQBU6XpkGSmCNdcCIrkOBUgB68uftZMnbXVb6DwGnhRKQ==
+    peerDependencies:
+      "@types/react": ^18.2.25 || ^19
+      react: ^18.0 || ^19
+      redux: ^5.0.0
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true
+      redux:
+        optional: true
   react-router-dom@7.18.3:
     resolution:
       integrity: sha512-ytVbyBBM7vMfRCam25r0WMhSVSom909A8p+8m0/f1w853dz/xfFu6etAT2SEbVoSnI+ZoPRDqIsQXVT89gp7kg==
@@ -1821,6 +1865,14 @@ packages:
       integrity: sha512-hOS089on8RduqdbhvQ5Z37A0ESjsqz6qnRcffsMU3495FuTdqSm+7bhJ29JvIOsBDEEnan5DPu9t3To9VRlMzA==
     engines:
       node: ">=8.10.0"
+  redux-thunk@3.1.0:
+    resolution:
+      integrity: sha512-NW2r5T6ksUKXCabzhL9z+h206HQw/NJkcLm1GPImRQ8IzfXwRGqjVhKJGauHirT0DAuyy6hjdnMZaRoAcy0Klw==
+    peerDependencies:
+      redux: ^5.0.0
+  redux@5.0.1:
+    resolution:
+      integrity: sha512-M9/ELqF6fy8FwmkpnF0S3YKOqMyoWJ4+CS5Efg2ct3oY9daQvd/Pc71FpGZsVsbl3Cpb+IIcjBDUnnyBdQbq4w==
   reselect@5.3.0:
     resolution:
       integrity: sha512-XGoLeRAVzUTcJ1qkxPQhDJyIZ5d6zzZD9nT7AEZOaaU9UbWclhycElmhO+VD5bFeLuzhPBaOV2oXC8uG35ZSpg==
@@ -2364,6 +2416,18 @@ snapshots:
       "@nodelib/fs.scandir": 2.1.5
       fastq: 1.20.3
   "@oxc-project/types@0.147.0": {}
+  "@reduxjs/toolkit@2.16.0(@types/react@19.2.18)(react-redux@9.3.1(@types/react@19.2.18)(react@19.2.8)(redux@5.0.1))(react@19.2.8)":
+    dependencies:
+      "@standard-schema/spec": 1.1.0
+      "@standard-schema/utils": 0.3.0
+      immer: 11.2.15
+      redux: 5.0.1
+      redux-thunk: 3.1.0(redux@5.0.1)
+      reselect: 5.3.0
+    optionalDependencies:
+      "@types/react": 19.2.18
+      react: 19.2.8
+      react-redux: 9.3.1(@types/react@19.2.18)(react@19.2.8)(redux@5.0.1)
   "@rolldown/binding-android-arm-eabi@1.2.6":
     optional: true
   "@rolldown/binding-android-arm64@1.2.6":
@@ -2395,6 +2459,8 @@ snapshots:
   "@rolldown/binding-win32-x64-msvc@1.2.6":
     optional: true
   "@rolldown/pluginutils@1.0.1": {}
+  "@standard-schema/spec@1.1.0": {}
+  "@standard-schema/utils@0.3.0": {}
   "@tiptap/core@3.31.4(@tiptap/pm@3.31.4)":
     dependencies:
       "@tiptap/pm": 3.31.4
@@ -2685,6 +2751,7 @@ snapshots:
   i18next@26.4.1(typescript@6.0.3):
     optionalDependencies:
       typescript: 6.0.3
+  immer@11.2.15: {}
   is-binary-path@2.1.0:
     dependencies:
       binary-extensions: 2.3.0
@@ -3095,6 +3162,14 @@ snapshots:
     optionalDependencies:
       react-dom: 19.2.8(react@19.2.8)
       typescript: 6.0.3
+  react-redux@9.3.1(@types/react@19.2.18)(react@19.2.8)(redux@5.0.1):
+    dependencies:
+      "@types/use-sync-external-store": 0.0.6
+      react: 19.2.8
+      use-sync-external-store: 1.6.0(react@19.2.8)
+    optionalDependencies:
+      "@types/react": 19.2.18
+      redux: 5.0.1
   react-router-dom@7.18.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
     dependencies:
       react: 19.2.8
@@ -3112,6 +3187,10 @@ snapshots:
   readdirp@3.6.0:
     dependencies:
       picomatch: 2.3.2
+  redux-thunk@3.1.0(redux@5.0.1):
+    dependencies:
+      redux: 5.0.1
+  redux@5.0.1: {}
   reselect@5.3.0: {}
   resolve@1.22.13:
     dependencies:

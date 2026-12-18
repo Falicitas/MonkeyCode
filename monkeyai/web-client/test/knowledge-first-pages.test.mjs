@@ -1,4 +1,5 @@
 import test from "node:test"
+import { resolveObjectURL } from "node:buffer"
 import assert from "node:assert/strict"
 import { accountKnowledge, knowledgeFirstPages, knowledgeRevision, subscribeKnowledge } from "../src/lib/knowledge-first-pages.ts"
 import { bookSharingSummary, KnowledgeAuthorizationError, KnowledgeReadInterrupted, newImport, RevisionConflict, Unconfirmed } from "../src/lib/knowledge.ts"
@@ -30,6 +31,110 @@ function setup(t, respond) {
   })
   return { calls, storage, grant, cache: knowledgeFirstPages("me"), client: accountKnowledge("me"), tick: ms => { now += ms } }
 }
+
+test("设置预热与首次进入合并，整页刷新后只显示名称和数量，必须重新读取才能操作", async t => {
+  const gate = Promise.withResolvers()
+  const { cache, calls, storage, tick } = setup(t, path => {
+    if (path.includes("owner=shared")) return Response.json({ total_count: 0, knowledge_bases: [] })
+    return calls.length <= 4 ? page({ description: "私密简介", content: "私密正文", user: { id: "me", name: "私密姓名" },
+      tags: [{ id: "t", name: "私密标签" }], shared_users: [{ id: "私密成员" }] }) : gate.promise.then(() => page({ name: "新手册" }))
+  })
+  const owners = ["all", "team", "mine", "shared"]
+  await cache.read("all")
+  cache.preloadSettings()
+  cache.preloadSettings()
+  await Promise.all(owners.map(owner => cache.read(owner)))
+  assert.equal(calls.length, 4)
+  const saved = [...storage].filter(([key]) => key.includes("knowledge-preview"))
+  assert.equal(saved.length, 4)
+  assert.doesNotMatch(JSON.stringify(saved), /私密|permissions|test-first-grant|avatar_path|revision/)
+  // 新模块实例模拟同一标签页刷新，只有 sessionStorage 可复用。
+  const { knowledgeFirstPages: reload } = await import("../src/lib/knowledge-first-pages.ts?settings-reload")
+  const fresh = reload("me")
+  fresh.preloadSettings()
+  assert.deepEqual(fresh.settingsPreview("all"), { total: 1, names: ["手册"] })
+  assert.deepEqual(fresh.settingsPreview("shared"), { total: 0, names: [] })
+  assert.equal(fresh.peek("all"), undefined)
+  assert.equal(fresh.preview("all"), undefined)
+  assert.equal(fresh.count("all"), undefined)
+  const read = fresh.read("all")
+  assert.equal(calls.length, 8)
+  gate.resolve()
+  await Promise.all(owners.map(owner => fresh.read(owner)))
+  assert.equal((await read).knowledge_bases[0].name, "新手册")
+  assert.equal(fresh.settingsPreview("all"), undefined)
+  assert.ok(fresh.preview("all").ready)
+  fresh.preloadSettings()
+  assert.equal(calls.length, 8)
+  tick(15_000)
+  fresh.preloadSettings()
+  await Promise.all(owners.map(owner => fresh.read(owner)))
+  assert.equal(calls.length, 12)
+  assert.ok(calls.every(({ path }) => path.endsWith("&q=&page=1&page_size=20")))
+})
+
+test("设置首页不持久化草稿或不可读库名，搜索和翻页不覆盖摘要，刷新、撤权及写入及时失效", async t => {
+  let status = 200, name = "目录首页"
+  const { cache, client, storage } = setup(t, (path, init) => {
+    if (init.method) return new Response(null, { status: 204 })
+    if (status !== 200) return new Response(null, { status })
+    if (path.includes("q=other")) return page({ name: "搜索结果" })
+    if (path.includes("page=2&")) return Response.json({ total_count: 21, knowledge_bases: [{ ...book, name: "第二页" }] })
+    return Response.json({ total_count: 3, knowledge_bases: [
+      { ...book, name }, { ...book, id: "draft", has_effective_content: false, name: "待审" },
+      { ...book, id: "private", permissions: { can_read: false }, name: "无权读取" },
+    ] })
+  })
+  const stored = () => [...storage].filter(([key]) => key.includes("knowledge-preview")).map(([, value]) => value).join("")
+  cache.preloadSettings()
+  await Promise.all(["all", "team", "mine", "shared"].map(owner => cache.read(owner)))
+  assert.equal([...storage.keys()].filter(key => key.includes("knowledge-preview")).length, 4)
+  await client.list("mine", "other", 1, signal)
+  await client.list("team", "", 2, signal)
+  assert.match(stored(), /目录首页/)
+  assert.doesNotMatch(stored(), /待审|无权读取|搜索结果|第二页/)
+  name = "刷新结果"
+  await cache.read("all", true)
+  assert.match(stored(), /刷新结果/)
+  status = 403
+  await assert.rejects(cache.read("all", true), /访问权限/)
+  assert.equal(stored(), "")
+  status = 200
+  await cache.read("all", true)
+  await client.remove(book)
+  assert.equal(stored(), "")
+})
+
+test("知识库展示摘要拒绝过期或损坏的数据，授权轮换及退出后不再恢复", async t => {
+  const { cache, grant, storage, tick } = setup(t)
+  cache.preloadSettings()
+  await Promise.all(["all", "team", "mine", "shared"].map(owner => cache.read(owner)))
+  const key = [...storage.keys()].find(key => key.endsWith(".all"))
+  const original = storage.get(key)
+  const { knowledgeFirstPages: reload } = await import("../src/lib/knowledge-first-pages.ts?settings-expiry")
+  const fresh = reload("me")
+  for (const patch of [{ user: "other" }, { expiresAt: grant.expiresAt + 1 }, { time: Date.now() + 1 },
+    { total: 2 }, { names: [{ name: "注入" }] }, { total: -1 }]) {
+    storage.set(key, JSON.stringify({ ...JSON.parse(original), ...patch }))
+    assert.equal(fresh.settingsPreview("all"), undefined)
+  }
+  storage.set(key, "{")
+  assert.equal(fresh.settingsPreview("all"), undefined)
+  storage.set(key, original)
+  tick(299_999)
+  assert.deepEqual(fresh.settingsPreview("all"), { total: 1, names: ["手册"] })
+  tick(1)
+  assert.equal(fresh.settingsPreview("all"), undefined)
+  saveDeviceGrant("me", { ...grant, token: "rotated" })
+  assert.ok(!storage.has(key))
+  const next = reload("me")
+  next.preloadSettings()
+  await Promise.all(["all", "team", "mine", "shared"].map(owner => next.read(owner)))
+  assert.ok(storage.has(key))
+  clearDeviceGrant()
+  assert.ok(!storage.has(key))
+  assert.equal(next.preview("all"), undefined)
+})
 
 test("四类首页按来源去重；热缓存直接读，过期后先展示摘要，手动刷新绕开热缓存", async t => {
   const { calls, cache, tick } = setup(t)
@@ -356,6 +461,38 @@ test("设置和选库共享同版本图标，一个入口关闭不打断另一�
   assert.equal(calls.length, 4)
   assert.ok(calls.every(({ path, init }) => path === "/api/v1/kb/k/avatar" && init.cache === "no-store" && init.credentials === "omit"))
   assert.deepEqual([...storage], before)
+})
+
+test("更多操作重开后复用同版本知识库图标和地址，换图后只取一次新版", async t => {
+  const { client, calls, tick } = setup(t, () => iconResponse())
+  const read = (digit = "a") => client.bookIcon("k", iconPath("k", digit), signal, true)
+  const first = await read()
+  tick(60_000)
+  const reopened = await read()
+  assert.equal(calls.length, 1)
+  assert.match(first.src, /^blob:/)
+  assert.equal(reopened.src, first.src)
+  const changed = await read("b")
+  assert.notEqual(changed.src, first.src)
+  first.discard()
+  assert.equal((await read("b")).src, changed.src)
+  assert.equal(calls.length, 2)
+})
+
+test("快速翻页时在途请求不挤掉当前页正在展示的知识库图标，卸载后恢复容量限制", async t => {
+  const gate = Promise.withResolvers()
+  const { client } = setup(t, path => path.includes("/old") ? gate.promise.then(() => iconResponse()) : iconResponse())
+  const read = (id, view) => client.bookIcon(id, iconPath(id), view.signal, true)
+  const first = new AbortController(), second = new AbortController()
+  const old = Array.from({ length: 20 }, (_, i) => read("old" + i, first).catch(error => error))
+  const current = await Promise.all(Array.from({ length: 20 }, (_, i) => read("new" + i, second)))
+  first.abort()
+  gate.resolve()
+  await Promise.all(old)
+  for (const image of current) assert.ok(resolveObjectURL(image.src))
+  second.abort()
+  for (let i = 0; i < 32; i++) await client.bookIcon(String(i), iconPath(String(i)), signal)
+  for (const image of current) assert.equal(resolveObjectURL(image.src), undefined)
 })
 
 test("图标缓存随目录权限、写入和授权失效，旧授权的迟到响应不能回填", async t => {

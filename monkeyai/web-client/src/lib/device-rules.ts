@@ -1,14 +1,16 @@
+import { localizedResource } from "../i18n/language.ts"
+
 type Row = Record<string, unknown>
 const row = (x: unknown): x is Row => !!x && typeof x === "object" && !Array.isArray(x)
 const text = (x: unknown) => (typeof x === "string" ? x : "")
 const localized = (v: unknown) => (row(v) ? Object.values(v).map(text) : [])
-const validId = (id: string) => /^rule\/(?:server\/[\w-]+|local\/my-rules)$/.test(id)
+export const validRuleId = (id: string) => /^rule\/(?:server\/[\w-]+|local\/my-rules)$/.test(id)
 export type RuleChoices = Record<string, boolean>
 export function ruleChoices(value: unknown): RuleChoices {
   return row(value)
     ? Object.fromEntries(
         Object.entries(value).filter(
-          (entry): entry is [string, boolean] => validId(entry[0]) && typeof entry[1] === "boolean"
+          (entry): entry is [string, boolean] => validRuleId(entry[0]) && typeof entry[1] === "boolean"
         )
       )
     : {}
@@ -40,7 +42,7 @@ export function ruleDirectory(config: Row) {
     const id = text(item.id),
       ref = text(item.referenceId)
     if (
-      !validId(id) ||
+      !validRuleId(id) ||
       ids.has(id) ||
       !text(item.name) ||
       !ref ||
@@ -67,6 +69,7 @@ export function ruleDirectory(config: Row) {
       id,
       ref,
       name,
+      translations: row(item.name_i18n) ? { names: item.name_i18n, original: text(item.name) } : undefined,
       content: item.content,
       required: item.required,
       local: item.origin === "local",
@@ -117,11 +120,13 @@ export function projectRules(
 }
 export type ComposerRule = ReturnType<typeof projectRules>[number]
 const compare = new Intl.Collator("zh-CN-u-co-pinyin", { numeric: true, sensitivity: "base" }).compare
-export function orderRules(items: ComposerRule[], query: string, initial: ReadonlyMap<string, boolean>) {
+export function orderRules(items: ComposerRule[], query: string, initial: ReadonlyMap<string, boolean>, language?: string) {
   const words = normalize(query).split(/\s+/u)
   const rank = (item: ComposerRule) => (item.required ? 2 : Number(initial.get(item.id) ?? item.selected))
   return items
     .filter((item) => words.every((word) => item.search.includes(word)))
+    .map(item => language && item.translations
+      ? { ...item, name: localizedResource(item.translations.names, language, item.translations.original) } : item)
     .sort((a, b) => rank(b) - rank(a) || compare(a.name, b.name) || a.id.localeCompare(b.id))
 }
 export function draftRuleChanges(directory: RuleDirectory, choices: RuleChoices) {

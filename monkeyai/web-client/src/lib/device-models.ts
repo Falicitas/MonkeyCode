@@ -1,5 +1,7 @@
 import catalog from "./device-engine-models.json" with { type: "json" }
 import type { DeviceChannel } from "./device-connection"
+import { imageConfig, type ImageConfig } from "./canvas-image.ts"
+import { videoConfig, type VideoConfig } from "./canvas-video.ts"
 
 export type Thinking = { enabled: boolean; effort?: string }
 export type Selection = {
@@ -13,6 +15,8 @@ export type ModelState = Selection & {
 }
 export type ChatModel = {
   kind: "text" | "image" | "video"
+  imageConfig?: ImageConfig
+  videoConfig?: VideoConfig
   upstream: string
   owner: string
   rate?: number
@@ -22,6 +26,7 @@ export type ChatModel = {
   name: string
   group: string
   levels: string[]
+  recommended?: { levels: string[]; level: string }
 }
 export type NewModelDraft = Pick<Selection, "model" | "mediaModels"> & {
   depths?: Record<string, Thinking>
@@ -83,6 +88,18 @@ type Capability = {
 const entries: Record<string, Capability> = catalog.models
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v)
+
+export const thinkingEfforts: ReadonlySet<string> = new Set(["minimal", "low", "medium", "high", "xhigh", "max"])
+
+// 推荐档位和原生档位分开；目录撤下某个选项不代表旧计划必须改档。
+function recommended(value: unknown) {
+  if (!isRecord(value)) return
+  const { supported_efforts: levels, default_effort: level } = value
+  if (!Array.isArray(levels) || !levels.every(v => thinkingEfforts.has(v)) || new Set(levels).size !== levels.length ||
+      typeof level !== "string" || (level !== "none" && !levels.includes(level))) return
+  return { levels, level }
+}
+
 export function modelState(s: Record<string, unknown>): ModelState {
   const revision = s.configurationRevision ?? 0
   if (
@@ -120,21 +137,31 @@ export function modelState(s: Record<string, unknown>): ModelState {
         : undefined,
   }
 }
+// 选择器和设备模型管理共用客户端的资源归属规则，不能把本机或分享模型标成团队计费项。
+export function modelCategory(item: Record<string, unknown>, user: string): "team" | "mine" | "shared" {
+  if (item.origin === "local") return "mine"
+  if (item.origin === "builtin" || item.ownership_type === "system") return "team"
+  if (item.ownership_type === "user") return user && isRecord(item.user) && item.user.id === user ? "mine" : "shared"
+  return item.scope === "mine" || item.scope === "shared" ? item.scope : "team"
+}
+
 export function catalogModel(
   item: unknown,
   user: string,
-  gatewayHost?: string
+  gatewayHost?: string,
+  purpose: "chat" | "schedule" = "chat"
 ): ChatModel[] {
+  if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim()) return []
+  const kind = item.kind === "" || item.kind == null ? "text" : item.kind
   if (
-    !isRecord(item) ||
-    typeof item.id !== "string" ||
-    !["text", "image", "video"].includes(String(item.kind ?? "text")) ||
-    ((item.kind ?? "text") === "text" &&
+    (kind !== "text" && kind !== "image" && kind !== "video") ||
+    (kind === "text" &&
       (typeof item.protocol !== "string" ||
         !Object.hasOwn(protocols, item.protocol) ||
-        Number(item.context_window_tokens) <= 0))
+        (purpose === "chat" && Number(item.context_window_tokens) <= 0)))
   )
     return []
+  const category = modelCategory(item, user)
   const model = String(item.model ?? item.id),
     suffix = "@" + item.id,
     upstream = model.endsWith(suffix) ? model.slice(0, -suffix.length) : model
@@ -186,25 +213,21 @@ export function catalogModel(
   return [
     {
       id: item.id,
-      kind: item.kind === "image" || item.kind === "video" ? item.kind : "text",
+      kind,
+      ...(item.kind === "image" && { imageConfig: imageConfig(item.image_config) }),
+      ...(item.kind === "video" && { videoConfig: videoConfig(item.video_config) }),
       upstream,
-      ready: item.ready !== false,
+      ready: item.ready === undefined || item.ready === true,
       owner: isRecord(item.user)
         ? String(item.user.name || item.user.email || "")
         : "",
-      rate:
-        typeof item.credit_multiplier === "number"
-          ? item.credit_multiplier
-          : undefined,
+      rate: category === "team" && typeof item.credit_multiplier === "number" &&
+        Number.isFinite(item.credit_multiplier) && item.credit_multiplier >= 0 ? item.credit_multiplier : undefined,
       window: Number(item.context_window_tokens) || 0,
       name: String(item.display_name || item.id),
-      group:
-        item.ownership_type !== "user"
-          ? "系统模型"
-          : isRecord(item.user) && item.user.id === user
-            ? "我的模型"
-            : "分享给我",
+      group: category === "team" ? "系统模型" : category === "mine" ? "我的模型" : "分享给我",
       levels,
+      recommended: item.supports_reasoning === false ? undefined : recommended(item.reasoning),
     },
   ]
 }

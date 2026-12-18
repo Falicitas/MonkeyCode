@@ -28,32 +28,33 @@ export function fileSize(bytes: number) {
   return amount.toLocaleString("zh-CN", { maximumFractionDigits: 2 }) + (mib ? " MiB" : " KiB")
 }
 
-export function BookIcon({ client, book, size = 18 }: { client: AccountKnowledge; book?: Book; size?: number }) {
+export function BookIcon({ client, book, size = 18, menu = false }: { client: AccountKnowledge; book?: Book; size?: number; menu?: boolean }) {
   const fallback = <HugeiconsIcon icon={LibraryIcon} size={size} strokeWidth={1.5} aria-hidden="true" />
   if (!book) return fallback
   const version = bookAvatarVersion(book)
   if (!version) return fallback
   // 目录轮询会替换整条摘要，只有图标版本变更才重新读取。
-  return <BookImage key={version} client={client} id={book.id} version={version}>{fallback}</BookImage>
+  return <BookImage key={version} client={client} id={book.id} version={version} menu={menu}>{fallback}</BookImage>
 }
 
-function BookImage({ client, id, version, children }: { client: AccountKnowledge; id: string; version: string; children: ReactNode }) {
+function BookImage({ client, id, version, menu, children }: { client: AccountKnowledge; id: string; version: string; menu: boolean; children: ReactNode }) {
   const [image, setImage] = useState<{ src: string; discard: () => void }>()
   useEffect(() => {
     const controller = new AbortController()
+    let active = true
     let url: string | undefined
-    client.bookIcon(id, version, controller.signal).then(({ blob, discard }) => {
-      if (controller.signal.aborted) return
-      url = URL.createObjectURL(blob)
-      setImage({ src: url, discard })
+    client.bookIcon(id, version, controller.signal, menu).then(({ blob, discard, src }) => {
+      if (!active) return
+      setImage({ src: src ?? (url = URL.createObjectURL(blob)), discard })
     }).catch(() => {
-      if (!controller.signal.aborted) setImage(undefined)
+      if (active) setImage(undefined)
     })
     return () => {
+      active = false
       controller.abort()
       if (url) URL.revokeObjectURL(url)
     }
-  }, [client, id, version])
+  }, [client, id, version, menu])
   return image ? (
     <img src={image.src} alt="" draggable={false} className="size-full min-h-0 min-w-0 rounded-[inherit] object-contain"
       onError={() => { image.discard(); setImage(undefined) }} />

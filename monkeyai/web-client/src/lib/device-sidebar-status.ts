@@ -6,6 +6,16 @@ export const sidebarLabels = {
 } as const
 export type SidebarStatus = keyof typeof sidebarLabels
 export type ResultNotice = "success" | "error"
+
+// 页头保留真实错误和中断；侧栏则只展示仍需关注的结果。
+export function chatHeaderStatus(status: string | undefined, mark: SidebarStatus | undefined) {
+  if (status === "error") return "error"
+  if (mark === "awaitingApproval" || mark === "awaitingInput") return mark
+  if (status === "running") return "running"
+  if (mark === "error") return "error"
+  if (status === "interrupted") return "interrupted"
+  if (mark === "success") return "success"
+}
 const priority: SidebarStatus[] = ["awaitingApproval", "awaitingInput", "error", "running", "success", "backgroundMixed", "backgroundAgents", "backgroundCommands"]
 
 export function sidebarStatus(s: Pick<Session, "status" | "agentsRunning" | "processesRunning">, request?: Session["pendingInteraction"], result?: ResultNotice): SidebarStatus | undefined {
@@ -18,9 +28,10 @@ export function sidebarStatus(s: Pick<Session, "status" | "agentsRunning" | "pro
   if (s.processesRunning) return "backgroundCommands"
 }
 
-export function rollupStatuses(statuses: Iterable<SidebarStatus | undefined>) {
+export function rollupStatuses(statuses: Iterable<SidebarStatus | undefined>,
+  describe = (key: SidebarStatus, count: number) => count + " 个" + sidebarLabels[key], separator = "、") {
   const counts = new Map<SidebarStatus, number>()
   for (const status of statuses) if (status) counts.set(status, (counts.get(status) ?? 0) + 1)
   const status = priority.find(key => counts.has(key))
-  if (status) return { status, count: counts.get(status)!, summary: priority.filter(key => counts.has(key)).map(key => counts.get(key) + " 个" + sidebarLabels[key]).join("、") }
+  if (status) return { status, count: counts.get(status)!, summary: priority.filter(key => counts.has(key)).map(key => describe(key, counts.get(key)!)).join(separator) }
 }

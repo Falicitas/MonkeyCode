@@ -1,0 +1,210 @@
+/*
+ * [INPUT]: 依赖连接器详情与凭证弹窗的局部类名、Toolbar 控件和共享主题变量。
+ * [OUTPUT]: 详情弹窗、工具搜索、请求头表格与连接器表单的控件样式。
+ * [POS]: 连接器详情与凭证弹窗的局部样式；不改动其他资源弹窗。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 guidelines.md
+ */
+.connector-access-dialog[data-slot="dialog-content"] {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 680px;
+  max-width: calc(100vw - 32px);
+  max-height: min(680px, calc(100dvh - 32px));
+  overflow: hidden;
+  padding: 0;
+}
+.connector-access-dialog.connector-credential-dialog { width: 576px; }
+.connector-access-dialog:has(.connector-tools-search) { height: 680px; }
+.connector-access-header { flex-shrink: 0; min-width: 0; padding: 24px 56px 20px 24px; }
+.connector-access-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.connector-access-heading [data-slot="dialog-title"] {
+  overflow-wrap: anywhere;
+  font-size: var(--text-lg, 1.125rem);
+  line-height: 1.4;
+}
+.connector-access-icon {
+  display: flex;
+  flex: 0 0 40px;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--settings-group, var(--muted));
+  color: var(--muted-foreground);
+}
+.connector-access-icon > [data-slot="avatar"] {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: transparent;
+}
+.connector-access-icon > [data-slot="avatar"]::after { display: none; }
+.connector-access-icon [data-slot="avatar-fallback"] { background: transparent; color: var(--muted-foreground); }
+.connector-access-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 24px 24px;
+}
+.connector-access-body > * { flex-shrink: 0; }
+.connector-access-description {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm, 0.875rem);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.connector-access-tools { min-width: 0; }
+.connector-tools-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--settings-divider, var(--border));
+}
+.connector-tools-toolbar h3 {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: var(--font-weight-medium, 500);
+}
+.connector-tools-toolbar h3 > span {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs, 0.75rem);
+  font-weight: var(--font-weight-normal, 400);
+  font-variant-numeric: tabular-nums;
+}
+.connector-tools-search {
+  width: 224px;
+  max-width: 100%;
+  height: 32px;
+  border-color: transparent;
+  background: var(--settings-group, var(--muted));
+  box-shadow: none;
+}
+.connector-tools-search input { font-size: var(--text-xs, 0.75rem); }
+.connector-tools-list > .tool-catalog-item {
+  border-bottom: 1px solid var(--settings-divider, var(--border));
+}
+.connector-tools-list > .tool-catalog-item:last-child { border-bottom: 0; }
+.connector-tools-list .tool-catalog-item summary {
+  padding-inline: 10px;
+  border-radius: 8px;
+}
+.connector-tools-list .tool-catalog-item summary:hover { background: var(--settings-group, var(--muted)); }
+.connector-tools-list .tool-catalog-body { padding: 0 10px 16px; }
+.connector-tools-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 140px;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm, 0.875rem);
+  text-align: center;
+}
+.connector-access-footer {
+  flex-shrink: 0;
+  padding: 16px 24px;
+  border-top: 1px solid var(--settings-divider, var(--border));
+}
+.connector-access-dialog button:not(:disabled):not([aria-disabled="true"]) { cursor: pointer; }
+
+/* 请求头表头和每行共用列宽；按弹窗内实际可用空间决定是否堆叠。 */
+.connector-headers { container: connector-headers / inline-size; }
+.connector-header-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 2rem;
+  align-items: start;
+  gap: 8px;
+}
+@container connector-headers (max-width: 350px) {
+  .connector-header-row[aria-hidden] { display: none; }
+  .connector-header-row { grid-template-columns: minmax(0, 1fr) 2rem; }
+  .connector-header-row > [data-slot="field"]:nth-child(2) { grid-column: 1 / -1; }
+  .connector-header-row > button { grid-area: 1 / 2; align-self: end; }
+  .connector-header-row [data-slot="field-label"] {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    clip: auto;
+    font-size: 12px;
+    font-weight: var(--font-weight-normal);
+    color: var(--muted-foreground);
+  }
+}
+
+/* 编辑器和凭证弹窗由 Portal 挂载，不通过全局设置状态覆盖其他弹窗。 */
+:is(.connector-editor-dialog, .connector-access-dialog)[data-workspace-settings]
+  :is(button[data-variant="outline"], button[data-variant="secondary"], [data-slot="select-trigger"]):not([aria-invalid="true"]) {
+  border-color: transparent;
+  background: var(--settings-control);
+  box-shadow: none;
+}
+:is(.connector-editor-dialog, .connector-access-dialog)[data-workspace-settings]
+  :is(button[data-variant="outline"], button[data-variant="secondary"], [data-slot="select-trigger"]):enabled:is(:hover, [data-popup-open]) {
+  background: var(--settings-control-hover);
+}
+:is(.connector-editor-dialog, .connector-access-dialog)[data-workspace-settings]
+  :is(button[data-variant], [data-slot="select-trigger"]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: var(--emboss-focus-offset, 2px);
+  box-shadow: none;
+}
+:root[data-theme] :is(.connector-editor-dialog, .connector-access-dialog)
+  :is([data-slot="input"], [data-slot="textarea"], [data-slot="input-group"]):not([aria-invalid="true"]):not(:has([aria-invalid="true"])) {
+  border-color: var(--border);
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme] :is(.connector-editor-dialog, .connector-access-dialog)
+  :is([data-slot="input"], [data-slot="textarea"], [data-slot="input-group"]):focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: var(--emboss-focus-offset, 2px);
+}
+:root[data-theme="century-blue"] .connector-editor-dialog:has(form) {
+  --border: oklch(0.89 0.006 250);
+  outline-color: var(--border);
+}
+:root[data-theme="century-blue"] .connector-editor-dialog[data-workspace-settings]
+  :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):not([aria-invalid="true"]) {
+  border-color: var(--border);
+  background: oklch(0.967 0.004 250);
+}
+:root[data-theme="century-blue"] .connector-editor-dialog[data-workspace-settings]
+  :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):not([aria-invalid="true"]):is(:focus-visible, [aria-expanded="true"]) {
+  border-color: oklch(0.73 0.024 250);
+  outline: none;
+}
+.connector-auth-menu [data-slot="select-item"] { padding-inline-start: 10px; }
+:is(.connector-auth-menu, .connector-actions-menu) {
+  --menu-highlight: color-mix(in oklab, var(--foreground) 10%, var(--popover));
+}
+:is(.connector-auth-menu, .connector-actions-menu)
+  :is([data-slot="select-item"], [role="menuitem"]):not([data-variant="destructive"]):not([data-disabled]):is(:hover, :focus, [data-highlighted]) {
+  background: var(--menu-highlight);
+}
+.connector-auth-menu [data-slot="select-item"][data-selected]:not(:hover):not([data-highlighted]):not([data-disabled]) {
+  background: color-mix(in oklab, var(--foreground) 7%, var(--popover));
+}
+
+@media (max-width: 480px) {
+  .connector-access-header { padding: 20px 48px 16px 20px; }
+  .connector-access-body { padding: 0 20px 20px; }
+  .connector-tools-search { flex: 1 1 100%; order: 3; }
+}

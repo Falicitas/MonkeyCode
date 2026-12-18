@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog"
 import { ConnectorFieldError, ConnectorRefreshRequired, WorkspaceAuthError } from "@/lib/workspace-connectors"
 import { title } from "@/lib/workspace-experts"
-import type { Rule, RuleClient, RuleDetail } from "@/lib/workspace-rules"
+import { hasRuleContent, type Rule, type RuleClient, type RuleDetail } from "@/lib/workspace-rules"
 import { LoadState, useExpertRead } from "./expert-preview"
 import { ReviewTicket } from "./connector-sharing-dialog"
 
@@ -42,14 +42,23 @@ export function RuleEditor(props: Props) {
           if (!open) onClose()
         }}
       >
-        <DialogContent data-workspace-settings="" closeLabel="关闭" className="flex min-w-0 flex-col sm:max-w-xl">
-          <DialogHeader className="pe-8">
+        <DialogContent
+          data-workspace-settings=""
+          closeLabel="关闭"
+          className="flex w-[calc(100%-4rem)] min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
+        >
+          <DialogHeader className="px-6 pb-4 pt-6 pe-12">
             <DialogTitle className="[overflow-wrap:anywhere]">{title(item)}</DialogTitle>
             <DialogDescription className="sr-only">规则内容</DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 overflow-auto overscroll-contain whitespace-pre-wrap text-sm leading-relaxed select-text [overflow-wrap:anywhere]">
+          <div className="min-h-0 overflow-auto overscroll-contain whitespace-pre-wrap px-6 pb-5 pt-1 text-sm leading-relaxed select-text [overflow-wrap:anywhere]">
             {item.content}
           </div>
+          <DialogFooter className="shrink-0 border-t px-6 py-4">
+            <Button type="button" variant="outline" onClick={() => onClose()}>
+              关闭
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     )
@@ -95,10 +104,10 @@ function Form({ client, removing, approval, before, onClose, onAuth, onSuccess }
   )
   async function save() {
     if (flight.current || issues.unknown) return
-    if (!removing && (!name.trim() || !content.trim())) {
+    if (!removing && (!name.trim() || !hasRuleContent(content))) {
       setIssues({
         name: name.trim() ? undefined : "请填写名称。",
-        content: content.trim() ? undefined : "请填写规则内容。",
+        content: hasRuleContent(content) ? undefined : "请填写规则内容。",
       })
       ;(name.trim() ? body : input).current?.focus()
       return
@@ -152,27 +161,37 @@ function Form({ client, removing, approval, before, onClose, onAuth, onSuccess }
       open
       onOpenChange={(open, details) => {
         if (open) return
-        if (flight.current || details.reason === "outside-press") details.cancel()
+        if (flight.current) details.cancel()
         else close()
       }}
     >
       <DialogContent
         data-workspace-settings=""
-        className="flex min-w-0 flex-col gap-5 overflow-hidden sm:max-w-xl"
+        className="flex min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
         closeLabel="关闭"
         initialFocus={removing ? cancel : input}
         showCloseButton={!busy}
       >
-        <DialogHeader className="pe-8">
+        <DialogHeader className="shrink-0 px-6 pb-4 pt-6 pe-12">
           <DialogTitle className="[overflow-wrap:anywhere]">
             {removing ? "删除“" + before?.publishedName + "”？" : before ? "编辑规则" : "新建规则"}
           </DialogTitle>
           <DialogDescription className={removing ? undefined : "sr-only"}>
             {removing ? "删除后，使用或接收共享的用户将无法继续使用。" : "填写规则名称和内容。"}
           </DialogDescription>
+          {!removing && approval && <p className="text-xs text-muted-foreground">保存后需要管理员审核。</p>}
         </DialogHeader>
         {!removing && (
-          <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1">
+          <form
+            id={id}
+            noValidate
+            className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-6 pb-5 pt-1"
+            onSubmit={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              void save()
+            }}
+          >
             {before?.approval && (
               <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
                 <p>
@@ -183,7 +202,7 @@ function Form({ client, removing, approval, before, onClose, onAuth, onSuccess }
               </div>
             )}
             <Field data-invalid={!!issues.name || undefined}>
-              <FieldLabel htmlFor={id + "name"}>名称 *</FieldLabel>
+              <FieldLabel htmlFor={id + "name"}>名称<span aria-hidden="true">*</span></FieldLabel>
               <Input
                 id={id + "name"}
                 ref={input}
@@ -201,7 +220,7 @@ function Form({ client, removing, approval, before, onClose, onAuth, onSuccess }
               {issues.name && <FieldError id={id + "name-err"}>{issues.name}</FieldError>}
             </Field>
             <Field data-invalid={!!issues.content || undefined}>
-              <FieldLabel htmlFor={id + "content"}>规则内容 *</FieldLabel>
+              <FieldLabel htmlFor={id + "content"}>规则内容<span aria-hidden="true">*</span></FieldLabel>
               <Textarea
                 id={id + "content"}
                 ref={body}
@@ -220,25 +239,26 @@ function Form({ client, removing, approval, before, onClose, onAuth, onSuccess }
               />
               {issues.content && <FieldError id={id + "content-err"}>{issues.content}</FieldError>}
             </Field>
-            {approval && <p className="text-xs text-muted-foreground">保存后需要管理员审核。</p>}
-          </div>
+          </form>
         )}
         {issues.message && (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="px-6 pb-4 text-sm text-destructive [overflow-wrap:anywhere]">
             {issues.message}
           </p>
         )}
-        <DialogFooter>
-          <Button ref={cancel} variant="outline" disabled={busy} onClick={close}>
+        <DialogFooter className="shrink-0 border-t px-6 py-4">
+          <Button type="button" ref={cancel} variant="outline" disabled={busy} onClick={close}>
             {issues.unknown ? "关闭并刷新" : "取消"}
           </Button>
           <Button
             loading={busy}
             variant={removing ? "destructive" : "default"}
             disabled={busy || issues.unknown || !!(removing && !before?.etag)}
-            onClick={() => void save()}
+            type={removing ? "button" : "submit"}
+            form={removing ? undefined : id}
+            onClick={removing ? () => void save() : undefined}
           >
-            {removing ? "删除" : "保存"}
+            {removing ? (busy ? "删除中…" : "删除") : (busy ? "保存中…" : "保存")}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -2,6 +2,8 @@ import { rememberBalance } from "./workspace-balance.ts"
 import { rememberDeviceDirectory } from "./workspace-devices.ts"
 import { clearSkillFirstPages } from "./skill-first-pages.ts"
 import { clearResourceFirstPages } from "./resource-first-pages.ts"
+import { clearKnowledgePreviews } from "./knowledge-previews.ts"
+import { clearDeviceConfigCache } from "./device-config-cache.ts"
 
 export const WEB_CLIENT_ID = "monkeyai-web"
 export const CALLBACK_PATH = "/client/oauth/callback"
@@ -25,9 +27,12 @@ export type DeviceTarget = {
   name: string
   sessionId?: string
   projectId?: string
+  scheduleSearch?: string
+  scheduleFrom?: string
+  scheduleReceipt?: string
 }
 export function validMachineId(id: string) {
-  return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+  return typeof id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
 }
 type Pending = {
   cloud?: boolean
@@ -45,8 +50,10 @@ let renewal: Renewal | undefined
 
 export function clearDeviceGrant() {
   renewal = undefined
+  clearDeviceConfigCache()
   clearSkillFirstPages()
   clearResourceFirstPages()
+  clearKnowledgePreviews()
   rememberBalance(null)
   rememberDeviceDirectory(null)
   try {
@@ -72,8 +79,10 @@ export function saveDeviceGrant(user: string, grant: DeviceGrant) {
   const refresh = issued.get(grant)
   issued.delete(grant)
   renewal = undefined
+  if (!canReadSessions || !canControlSessions || !canManageResources) clearDeviceConfigCache()
   clearSkillFirstPages()
   clearResourceFirstPages()
+  clearKnowledgePreviews()
   try {
     sessionStorage.removeItem(CREDIT_HISTORY_CACHE_KEY)
     // 复制标签页会克隆 sessionStorage。跨页只共享随机占位符，不共享凭据。
@@ -234,7 +243,8 @@ function base64url(bytes: Uint8Array) {
 export async function beginDeviceAuthorization(
   user: string,
   target?: DeviceTarget,
-  cloud = false
+  cloud = false,
+  signal?: AbortSignal
 ) {
   if (target && !validMachineId(target.machineId))
     throw new Error("设备地址无效。")
@@ -252,6 +262,7 @@ export async function beginDeviceAuthorization(
     target,
     cloud,
   }
+  signal?.throwIfAborted()
   sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending))
   const query = new URLSearchParams({
     client_id: WEB_CLIENT_ID,
@@ -361,15 +372,12 @@ export async function completeDeviceAuthorization(
   query: URLSearchParams
 ): Promise<DeviceGrant & { target?: DeviceTarget; cloud?: boolean }> {
   const raw = sessionStorage.getItem(PENDING_KEY)
-  sessionStorage.removeItem(PENDING_KEY)
   const pending: Pending | null = raw ? JSON.parse(raw) : null
-  if (
-    !pending ||
-    pending.user !== user ||
-    query.getAll("state").length !== 1 ||
-    query.get("state") !== pending.state ||
-    Date.now() - pending.created > MAX_AGE
-  ) {
+  // 后退后可能已从另一台设备重新发起授权。旧回调不能消费新请求的单次状态。
+  if (!pending || !pending.state || query.getAll("state").length !== 1 || query.get("state") !== pending.state)
+    throw new Error("授权请求已失效或账号已切换，请重新授权。")
+  sessionStorage.removeItem(PENDING_KEY)
+  if (pending.user !== user || !Number.isFinite(pending.created) || Date.now() - pending.created > MAX_AGE) {
     throw new Error("授权请求已失效或账号已切换，请重新授权。")
   }
   if (

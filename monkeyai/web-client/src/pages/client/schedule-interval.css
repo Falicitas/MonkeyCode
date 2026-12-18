@@ -1,0 +1,61 @@
+.schedule-timing {
+  min-width: 0;
+  container: schedule-timing / inline-size;
+}
+
+/* 重复和间隔是一组。窄栏把标签放到值上方，时刻和有效期仍按 Tab 顺序排列。 */
+.schedule-interval {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 8px;
+  align-items: center;
+}
+.schedule-interval > [data-slot="select-trigger"] {
+  width: 100%;
+  height: 100%;
+}
+.schedule-cadence {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 40px;
+  padding-inline: 10px 4px;
+}
+.schedule-cadence [data-slot="select-trigger"]:hover [data-slot="select-value"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.schedule-interval > label { min-width: 0; }
+/* 无容器查询时，窄屏按原有键盘顺序逐行放置，避免时间和单位挤出弹窗。 */
+@supports not (container-type: inline-size) {
+  @media (max-width: 560px) {
+    .schedule-interval { grid-template-columns: minmax(0, 1fr); }
+    .schedule-cadence { flex-wrap: wrap; }
+    .schedule-cadence [data-slot="select-trigger"] { flex-basis: 6rem; }
+  }
+}
+@container schedule-timing (max-width: 479px) {
+  .schedule-interval > :is([role="group"], div:not(.schedule-cadence), label) { grid-column: 1 / -1; }
+  .schedule-interval > [data-slot="select-trigger"], .schedule-cadence {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    padding: 4px 6px;
+    gap: 2px 4px;
+  }
+  .schedule-cadence { grid-template-columns: auto minmax(0, 1fr); }
+  .schedule-interval > [data-slot="select-trigger"] > span:first-child, .schedule-cadence > label {
+    grid-column: 1 / -1;
+    max-width: 100%;
+  }
+  .schedule-interval [data-slot="select-value"] > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .schedule-cadence input { width: 5ch; padding-inline: 1px; }
+  .schedule-cadence [data-slot="select-trigger"] { width: 100%; height: auto; min-height: 32px; padding: 2px; }
+}
+@container schedule-timing (min-width: 760px) {
+  .schedule-interval { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1.55fr); }
+}
