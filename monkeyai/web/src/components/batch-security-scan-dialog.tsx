@@ -1,7 +1,6 @@
+import { LoaderCircleIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { LoaderCircle } from "lucide-react"
-import { HugeiconsIcon } from "@hugeicons/react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -165,18 +164,9 @@ export function BatchSecurityScanDialog({
                       )}
                     >
                       {view ? (
-                        <HugeiconsIcon
-                          icon={view.icon}
-                          className="size-4"
-                          strokeWidth={1.5}
-                          aria-hidden="true"
-                        />
+                        <view.icon className="size-4" strokeWidth={1.5} aria-hidden="true" />
                       ) : active ? (
-                        <LoaderCircle
-                          className="size-4 motion-safe:animate-spin"
-                          strokeWidth={1.5}
-                          aria-hidden="true"
-                        />
+                        <LoaderCircleIcon strokeWidth={1.5} aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
                       ) : null}
                       {title}
                     </span>

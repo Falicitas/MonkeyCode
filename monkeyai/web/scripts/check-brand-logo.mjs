@@ -191,7 +191,7 @@ try {
       const preview = () => page.getByRole("img", { name: "Logo", exact: true })
       const card = () =>
         page
-          .locator('[data-slot="card"]')
+          .locator('[data-slot="settings-group"]')
           .filter({ has: page.locator("#team-name") })
       const save = () =>
         card().getByRole("button", { name: "保存", exact: true }).click()
@@ -206,7 +206,7 @@ try {
       async function sidebar(url, name) {
         if (width < 768)
           await page
-            .getByRole("button", { name: "Toggle Sidebar", exact: true })
+            .locator('[data-slot="sidebar-trigger"]')
             .click()
         const header = page.locator('[data-slot="sidebar-header"]')
         await header.locator("img").waitFor()
@@ -371,11 +371,19 @@ try {
           document.querySelector("#brand-logo-file").disabled
       )
       await card()
-        .getByText("当前无法编辑自定义品牌。", {
+        .getByText("导入有效的授权文件后，即可自定义品牌信息。", {
           exact: true,
         })
         .waitFor()
       await expectLogo("")
+      const importButton = card().getByRole("button", { name: "导入授权", exact: true })
+      await importButton.click()
+      const importDialog = page.getByRole("dialog", { name: "导入授权文件" })
+      await importDialog.waitFor()
+      assert.equal(await importDialog.locator('input[type="file"]').count(), 1)
+      await page.keyboard.press("Escape")
+      await importDialog.waitFor({ state: "hidden" })
+      await importButton.and(page.locator(":focus")).waitFor()
       assert.equal(writes.length, beforeRevocation, "撤销品牌能力不应改写配置")
       assert.equal(await page.locator("#tool-name").inputValue(), "最终产品")
       brandLicensed = true

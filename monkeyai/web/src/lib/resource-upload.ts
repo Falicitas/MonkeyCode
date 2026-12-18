@@ -156,7 +156,7 @@ export async function uploadArchives(
   return { ...upload, chunks }
 }
 
-function singleZip(files: UploadFile[]) {
+export function singleZip(files: UploadFile[]) {
   return files.length === 1 && /\.zip$/i.test(files[0].name)
 }
 
@@ -169,11 +169,12 @@ export function clientChunksComplete(upload: ResourceUpload) {
   return upload.purpose === "client" && upload.chunks.length === Math.ceil(upload.total_size / upload.chunk_size)
 }
 
-export async function createUpload(files: File[], signal: AbortSignal): Promise<ResourceUpload> {
+export async function createUpload(files: File[], signal: AbortSignal, clientOnly = false): Promise<ResourceUpload> {
   validateSelection(files)
   const detected = singleZip(files) && await (await import("./package-kind.ts")).isClientPackage(files[0], signal)
   // 超大中央目录不在浏览器内展开；按可用上传通道暂存，最终仍由服务端检查清单。
-  const client = detected ?? (files[0].size > maxPackage)
+  if (clientOnly && detected === false) throw new LocalizedError("distributionUi.clientOnly", "请选择一个客户端 ZIP 包。")
+  const client = detected ?? (clientOnly || files[0].size > maxPackage)
   if (!client) validateArchives(files)
   return api<ResourceUpload>(uploadBase, { method: "POST", signal, body: JSON.stringify({ purpose: client ? "client" : "resources", files: files.map(({ name, size }) => ({ name, size })) }) })
 }

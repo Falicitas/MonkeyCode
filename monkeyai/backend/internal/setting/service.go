@@ -16,7 +16,21 @@ import (
 
 var Keys = []string{"branding", "authentication", "email", "billing", "session_reporting", "proxies", "mcp", "model_network", memberpolicy.Key}
 
-var defaultSessionReporting = json.RawMessage(`{"enabled":true,"level":"stats"}`)
+const defaultReporting = `{"enabled":true,"level":"stats","facts_version":2}`
+
+// 老版本即使配置了 full 也只下发 stats，不能把历史值视为正文采集授权。
+func reportingPolicy(value json.RawMessage) (json.RawMessage, error) {
+	var p map[string]json.RawMessage
+	if err := json.Unmarshal(value, &p); err != nil {
+		return nil, err
+	}
+	enabled := string(p["enabled"]) == "true"
+	level := "stats"
+	if enabled && string(p["confirm_full"]) == "true" && rawString(p["level"]) == "full" {
+		level = "full"
+	}
+	return json.Marshal(map[string]any{"enabled": enabled, "level": level, "facts_version": 2})
+}
 
 const emptyNetworkPolicy = `{"blocked_cidrs":[]}`
 
@@ -54,6 +68,14 @@ func (s *Service) Get(ctx context.Context, key string) (Record, error) {
 		return Record{}, ErrUnknownKey
 	}
 	record, err := s.store.Get(ctx, key)
+	if key == "session_reporting" {
+		if errors.Is(err, ErrNotFound) {
+			return Record{Key: key, Value: json.RawMessage(defaultReporting), SchemaVersion: 1}, nil
+		}
+		if err == nil {
+			record.Value, err = reportingPolicy(record.Value)
+		}
+	}
 	if errors.Is(err, ErrNotFound) {
 		switch key {
 		case "model_network":
@@ -77,8 +99,6 @@ func (s *Service) GetValue(ctx context.Context, key string) (json.RawMessage, er
 			return json.RawMessage(`{}`), nil
 		case "mcp":
 			return json.RawMessage(emptyNetworkPolicy), nil
-		case "session_reporting":
-			return append(json.RawMessage(nil), defaultSessionReporting...), nil
 		}
 	}
 	return record.Value, err
@@ -233,6 +253,12 @@ func (s *Service) AdminList(ctx context.Context) ([]Record, error) {
 		return nil, err
 	}
 	for index := range records {
+		if records[index].Key == "session_reporting" {
+			records[index].Value, err = reportingPolicy(records[index].Value)
+			if err != nil {
+				return nil, err
+			}
+		}
 		records[index], err = s.adminRecord(ctx, records[index])
 		if err != nil {
 			return nil, err
@@ -248,10 +274,16 @@ func (s *Service) AgentConfig(ctx context.Context) (Config, error) {
 	}
 
 	config := Config{Settings: make(map[string]json.RawMessage)}
-	seenSessionReporting := false
+	config.Settings["session_reporting"] = json.RawMessage(defaultReporting)
 	for _, record := range records {
 		if record.Key == "branding" || record.Key == "proxies" || record.Key == "mcp" || record.Key == "model_network" {
 			continue
+		}
+		if record.Key == "session_reporting" {
+			record.Value, err = reportingPolicy(record.Value)
+			if err != nil {
+				return Config{}, err
+			}
 		}
 		value, err := redact(record.Key, record.Value, true)
 		if err != nil {
@@ -273,29 +305,10 @@ func (s *Service) AgentConfig(ctx context.Context) (Config, error) {
 				return Config{}, fmt.Errorf("编码计费设置: %w", err)
 			}
 		}
-		if record.Key == "session_reporting" {
-			var setting struct {
-				Enabled bool `json:"enabled"`
-			}
-			if err := json.Unmarshal(value, &setting); err != nil {
-				return Config{}, fmt.Errorf("读取会话上报设置: %w", err)
-			}
-			value, err = json.Marshal(struct {
-				Enabled bool   `json:"enabled"`
-				Level   string `json:"level"`
-			}{setting.Enabled, "stats"})
-			if err != nil {
-				return Config{}, err
-			}
-			seenSessionReporting = true
-		}
 		config.Settings[record.Key] = value
 		if record.UpdatedAt.After(config.UpdatedAt) {
 			config.UpdatedAt = record.UpdatedAt
 		}
-	}
-	if !seenSessionReporting {
-		config.Settings["session_reporting"] = append(json.RawMessage(nil), defaultSessionReporting...)
 	}
 	branding, err := s.brandingValue(ctx)
 	if err != nil {
@@ -399,13 +412,15 @@ func validate(key string, value map[string]json.RawMessage) error {
 	case "proxies":
 		return validateProxies(value["proxies"])
 	case "session_reporting":
-		enabled, ok := value["enabled"]
-		if !ok || (string(enabled) != "true" && string(enabled) != "false") {
+		enabled, level := string(value["enabled"]), rawString(value["level"])
+		if enabled != "true" && enabled != "false" {
 			return errors.New("session_reporting.enabled 必须为布尔值")
 		}
-		level := rawString(value["level"])
 		if level != "stats" && level != "full" {
 			return errors.New("session_reporting.level 必须为 stats 或 full")
+		}
+		if enabled == "true" && level == "full" && string(value["confirm_full"]) != "true" {
+			return errors.New("启用完整上报须明确确认采集会话标题和输入正文")
 		}
 	case "authentication":
 		for _, key := range []string{"password_enabled", "email_code_enabled", "email_code_auto_registration_enabled"} {

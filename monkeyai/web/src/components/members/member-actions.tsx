@@ -1,15 +1,14 @@
 import { useState } from "react"
 import {
-  Delete02Icon,
-  MoreHorizontalIcon,
+  EllipsisIcon,
+  EyeIcon,
+  KeyRoundIcon,
   PowerIcon,
   PowerOffIcon,
-  ResetPasswordIcon,
+  Trash2Icon,
   UserRoundCogIcon,
   UserRoundIcon,
-  ViewIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -85,26 +84,19 @@ export function MemberActions({
           />
         }
       >
-        <HugeiconsIcon
-          icon={MoreHorizontalIcon}
-          className={treeActionsVisible !== undefined ? "size-4" : undefined}
-          strokeWidth={2}
-        />
+        <EllipsisIcon className={treeActionsVisible !== undefined ? "size-4" : undefined} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">
         <DropdownMenuGroup>
           <DropdownMenuItem onClick={() => onViewDetails(user.id)}>
-            <HugeiconsIcon icon={ViewIcon} strokeWidth={2} />
+            <EyeIcon />
             {t("pages.membersAndGroups.viewDetails")}
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={isCurrentUser}
             onClick={() => onToggleStatus(user)}
           >
-            <HugeiconsIcon
-              icon={user.status === "disabled" ? PowerIcon : PowerOffIcon}
-              strokeWidth={2}
-            />
+            {user.status === "disabled" ? <PowerIcon /> : <PowerOffIcon />}
             {t(
               user.status === "disabled"
                 ? "pages.membersAndGroups.enableMember"
@@ -112,17 +104,14 @@ export function MemberActions({
             )}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => onResetPassword(user)}>
-            <HugeiconsIcon icon={ResetPasswordIcon} strokeWidth={2} />
+            <KeyRoundIcon />
             {t("pages.membersAndGroups.resetPassword")}
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={isCurrentUser}
             onClick={() => onToggleRole(user)}
           >
-            <HugeiconsIcon
-              icon={user.role === "admin" ? UserRoundIcon : UserRoundCogIcon}
-              strokeWidth={2}
-            />
+            {user.role === "admin" ? <UserRoundIcon /> : <UserRoundCogIcon />}
             {t(
               user.role === "admin"
                 ? "pages.membersAndGroups.removeAdministrator"
@@ -134,7 +123,7 @@ export function MemberActions({
             disabled={isCurrentUser}
             onClick={() => onDelete(user)}
           >
-            <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
+            <Trash2Icon />
             {t("pages.membersAndGroups.deleteMember")}
           </DropdownMenuItem>
         </DropdownMenuGroup>

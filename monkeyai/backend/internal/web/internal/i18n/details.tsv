@@ -1,4 +1,6 @@
 API Key 无效	The API key is invalid.
+目录尚未配置	The directory has not been configured.
+运行环境不能申请此权限	The runtime cannot request this permission.
 BAIZHIYUN_APP_ID 必须为整数	BAIZHIYUN_APP_ID must be an integer.
 CA 证书不在有效期内	The CA certificate is outside its validity period.
 CA 证书不能为空	A CA certificate is required.

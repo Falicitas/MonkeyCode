@@ -111,7 +111,6 @@ export function EnvironmentCapacityPage() {
       >
         <DialogContent
           className="max-h-[85dvh] w-[calc(100vw_-_2rem)] overflow-y-auto sm:max-w-xl"
-          closeLabel={t("environmentAdmin.close")}
         >
           <DialogHeader>
             <DialogTitle>{t("environmentAdmin.configureCapacity")}</DialogTitle>

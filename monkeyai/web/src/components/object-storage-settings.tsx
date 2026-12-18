@@ -1,9 +1,14 @@
+import {
+  DialogFormBody,
+  FieldDisclosure,
+  ValidatedControl,
+} from "@/components/form-dialog"
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { api, ApiError } from "@/lib/api"
 import { useAppToast } from "@/components/animated-toast-provider"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import { SettingsActionRow } from "@/components/settings-group"
 import {
   Dialog,
   DialogContent,
@@ -12,21 +17,8 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog"
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-
 const endpoint = "/api/admin/v1/settings/object-storage"
 const names = {
   endpoint: "endpoint",
@@ -46,17 +38,17 @@ type Settings = {
   has_secret: boolean
 }
 export function ObjectStorageSettings({
-  refreshKey,
   onChanged,
+  disabled,
 }: {
-  refreshKey: number
   onChanged: () => void
+  disabled: boolean
 }) {
   const { t } = useTranslation()
   const { showToast } = useAppToast()
   const [saved, setSaved] = useState<Settings | null>(null),
     [editing, setEditing] = useState<Settings | null>(null),
-    [draft, setDraft] = useState<Destination>({ kind: "instance" }),
+    [draft, setDraft] = useState<Destination>({ kind: "oss" }),
     [secret, setSecret] = useState(""),
     [busy, setBusy] = useState<"save" | "test" | null>(null),
     [error, setError] = useState("")
@@ -66,7 +58,10 @@ export function ObjectStorageSettings({
       return api<Settings>(endpoint, { signal }).then((v) => {
         if (!v.destination || !["oss", "instance"].includes(v.destination.kind))
           throw new Error(t("distributionUi.loadFailed"))
-        if (!signal?.aborted) setSaved(v)
+        if (!signal?.aborted) {
+          setSaved(v)
+          setError("")
+        }
         return v
       })
     },
@@ -77,12 +72,12 @@ export function ObjectStorageSettings({
     if (window.location.hash === "#object-storage")
       document
         .getElementById("object-storage")
-        ?.scrollIntoView({ block: "start" })
+        ?.scrollIntoView({ block: "center" })
     void refresh(c.signal).catch((e) => {
       if (!c.signal.aborted) setError(e.message)
     })
     return () => c.abort()
-  }, [refresh, refreshKey])
+  }, [refresh])
   function close() {
     setEditing(null)
     setSecret("")
@@ -102,7 +97,7 @@ export function ObjectStorageSettings({
     }
   }
   async function save() {
-    if (!editing) return
+    if (!editing || busy || !dirty) return
     setBusy("save")
     setError("")
     try {
@@ -111,7 +106,7 @@ export function ObjectStorageSettings({
         body: JSON.stringify({
           revision: editing.revision,
           destination: draft,
-          secret: draft.kind === "oss" ? secret : undefined,
+          secret,
         }),
       })
       close()
@@ -121,7 +116,9 @@ export function ObjectStorageSettings({
     } catch (e) {
       if (e instanceof ApiError && e.status === 412) {
         close()
-        await refresh().catch(() => setSaved(null))
+        onChanged()
+        showToast({ status: "error", title: e.message })
+        return
       }
       setError((e as Error).message)
     } finally {
@@ -134,66 +131,74 @@ export function ObjectStorageSettings({
     return (
       <Field className={isUrl ? "sm:col-span-2" : ""}>
         <FieldLabel htmlFor={"oss-" + k}>{label(names[k])}</FieldLabel>
-        <Input
-          id={"oss-" + k}
-          type={isUrl ? "url" : "text"}
-          autoComplete="off"
-          required={k === "endpoint" || k === "bucket" || k === "access_key"}
-          disabled={!!busy}
-          value={draft[k] ?? ""}
-          onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
-        />
-        {hint && <FieldDescription>{label(hint)}</FieldDescription>}
+        <ValidatedControl>
+          <Input
+            id={"oss-" + k}
+            aria-describedby={hint ? "oss-" + k + "-hint" : undefined}
+            type={isUrl ? "url" : "text"}
+            autoComplete="off"
+            required={k === "endpoint" || k === "bucket" || k === "access_key"}
+            disabled={!!busy}
+            value={draft[k] ?? ""}
+            onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+          />
+        </ValidatedControl>
+        {hint && (
+          <FieldDescription id={"oss-" + k + "-hint"}>
+            {label(hint)}
+          </FieldDescription>
+        )}
       </Field>
     )
   }
   return (
-    <section
-      id="object-storage"
-      aria-labelledby="dist-storage-title"
-      className="scroll-mt-16 border-t pt-3"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h3 id="dist-storage-title" className="font-medium">
-            {label("storage")}
-          </h3>
-          <Badge variant="secondary">
-            {saved ? label(saved.destination.kind) : label("loading")}
-          </Badge>
-          {saved?.destination.kind === "oss" && (
-            <span className="min-w-0 break-all text-muted-foreground">
-              {saved.destination.bucket || saved.destination.endpoint}
-            </span>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!saved || !!busy}
-            onClick={() => {
-              if (saved) {
-                setDraft(saved.destination)
-                setSecret("")
-                setError("")
-                setEditing(saved)
-              }
-            }}
-          >
-            {label("configure")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            loading={busy === "test"}
-            disabled={!saved || !!busy}
-            onClick={test}
-          >
-            {label("test")}
-          </Button>
-        </div>
-      </div>
+    <>
+      <SettingsActionRow
+        label={<span id="object-storage">{label("storage")}</span>}
+      >
+        <span className="break-all text-muted-foreground">
+          {!saved
+            ? error
+              ? null
+              : label("loading")
+            : saved.destination.kind === "oss"
+              ? saved.destination.bucket || saved.destination.endpoint
+              : t("pages.otherSettings.email.notConfigured")}
+        </span>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={disabled || !saved || !!busy}
+          onClick={() => {
+            if (saved) {
+              setDraft(
+                saved.destination.kind === "oss"
+                  ? saved.destination
+                  : { kind: "oss" }
+              )
+              setSecret("")
+              setError("")
+              setEditing(saved)
+            }
+          }}
+        >
+          {label("configure")}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={busy === "test"}
+          disabled={
+            disabled ||
+            saved?.destination.kind !== "oss" ||
+            !saved.has_secret ||
+            !!busy
+          }
+          onClick={test}
+        >
+          {label("test")}
+        </Button>
+      </SettingsActionRow>
       {!editing && error && (
         <p role="alert" className="mt-2 text-sm text-destructive">
           {error}
@@ -206,11 +211,10 @@ export function ObjectStorageSettings({
         }}
       >
         <DialogContent
-          closeLabel={t("common.close")}
-          className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl"
+          data-form-layout=""
+          className="sm:max-w-2xl"
         >
           <form
-            className="grid gap-6"
             onSubmit={(e) => {
               e.preventDefault()
               void save()
@@ -220,81 +224,50 @@ export function ObjectStorageSettings({
               <DialogTitle>{label("storage")}</DialogTitle>
               <DialogDescription>{label("storageHint")}</DialogDescription>
             </DialogHeader>
-            <FieldGroup className="grid gap-4 sm:grid-cols-2">
-              <Field className="sm:col-span-2">
-                <FieldLabel htmlFor="oss-kind">{label("provider")}</FieldLabel>
-                <Select
-                  value={draft.kind}
-                  disabled={!!busy}
-                  onValueChange={(v) => {
-                    if (v === "oss" || v === "instance") {
-                      setDraft(
-                        editing?.destination.kind === v
-                          ? editing.destination
-                          : { kind: v }
-                      )
-                      setSecret("")
+            <DialogFormBody className="grid sm:grid-cols-2">
+              {field("endpoint", "addressHint")}
+              {field("bucket")}
+              {field("prefix")}
+              {field("access_key")}
+              <Field>
+                <FieldLabel htmlFor="oss-secret">{label("secret")}</FieldLabel>
+                <ValidatedControl>
+                  <Input
+                    id="oss-secret"
+                    aria-describedby="oss-secret-hint"
+                    type="password"
+                    autoComplete="new-password"
+                    value={secret}
+                    disabled={!!busy}
+                    required={
+                      !editing?.has_secret ||
+                      JSON.stringify(draft) !==
+                        JSON.stringify(editing.destination)
                     }
-                  }}
-                >
-                  <SelectTrigger id="oss-kind" className="w-full">
-                    <SelectValue>{label(draft.kind)}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(["instance", "oss"] as const).map((k) => (
-                      <SelectItem key={k} value={k}>
-                        {label(k)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                    onChange={(e) => setSecret(e.target.value)}
+                  />
+                </ValidatedControl>
+                <FieldDescription id="oss-secret-hint">
+                  {label("secretHint")}
+                </FieldDescription>
               </Field>
-              {draft.kind === "oss" && (
-                <>
-                  {field("endpoint", "addressHint")}
-                  {field("bucket")}
-                  {field("prefix")}
-                  {field("access_key")}
-                  <Field>
-                    <FieldLabel htmlFor="oss-secret">
-                      {label("secret")}
-                    </FieldLabel>
-                    <Input
-                      id="oss-secret"
-                      type="password"
-                      autoComplete="new-password"
-                      value={secret}
-                      disabled={!!busy}
-                      required={
-                        !editing?.has_secret ||
-                        JSON.stringify(draft) !==
-                          JSON.stringify(editing.destination)
-                      }
-                      onChange={(e) => setSecret(e.target.value)}
-                    />
-                    <FieldDescription>{label("secretHint")}</FieldDescription>
-                  </Field>
-                  <details
-                    className="sm:col-span-2"
-                    open={
-                      !!editing?.destination.download_root ||
-                      !!editing?.destination.download_base ||
-                      !!editing?.destination.region
-                    }
-                  >
-                    <summary className="cursor-pointer text-sm font-medium">
-                      {label("advanced")}
-                    </summary>
-                    <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                      {field("region")}
-                      {editing?.destination.download_root
-                        ? field("download_root", "legacyRootHint")
-                        : field("download_base", "downloadBaseHint")}
-                    </div>
-                  </details>
-                </>
-              )}
-            </FieldGroup>
+              <FieldDisclosure
+                title={label("advanced")}
+                className="sm:col-span-2"
+                defaultOpen={
+                  !!editing?.destination.download_root ||
+                  !!editing?.destination.download_base ||
+                  !!editing?.destination.region
+                }
+              >
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {field("region")}
+                  {editing?.destination.download_root
+                    ? field("download_root", "legacyRootHint")
+                    : field("download_base", "downloadBaseHint")}
+                </div>
+              </FieldDisclosure>
+            </DialogFormBody>
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}
@@ -320,6 +293,6 @@ export function ObjectStorageSettings({
           </form>
         </DialogContent>
       </Dialog>
-    </section>
+    </>
   )
 }

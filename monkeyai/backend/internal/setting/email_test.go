@@ -2,9 +2,11 @@ package setting
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +16,55 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 )
+
+type emailDeleteStore struct{ *memoryStore }
+
+func (s emailDeleteStore) DeleteEmail(context.Context, string) error { return s.err }
+
+func TestDeleteEmailDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{context.DeadlineExceeded, http.StatusInternalServerError, "internal_error"},
+		{errLastAdminLogin, http.StatusConflict, "last_admin_login"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			var logs bytes.Buffer
+			svc := NewService(emailDeleteStore{&memoryStore{err: tc.err}})
+			h := web.New(logging.New(&logs, slog.LevelWarn)).Middleware(http.HandlerFunc(svc.deleteEmail))
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/settings/email?key=private-value", nil))
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) || strings.Contains(w.Body.String(), context.DeadlineExceeded.Error()) {
+				t.Fatalf("错误响应异常：%d %s", w.Code, w.Body.String())
+			}
+			if strings.Contains(logs.String(), "private-value") || strings.Count(logs.String(), "http.response.error") != 1 {
+				t.Fatal(logs.String())
+			}
+			dec := json.NewDecoder(&logs)
+			for dec.More() {
+				var row map[string]any
+				if err := dec.Decode(&row); err != nil {
+					t.Fatal(err)
+				}
+				if row["event"] != "http.response.error" {
+					continue
+				}
+				if row["code"] != tc.code || row["request_id"] != w.Header().Get("X-Request-ID") || row["trace_id"] == nil {
+					t.Fatal(row)
+				}
+				if tc.status == 500 && (row["error"] != tc.err.Error() || row["msg"] != "移除发信配置失败") || tc.status == 409 && row["error"] != nil {
+					t.Fatal(row)
+				}
+			}
+		})
+	}
+}
 
 func smtpServer(t *testing.T, reject bool) (emailConfig, <-chan string) {
 	t.Helper()

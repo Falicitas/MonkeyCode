@@ -19,14 +19,13 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { HugeiconsIcon } from "@hugeicons/react"
 import {
-  ChartRingIcon,
-  Clock01Icon,
-  RoboticIcon,
-  Settings05Icon,
-  Wallet01Icon,
-} from "@hugeicons/core-free-icons"
+  BotIcon,
+  ChartPieIcon,
+  ClockIcon,
+  SettingsIcon,
+  WalletIcon,
+} from "lucide-react"
 import { CONSOLE_ROUTES, DEFAULT_CONSOLE_PATH } from "@/lib/routes"
 import { useAuth } from "@/hooks/use-auth"
 import { useLicenseStatus } from "@/hooks/use-license-status"
@@ -46,7 +45,7 @@ export function AppSidebar({
     {
       title: t("sections.statistics"),
       url: CONSOLE_ROUTES.realtimeStatus,
-      icon: <HugeiconsIcon icon={ChartRingIcon} strokeWidth={2} />,
+      icon: <ChartPieIcon />,
       items: [
         {
           title: t("pages.overview.title"),
@@ -60,8 +59,8 @@ export function AppSidebar({
           [
             ["memberAnalysis", CONSOLE_ROUTES.memberAnalysis],
             ["taskAnalysis", CONSOLE_ROUTES.taskAnalysis],
-            ["clientAnalysis", CONSOLE_ROUTES.clientAnalysis],
             ["resourceAnalysis", CONSOLE_ROUTES.resourceAnalysis],
+            ["clientAnalysis", CONSOLE_ROUTES.clientAnalysis],
           ] as const
         ).map(([name, url]) => ({
           title: t(`pages.sessionReporting.${name}.title`),
@@ -72,7 +71,7 @@ export function AppSidebar({
     {
       title: t("sections.usageRecords"),
       url: CONSOLE_ROUTES.taskHistory,
-      icon: <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} />,
+      icon: <ClockIcon />,
       items: [
         {
           title: t("pages.taskHistory.title"),
@@ -88,7 +87,7 @@ export function AppSidebar({
       title: t("sections.aiResources"),
       url: CONSOLE_ROUTES.models,
       disabled: user?.role === "group_admin",
-      icon: <HugeiconsIcon icon={RoboticIcon} strokeWidth={2} />,
+      icon: <BotIcon />,
       items: [
         {
           title: t("pages.models.title"),
@@ -127,7 +126,7 @@ export function AppSidebar({
     {
       title: t("sections.billingManagement"),
       url: CONSOLE_ROUTES.billingSettings,
-      icon: <HugeiconsIcon icon={Wallet01Icon} strokeWidth={2} />,
+      icon: <WalletIcon />,
       items: [
         {
           title: t("pages.billingSettings.title"),
@@ -143,7 +142,7 @@ export function AppSidebar({
     {
       title: t("sections.systemSettings"),
       url: CONSOLE_ROUTES.membersAndGroups,
-      icon: <HugeiconsIcon icon={Settings05Icon} strokeWidth={2} />,
+      icon: <SettingsIcon />,
       items: [
         {
           title: t("pages.membersAndGroups.title"),

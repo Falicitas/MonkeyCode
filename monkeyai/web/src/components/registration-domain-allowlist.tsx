@@ -1,3 +1,4 @@
+import { DialogFormBody } from "@/components/form-dialog"
 import { useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -26,9 +27,11 @@ const labels = "pages.otherSettings.email"
 const domainLabel = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?$/u
 
 export function RegistrationDomainAllowlist({
+  disabled,
   domains,
   onSave,
 }: {
+  disabled: boolean
   domains: string[]
   onSave: (domains: string[]) => Promise<void>
 }) {
@@ -39,7 +42,7 @@ export function RegistrationDomainAllowlist({
   const [failure, setFailure] = useState<UiMessage>("")
   const [saving, setSaving] = useState(false)
   const updateOpen = (next: boolean) => {
-    if (saving) return
+    if (saving || disabled) return
     if (next) {
       setDraft(domains.join("\n"))
       setInvalidLine(null)
@@ -49,7 +52,7 @@ export function RegistrationDomainAllowlist({
   }
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (saving) return
+    if (saving || disabled) return
     const unique = new Set<string>()
     const sourceLines: number[] = []
     for (const [i, raw] of draft.split("\n").entries()) {
@@ -93,7 +96,7 @@ export function RegistrationDomainAllowlist({
   }
   return (
     <Dialog open={open} onOpenChange={updateOpen}>
-      <Item variant="outline">
+      <Item variant="outline" aria-disabled={disabled}>
         <ItemContent className="min-w-0">
           <ItemTitle>{t(labels + ".registrationDomainAllowlist")}</ItemTitle>
           <ItemDescription className="line-clamp-none break-words">
@@ -105,14 +108,14 @@ export function RegistrationDomainAllowlist({
           </ItemDescription>
         </ItemContent>
         <ItemActions>
-          <DialogTrigger render={<Button type="button" variant="secondary" />}>
+          <DialogTrigger render={<Button type="button" size="sm" variant="secondary" disabled={disabled} />}>
             {t(labels + ".configure")}
           </DialogTrigger>
         </ItemActions>
       </Item>
       <DialogContent
+        data-form-layout=""
         className="sm:max-w-lg"
-        closeLabel={t("common.close")}
         showCloseButton={!saving}
       >
         <DialogHeader>
@@ -121,42 +124,44 @@ export function RegistrationDomainAllowlist({
           </DialogTitle>
           <DialogDescription>{t(labels + ".domainHint")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={save} className="space-y-4">
-          <Textarea
-            disabled={saving}
-            className="field-sizing-fixed max-h-[40dvh] min-h-36 font-mono"
-            dir="ltr"
-            rows={6}
-            spellCheck={false}
-            autoCapitalize="none"
-            autoComplete="off"
-            aria-label={t(labels + ".registrationDomainAllowlist")}
-            aria-invalid={invalidLine !== null}
-            aria-describedby={
-              invalidLine !== null ? "registration-domain-error" : undefined
-            }
-            placeholder={"example.com\ncompany.org"}
-            value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value)
-              setInvalidLine(null)
-              setFailure("")
-            }}
-          />
-          {invalidLine !== null && (
-            <p
-              id="registration-domain-error"
-              role="alert"
-              className="text-sm text-destructive"
-            >
-              {t(labels + ".invalidDomainLine", { line: invalidLine })}
-            </p>
-          )}
-          {failure && (
-            <p role="alert" className="text-sm text-destructive">
-              {translateMessage(t, failure)}
-            </p>
-          )}
+        <form onSubmit={save}>
+          <DialogFormBody>
+            <Textarea
+              disabled={saving}
+              className="field-sizing-fixed max-h-[40dvh] min-h-36 font-mono"
+              dir="ltr"
+              rows={6}
+              spellCheck={false}
+              autoCapitalize="none"
+              autoComplete="off"
+              aria-label={t(labels + ".registrationDomainAllowlist")}
+              aria-invalid={invalidLine !== null}
+              aria-describedby={
+                invalidLine !== null ? "registration-domain-error" : undefined
+              }
+              placeholder={"example.com\ncompany.org"}
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value)
+                setInvalidLine(null)
+                setFailure("")
+              }}
+            />
+            {invalidLine !== null && (
+              <p
+                id="registration-domain-error"
+                role="alert"
+                className="text-sm text-destructive"
+              >
+                {t(labels + ".invalidDomainLine", { line: invalidLine })}
+              </p>
+            )}
+            {failure && (
+              <p role="alert" className="text-sm text-destructive">
+                {translateMessage(t, failure)}
+              </p>
+            )}
+          </DialogFormBody>
           <DialogFooter>
             <DialogClose
               disabled={saving}

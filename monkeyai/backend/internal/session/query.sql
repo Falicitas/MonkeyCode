@@ -1,3 +1,8 @@
+-- name: SaveActualUsage :exec
+INSERT INTO session_turn_resource_usages(session_id,turn_index,resource_type,resource_id,use_count)
+SELECT sqlc.arg(session_id)::uuid, u.turn_index, u.type, u.id, u.use_count
+FROM jsonb_to_recordset(sqlc.arg(rows)::jsonb) AS u(turn_index integer, type text, id uuid, use_count integer);
+
 -- name: GetSession :one
 SELECT jsonb_build_object(
  'id',id,'owner_user_id',owner_user_id,'group_id',group_id,'parent_session_id',parent_session_id,
@@ -6,6 +11,7 @@ SELECT jsonb_build_object(
  'last_active_at',last_active_at,'ended_at',ended_at,'deleted_at',deleted_at,'purged_at',purged_at,
  'placeholder',placeholder,'started_provis',started_at_provisional,'clock_suspect',clock_suspect,
  'state_seq',state_seq,'state_hash',encode(state_hash,'base64'),'state_received_at',state_received_at,
+ 'state_hash_version',state_hash_version,
  'resources_id',resources_snapshot_id,'acked_turn',acked_turn,'facts_version',facts_version,
  'last_stop_reason',last_stop_reason,'active_seconds',active_seconds,
  'client_deleted_at',client_deleted_at,'reporting_enabled_at',reporting_enabled_at,'host_verified',host_verified
@@ -19,6 +25,7 @@ SELECT jsonb_build_object(
  'last_active_at',last_active_at,'ended_at',ended_at,'deleted_at',deleted_at,'purged_at',purged_at,
  'placeholder',placeholder,'started_provis',started_at_provisional,'clock_suspect',clock_suspect,
  'state_seq',state_seq,'state_hash',encode(state_hash,'base64'),'state_received_at',state_received_at,
+ 'state_hash_version',state_hash_version,
  'resources_id',resources_snapshot_id,'acked_turn',acked_turn,'facts_version',facts_version,
  'last_stop_reason',last_stop_reason,'active_seconds',active_seconds,
  'client_deleted_at',client_deleted_at,'reporting_enabled_at',reporting_enabled_at,'host_verified',host_verified
@@ -26,7 +33,7 @@ SELECT jsonb_build_object(
 
 -- name: GetParent :one
 SELECT jsonb_build_object('owner',owner_user_id,'parent',parent_session_id,'purged',purged_at,'deleted',deleted_at) AS data
-FROM sessions WHERE id = $1::uuid;
+FROM sessions WHERE id = $1::uuid FOR NO KEY UPDATE;
 
 -- name: TakeReportingRateLimit :one
 INSERT INTO session_reporting_rate_limits (user_id, kind, bucket_start, request_count)
@@ -83,7 +90,7 @@ WHERE id=sqlc.arg(id)::uuid;
 
 -- name: SetState :exec
 UPDATE sessions SET state_seq=(sqlc.arg(payload)::jsonb->>'state_seq')::bigint,
- state_hash=decode(sqlc.arg(payload)::jsonb->>'state_hash','hex'),
+ state_hash=decode(sqlc.arg(payload)::jsonb->>'state_hash','hex'), state_hash_version=2,
  state_received_at=(sqlc.arg(payload)::jsonb->>'received_at')::timestamptz,
  updated_at=(sqlc.arg(payload)::jsonb->>'received_at')::timestamptz
 WHERE id=(sqlc.arg(payload)::jsonb->>'id')::uuid;
@@ -110,7 +117,12 @@ UPDATE sessions SET
 WHERE id=(sqlc.arg(payload)::jsonb->>'id')::uuid;
 
 -- name: GetTurnHash :one
-SELECT report_hash FROM session_turns WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2) FOR UPDATE;
+SELECT report_hash, report_hash_version
+FROM session_turns WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2) FOR UPDATE;
+
+-- name: LegacyTurnContent :one
+SELECT title, title_source, input_text, input_text_truncated FROM session_turns
+WHERE session_id=$1::uuid AND turn_index=$2 AND started_at=session_turn_time($1::uuid,$2);
 
 -- name: ListTurnIndexes :many
 SELECT k.turn_index::integer AS turn_index FROM session_turn_times($1::uuid) AS k(turn_index,started_at) ORDER BY k.turn_index;
@@ -122,7 +134,7 @@ SELECT jsonb_build_object(
  'resources_snapshot_id',resources_snapshot_id,'error_code',error_code
 ) AS data FROM session_turn_times($1::uuid) AS k(turn_index,started_at) CROSS JOIN LATERAL (SELECT t.* FROM session_turns t WHERE t.session_id=$1::uuid AND t.turn_index=k.turn_index AND t.started_at=k.started_at OFFSET 0) t ORDER BY t.turn_index;
 
--- name: SaveSnapshot :exec
+-- name: SaveSnapshot :execrows
 INSERT INTO session_resource_snapshots(session_id,snapshot_id,revision,state_version,items)
 VALUES ((sqlc.arg(payload)::jsonb->>'session_id')::uuid,sqlc.arg(payload)::jsonb->>'snapshot_id',
  (sqlc.arg(payload)::jsonb->>'revision')::bigint,(sqlc.arg(payload)::jsonb->>'state_version')::bigint,
@@ -135,10 +147,30 @@ SELECT items FROM session_resource_snapshots WHERE session_id=$1::uuid AND snaps
 -- name: SaveSnapshotItem :exec
 INSERT INTO session_resource_snapshot_items
 SELECT (jsonb_populate_record(NULL::session_resource_snapshot_items,sqlc.arg(payload)::jsonb)).*
-ON CONFLICT (session_id,snapshot_id,resource_id) DO NOTHING;
+ON CONFLICT (session_id,snapshot_id,resource_id) DO UPDATE
+SET catalog_resource_id=EXCLUDED.catalog_resource_id
+WHERE session_resource_snapshot_items.catalog_resource_id IS NULL
+  AND session_resource_snapshot_items.kind=EXCLUDED.kind AND EXCLUDED.catalog_resource_id IS NOT NULL;
+
+-- name: MissingSnapshotResources :many
+SELECT DISTINCT kind, resource_id FROM session_resource_snapshot_items
+WHERE session_id=sqlc.arg(session_id)::uuid AND snapshot_id=ANY(sqlc.arg(snapshots)::text[])
+  AND catalog_resource_id IS NULL AND kind IN ('expert','skill','rule','connector','knowledge_base');
+
+-- name: FillSnapshotResources :exec
+UPDATE session_resource_snapshot_items i SET catalog_resource_id=m.id
+FROM jsonb_to_recordset(sqlc.arg(mappings)::jsonb) AS m(kind text, resource_id text, id uuid)
+WHERE i.session_id=sqlc.arg(session_id)::uuid AND i.snapshot_id=ANY(sqlc.arg(snapshots)::text[])
+  AND i.kind=m.kind AND i.resource_id=m.resource_id AND i.catalog_resource_id IS NULL;
 
 -- name: HasSnapshot :one
 SELECT EXISTS(SELECT 1 FROM session_resource_snapshots WHERE session_id=$1::uuid AND snapshot_id=$2);
+
+-- name: SnapshotSkillIDs :many
+SELECT snapshot_id, resource_id, catalog_resource_id::text AS skill_id
+FROM session_resource_snapshot_items
+WHERE session_id=sqlc.arg(session_id)::uuid AND snapshot_id=ANY(sqlc.arg(snapshots)::text[])
+    AND kind='skill' AND catalog_resource_id IS NOT NULL;
 
 -- name: SaveTurn :exec
 INSERT INTO session_turns
@@ -181,6 +213,12 @@ SELECT jsonb_build_object(
  'image_calls',(SELECT count(*) FROM image_calls WHERE session_id=$1::uuid)
 ) AS data;
 
+-- name: LockPurgeActor :one
+SELECT id FROM users WHERE id=$1::uuid FOR KEY SHARE;
+
+-- name: LockPurgeTarget :one
+SELECT parent_session_id FROM sessions WHERE id=$1::uuid FOR UPDATE;
+
 -- name: LockFamily :many
 SELECT id::text FROM sessions WHERE id=$1::uuid OR parent_session_id=$1::uuid ORDER BY id FOR UPDATE;
 
@@ -197,6 +235,17 @@ DELETE FROM session_skill_events WHERE session_id=ANY($1::uuid[]);
 -- name: DeleteTurns :exec
 DELETE FROM session_turns t USING unnest($1::uuid[]) sid, LATERAL session_turn_times(sid) AS k(turn_index,started_at)
 WHERE t.session_id=sid AND t.turn_index=k.turn_index AND t.started_at=k.started_at;
+
+-- name: LegacyMirrorMarker :one
+SELECT coalesce(current_setting('monkeyai.turns_mirror', true), '')::text AS marker
+FROM session_turns_partition_state WHERE phase='partitioned' AND NOT mirror_legacy;
+
+-- name: SetMirrorMarker :exec
+SELECT set_config('monkeyai.turns_mirror', $1::text, true);
+
+-- name: DeleteObservedLegacyTurns :exec
+DELETE FROM session_turns_original WHERE session_id=ANY($1::uuid[]);
+
 -- name: DeleteSnapshotItems :exec
 DELETE FROM session_resource_snapshot_items WHERE session_id=ANY($1::uuid[]);
 -- name: DeleteSnapshots :exec

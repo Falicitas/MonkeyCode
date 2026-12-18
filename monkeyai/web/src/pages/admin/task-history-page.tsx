@@ -1,6 +1,6 @@
+import { SettingsTableArea } from "@/components/settings-layout"
 import { useEffect, useMemo, useState, type FormEvent } from "react"
-import { FilterHorizontalIcon, Search02Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ListFilterIcon, SearchIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { TableExportButton } from "@/components/table-export-button"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -30,7 +30,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { CONSOLE_ROUTES } from "@/lib/routes"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Table,
   TableBody,
@@ -308,10 +307,7 @@ export function TaskHistoryPage() {
                 <DropdownMenuTrigger
                   render={<Button type="button" variant="outline" />}
                 >
-                  <HugeiconsIcon
-                    icon={FilterHorizontalIcon}
-                    data-icon="inline-start"
-                  />
+                  <ListFilterIcon data-icon="inline-start" />
                   {t("common.more")}
                 </DropdownMenuTrigger>
                 <DropdownMenuOptionsContent align="start">
@@ -346,7 +342,7 @@ export function TaskHistoryPage() {
                   {t("pages.taskHistory.filters.search")}
                 </FieldLabel>
                 <Button type="submit" className="w-full xl:w-auto">
-                  <HugeiconsIcon icon={Search02Icon} data-icon="inline-start" />
+                  <SearchIcon data-icon="inline-start" />
                   {t("pages.taskHistory.filters.search")}
                 </Button>
               </Field>
@@ -363,10 +359,7 @@ export function TaskHistoryPage() {
               />
             </FieldGroup>
           </form>
-          <ScrollArea
-            horizontal
-            className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-          >
+          <SettingsTableArea className="border-0">
             <Table
               className={
                 !visibleTasks.length
@@ -474,7 +467,7 @@ export function TaskHistoryPage() {
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </SettingsTableArea>
           <TablePagination
             page={currentPage}
             pageSize={pageSize}

@@ -7,16 +7,15 @@ import {
 } from "@/components/ui/tooltip"
 import { TablePagination } from "@/components/table-pagination"
 import {
-  ArrowRight01Icon,
-  FilterHorizontalIcon,
-  Search02Icon,
-  Loading03Icon,
-  MoreHorizontalIcon,
-  ViewIcon,
-  PauseIcon,
-  Delete02Icon,
+  ChevronRightIcon,
   DotIcon,
-} from "@hugeicons/core-free-icons"
+  EllipsisIcon,
+  EyeIcon,
+  ListFilterIcon,
+  PauseIcon,
+  SearchIcon,
+  Trash2Icon,
+} from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -27,7 +26,6 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuOptionsContent,
 } from "@/components/ui/dropdown-menu"
-import { HugeiconsIcon } from "@hugeicons/react"
 import {
   Collapsible,
   CollapsibleTrigger,
@@ -399,10 +397,7 @@ export function EnvironmentsPage({
               <DropdownMenuTrigger
                 render={<Button type="button" variant="outline" />}
               >
-                <HugeiconsIcon
-                  icon={FilterHorizontalIcon}
-                  data-icon="inline-start"
-                />
+                <ListFilterIcon data-icon="inline-start" />
                 {t("common.more")}
               </DropdownMenuTrigger>
               <DropdownMenuOptionsContent align="start">
@@ -430,16 +425,8 @@ export function EnvironmentsPage({
                 </DropdownMenuGroup>
               </DropdownMenuOptionsContent>
             </DropdownMenu>
-            <Button type="submit" disabled={result.loading}>
-              <HugeiconsIcon
-                icon={result.loading ? Loading03Icon : Search02Icon}
-                className={
-                  result.loading
-                    ? "animate-spin motion-reduce:animate-none"
-                    : undefined
-                }
-                data-icon="inline-start"
-              />
+            <Button type="submit" loading={result.loading}>
+              {!result.loading && <SearchIcon data-icon="inline-start" />}
               {t("pages.operationLogs.filters.search")}
             </Button>
             <DropdownMenu>
@@ -585,31 +572,19 @@ export function EnvironmentsPage({
                           />
                         }
                       >
-                        <HugeiconsIcon
-                          icon={MoreHorizontalIcon}
-                          strokeWidth={2}
-                          aria-hidden="true"
-                        />
+                        <EllipsisIcon aria-hidden="true" />
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuGroup>
                           <DropdownMenuItem onClick={() => select(env.id)}>
-                            <HugeiconsIcon
-                              icon={ViewIcon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
+                            <EyeIcon aria-hidden="true" />
                             {t("environmentAdmin.details")}
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             disabled={!canStop(env) || busy}
                             onClick={() => request(env, "stopped")}
                           >
-                            <HugeiconsIcon
-                              icon={PauseIcon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
+                            <PauseIcon aria-hidden="true" />
                             {t("environmentAdmin.stop")}
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
@@ -620,11 +595,7 @@ export function EnvironmentsPage({
                             disabled={!canDelete(env) || busy}
                             onClick={() => request(env, "deleted")}
                           >
-                            <HugeiconsIcon
-                              icon={Delete02Icon}
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
+                            <Trash2Icon aria-hidden="true" />
                             {t("environmentAdmin.targets.deleted")}
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
@@ -747,12 +718,7 @@ function DetailSection({
         className="group flex w-full items-center gap-3 rounded-t-lg px-4 py-3 text-start hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50"
       >
         <span className="font-medium">{title}</span>
-        <HugeiconsIcon
-          icon={ArrowRight01Icon}
-          strokeWidth={2}
-          aria-hidden="true"
-          className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-        />
+        <ChevronRightIcon aria-hidden="true" className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
       </CollapsibleTrigger>
       <CollapsibleContent keepMounted className="border-t">
         {children}
@@ -813,7 +779,6 @@ function EnvironmentDetail({ id, close }: { id: string; close: () => void }) {
     >
       <DialogContent
         className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-2xl"
-        closeLabel={t("environmentAdmin.close")}
       >
         <DialogHeader>
           <DialogTitle>{t("environmentAdmin.environmentDetails")}</DialogTitle>
@@ -954,19 +919,11 @@ function EnvironmentDetail({ id, close }: { id: string; close: () => void }) {
                   >
                     <span className="inline-flex items-center gap-1">
                       <span>#{op.generation}</span>
-                      <HugeiconsIcon
-                        icon={DotIcon}
-                        className="size-4 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
+                      <DotIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                       {op.kind === "runtime_upgrade"
                         ? `${t("environmentAdmin.upgradeRuntime")} · ${op.target_version}`
                         : t("environmentAdmin.targets." + op.desired)}
-                      <HugeiconsIcon
-                        icon={DotIcon}
-                        className="size-4 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                      />
+                      <DotIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                       <span
                         className={
                           op.status === "failed"

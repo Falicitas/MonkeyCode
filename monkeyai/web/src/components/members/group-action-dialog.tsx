@@ -1,7 +1,6 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { Loading03Icon } from "@hugeicons/core-free-icons"
 
 import { SupervisorListEditor } from "@/components/members/supervisor-list-editor"
 import { GroupSelect } from "@/components/group-select"
@@ -150,8 +149,8 @@ export function GroupActionDialog({
       }}
     >
       <DialogContent
-        className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg"
-        closeLabel={t("common.close")}
+        data-form-layout=""
+        className="sm:max-w-lg"
         showCloseButton={!saving}
       >
         <form
@@ -167,141 +166,149 @@ export function GroupActionDialog({
               })}
             </DialogDescription>
           </DialogHeader>
-          {(action === "add-subgroup" || action === "rename") && (
-            <Field>
-              <FieldLabel htmlFor="group-name">
-                {t("pages.membersAndGroups.groupName")}
-              </FieldLabel>
-              <Input
-                id="group-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                maxLength={100}
-                autoFocus
-                disabled={saving}
-                placeholder={t("pages.membersAndGroups.groupNamePlaceholder")}
-              />
-            </Field>
-          )}
-          {selectingSupervisors && (
-            <fieldset disabled={saving} className="min-w-0">
-              <SupervisorListEditor
-                members={users.filter((user) => directIDs.has(user.id))}
-                ids={memberIDs}
-                onChange={setMemberIDs}
-              />
-            </fieldset>
-          )}
-          {action === "adjust-members" && (
-            <div className="flex flex-col gap-3">
+          <DialogFormBody>
+            {(action === "add-subgroup" || action === "rename") && (
               <Field>
-                <FieldLabel htmlFor="group-member-search" className="sr-only">
-                  {t("pages.membersAndGroups.searchMembers")}
+                <FieldLabel htmlFor="group-name">
+                  {t("pages.membersAndGroups.groupName")}
                 </FieldLabel>
-                <Input
-                  id="group-member-search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t(
-                    "pages.membersAndGroups.searchMembersPlaceholder"
-                  )}
-                  type="search"
-                  autoFocus
-                />
+                <ValidatedControl>
+                  <Input
+                    id="group-name"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    required
+                    maxLength={100}
+                    autoFocus
+                    disabled={saving}
+                    placeholder={t(
+                      "pages.membersAndGroups.groupNamePlaceholder"
+                    )}
+                  />
+                </ValidatedControl>
               </Field>
-              <div
-                className="flex max-h-80 flex-col gap-2 overflow-y-auto"
-                role="group"
-                aria-label={t("pages.membersAndGroups.selectMembers")}
-              >
-                {visible.map((user) => (
-                  <Field
-                    key={user.id}
-                    orientation="horizontal"
-                    className="min-w-0 rounded-md p-2 hover:bg-muted"
-                  >
-                    <Checkbox
-                      id={`group-member-${user.id}`}
-                      checked={memberIDs.includes(user.id)}
-                      disabled={saving}
-                      onCheckedChange={(checked) =>
-                        setMemberIDs((current) =>
-                          checked
-                            ? [...current, user.id]
-                            : current.filter((id) => id !== user.id)
-                        )
-                      }
+            )}
+            {selectingSupervisors && (
+              <fieldset disabled={saving} className="min-w-0">
+                <SupervisorListEditor
+                  members={users.filter((user) => directIDs.has(user.id))}
+                  ids={memberIDs}
+                  onChange={setMemberIDs}
+                />
+              </fieldset>
+            )}
+            {action === "adjust-members" && (
+              <div className="flex flex-col gap-3">
+                <Field>
+                  <FieldLabel htmlFor="group-member-search" className="sr-only">
+                    {t("pages.membersAndGroups.searchMembers")}
+                  </FieldLabel>
+                  <ValidatedControl>
+                    <Input
+                      id="group-member-search"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder={t(
+                        "pages.membersAndGroups.searchMembersPlaceholder"
+                      )}
+                      type="search"
+                      autoFocus
                     />
-                    <FieldLabel
-                      htmlFor={`group-member-${user.id}`}
-                      className="min-w-0 flex-1 cursor-pointer flex-col items-start gap-0"
+                  </ValidatedControl>
+                </Field>
+                <div
+                  className="flex max-h-80 flex-col gap-2 overflow-y-auto"
+                  role="group"
+                  aria-label={t("pages.membersAndGroups.selectMembers")}
+                >
+                  {visible.map((user) => (
+                    <Field
+                      key={user.id}
+                      orientation="horizontal"
+                      className="min-w-0 rounded-md p-2 hover:bg-muted"
                     >
-                      <span className="max-w-full truncate">{user.name}</span>
-                      <span className="max-w-full truncate text-xs text-muted-foreground">
-                        {user.email}
-                      </span>
-                    </FieldLabel>
-                  </Field>
-                ))}
-                {!visible.length && (
-                  <p className="py-6 text-center text-sm text-muted-foreground">
-                    {t("pages.membersAndGroups.noMembersFound")}
+                      <Checkbox
+                        id={`group-member-${user.id}`}
+                        checked={memberIDs.includes(user.id)}
+                        disabled={saving}
+                        onCheckedChange={(checked) =>
+                          setMemberIDs((current) =>
+                            checked
+                              ? [...current, user.id]
+                              : current.filter((id) => id !== user.id)
+                          )
+                        }
+                      />
+                      <FieldLabel
+                        htmlFor={`group-member-${user.id}`}
+                        className="min-w-0 flex-1 cursor-pointer flex-col items-start gap-0"
+                      >
+                        <span className="max-w-full truncate">{user.name}</span>
+                        <span className="max-w-full truncate text-xs text-muted-foreground">
+                          {user.email}
+                        </span>
+                      </FieldLabel>
+                    </Field>
+                  ))}
+                  {!visible.length && (
+                    <p className="py-6 text-center text-sm text-muted-foreground">
+                      {t("pages.membersAndGroups.noMembersFound")}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+            {action === "move" && (
+              <Field>
+                <FieldLabel htmlFor="group-parent-select">
+                  {t("pages.membersAndGroups.targetParentGroup")}
+                </FieldLabel>
+                {targets.length ? (
+                  <GroupSelect
+                    id="group-parent-select"
+                    options={groups.map((candidate) => ({
+                      id: candidate.id,
+                      parentId: candidate.parent_id,
+                      name: candidate.name,
+                      disabled: !targets.some(
+                        (target) => target.id === candidate.id
+                      ),
+                    }))}
+                    value={{ groupIds: parentID ? [parentID] : [], userIds: [] }}
+                    onValueChange={(value) =>
+                      setParentID(value.groupIds[0] ?? "")
+                    }
+                    label={t("pages.membersAndGroups.targetParentGroup")}
+                    placeholder={t("pages.membersAndGroups.targetParentGroup")}
+                    emptyText={t("pages.membersAndGroups.noMoveTargets")}
+                    searchPlaceholder={t(
+                      "pages.membersAndGroups.groupSelection.search"
+                    )}
+                    noResultsText={t(
+                      "pages.membersAndGroups.groupSelection.noMatches"
+                    )}
+                    locale={i18n.resolvedLanguage ?? i18n.language}
+                    disabled={saving}
+                    multiple={false}
+                    selectionMode="groups"
+                    defaultExpanded
+                    searchable
+                  />
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {t("pages.membersAndGroups.noMoveTargets")}
                   </p>
                 )}
-              </div>
-            </div>
-          )}
-          {action === "move" && (
-            <Field>
-              <FieldLabel htmlFor="group-parent-select">
-                {t("pages.membersAndGroups.targetParentGroup")}
-              </FieldLabel>
-              {targets.length ? (
-                <GroupSelect
-                  id="group-parent-select"
-                  options={groups.map((candidate) => ({
-                    id: candidate.id,
-                    parentId: candidate.parent_id,
-                    name: candidate.name,
-                    disabled: !targets.some(
-                      (target) => target.id === candidate.id
-                    ),
-                  }))}
-                  value={{ groupIds: parentID ? [parentID] : [], userIds: [] }}
-                  onValueChange={(value) =>
-                    setParentID(value.groupIds[0] ?? "")
-                  }
-                  label={t("pages.membersAndGroups.targetParentGroup")}
-                  placeholder={t("pages.membersAndGroups.targetParentGroup")}
-                  emptyText={t("pages.membersAndGroups.noMoveTargets")}
-                  searchPlaceholder={t(
-                    "pages.membersAndGroups.groupSelection.search"
-                  )}
-                  noResultsText={t(
-                    "pages.membersAndGroups.groupSelection.noMatches"
-                  )}
-                  locale={i18n.resolvedLanguage ?? i18n.language}
-                  disabled={saving}
-                  multiple={false}
-                  selectionMode="groups"
-                  defaultExpanded
-                  searchable
-                />
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  {t("pages.membersAndGroups.noMoveTargets")}
-                </p>
-              )}
-            </Field>
-          )}
-          {action === "delete" && (
-            <p className="text-sm text-muted-foreground">
-              {t(
-                `pages.membersAndGroups.${hasChildren ? "deleteChildrenHint" : "deleteMembersHint"}`
-              )}
-            </p>
-          )}
+              </Field>
+            )}
+            {action === "delete" && (
+              <p className="text-sm text-muted-foreground">
+                {t(
+                  `pages.membersAndGroups.${hasChildren ? "deleteChildrenHint" : "deleteMembersHint"}`
+                )}
+              </p>
+            )}
+          </DialogFormBody>
           <DialogFooter>
             <Button
               type="button"
@@ -313,7 +320,7 @@ export function GroupActionDialog({
             </Button>
             <Button
               type="submit"
-              aria-busy={saving}
+              loading={saving}
               variant={action === "delete" ? "destructive" : "default"}
               disabled={
                 saving ||
@@ -324,14 +331,6 @@ export function GroupActionDialog({
                 (action === "delete" && hasChildren)
               }
             >
-              {saving && (
-                <HugeiconsIcon
-                  icon={Loading03Icon}
-                  data-icon="inline-start"
-                  aria-hidden="true"
-                  className="size-4 animate-spin motion-reduce:animate-none"
-                />
-              )}
               {t(`pages.membersAndGroups.${submitKeys[action]}`)}
             </Button>
           </DialogFooter>

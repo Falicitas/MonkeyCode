@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { useEffect, useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -235,7 +236,7 @@ export function ImageGenerationTest({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-xl">
+      <DialogContent data-form-layout="" className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("pages.models.testGeneration")}</DialogTitle>
         </DialogHeader>
@@ -243,180 +244,188 @@ export function ImageGenerationTest({
           {t("pages.models.testGenerationWarning")}
         </p>
         <form className="flex flex-col gap-6" onSubmit={submit}>
-          <FieldGroup className="gap-4">
-            <Field>
-              <FieldLabel htmlFor="image-test-key">
-                {t("pages.models.invocationKey")}
-              </FieldLabel>
-              <Input
-                id="image-test-key"
-                type="password"
-                autoComplete="off"
-                value={key}
-                onChange={(event) => setKey(event.target.value)}
-                required
-              />
-            </Field>
-            {capability?.operations.includes("edit") && (
+          <DialogFormBody>
+            <FieldGroup className="gap-4">
               <Field>
-                <FieldLabel htmlFor="image-test-operation">
-                  {t("pages.models.imageOperation")}
+                <FieldLabel htmlFor="image-test-key">
+                  {t("pages.models.invocationKey")}
                 </FieldLabel>
-                <Select
-                  items={operationItems}
-                  value={operation}
-                  onValueChange={(value) => {
-                    if (value !== null)
-                      setOperation(value as "generate" | "edit")
-                  }}
-                >
-                  <SelectTrigger id="image-test-operation" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false} align="start">
-                    <SelectGroup>
-                      {operationItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+                <ValidatedControl>
+                  <Input
+                    id="image-test-key"
+                    type="password"
+                    autoComplete="off"
+                    value={key}
+                    onChange={(event) => setKey(event.target.value)}
+                    required
+                  />
+                </ValidatedControl>
               </Field>
+              {capability?.operations.includes("edit") && (
+                <Field>
+                  <FieldLabel htmlFor="image-test-operation">
+                    {t("pages.models.imageOperation")}
+                  </FieldLabel>
+                  <Select
+                    items={operationItems}
+                    value={operation}
+                    onValueChange={(value) => {
+                      if (value !== null)
+                        setOperation(value as "generate" | "edit")
+                    }}
+                  >
+                    <SelectTrigger id="image-test-operation" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false} align="start">
+                      <SelectGroup>
+                        {operationItems.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+              <Field>
+                <FieldLabel htmlFor="image-test-prompt">
+                  {t("pages.models.prompt")}
+                </FieldLabel>
+                <ValidatedControl>
+                  <Textarea
+                    id="image-test-prompt"
+                    className="min-h-20"
+                    value={prompt}
+                    onChange={(event) => setPrompt(event.target.value)}
+                    required
+                  />
+                </ValidatedControl>
+              </Field>
+              <div className="grid grid-cols-2 gap-4">
+                <Field>
+                  <FieldLabel htmlFor="image-test-quality">
+                    {t("pages.models.imageQuality")}
+                  </FieldLabel>
+                  <Select
+                    items={qualityItems}
+                    value={quality}
+                    onValueChange={(value) => {
+                      if (value === null) return
+                      setQuality(value)
+                      setAspect("")
+                    }}
+                  >
+                    <SelectTrigger id="image-test-quality" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false} align="start">
+                      <SelectGroup>
+                        {qualityItems.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="image-test-aspect">
+                    {t("pages.models.aspectRatio")}
+                  </FieldLabel>
+                  <Select
+                    items={aspectItems}
+                    value={aspect || null}
+                    onValueChange={(value) => {
+                      if (value !== null) setAspect(value)
+                    }}
+                  >
+                    <SelectTrigger id="image-test-aspect" className="w-full">
+                      <SelectValue placeholder={t("pages.models.selectAspect")} />
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false} align="start">
+                      <SelectGroup>
+                        {aspectItems.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+              <Field>
+                <FieldLabel htmlFor="image-test-count">
+                  {t("pages.models.imageCount")}
+                </FieldLabel>
+                <ValidatedControl>
+                  <Input
+                    id="image-test-count"
+                    type="number"
+                    min={1}
+                    max={capability?.max_images ?? 1}
+                    value={count}
+                    onChange={(event) => setCount(Number(event.target.value))}
+                    required
+                  />
+                </ValidatedControl>
+              </Field>
+              {(operation === "edit" || capability?.supports_reference_image) && (
+                <Field>
+                  <FieldLabel htmlFor="image-test-references">
+                    {t("pages.models.referenceImages")}
+                  </FieldLabel>
+                  <Input
+                    id="image-test-references"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    multiple
+                    onChange={(event) =>
+                      setReferences(Array.from(event.target.files ?? []))
+                    }
+                    required={operation === "edit"}
+                  />
+                </Field>
+              )}
+              {operation === "edit" && capability?.supports_mask && (
+                <Field>
+                  <FieldLabel htmlFor="image-test-mask">
+                    {t("pages.models.mask")}
+                  </FieldLabel>
+                  <Input
+                    id="image-test-mask"
+                    type="file"
+                    accept="image/png"
+                    onChange={(event) => setMask(event.target.files?.[0] ?? null)}
+                  />
+                </Field>
+              )}
+            </FieldGroup>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {translateMessage(t, error)}
+              </p>
             )}
-            <Field>
-              <FieldLabel htmlFor="image-test-prompt">
-                {t("pages.models.prompt")}
-              </FieldLabel>
-              <Textarea
-                id="image-test-prompt"
-                className="min-h-20"
-                value={prompt}
-                onChange={(event) => setPrompt(event.target.value)}
-                required
-              />
-            </Field>
-            <div className="grid grid-cols-2 gap-4">
-              <Field>
-                <FieldLabel htmlFor="image-test-quality">
-                  {t("pages.models.imageQuality")}
-                </FieldLabel>
-                <Select
-                  items={qualityItems}
-                  value={quality}
-                  onValueChange={(value) => {
-                    if (value === null) return
-                    setQuality(value)
-                    setAspect("")
-                  }}
-                >
-                  <SelectTrigger id="image-test-quality" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false} align="start">
-                    <SelectGroup>
-                      {qualityItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="image-test-aspect">
-                  {t("pages.models.aspectRatio")}
-                </FieldLabel>
-                <Select
-                  items={aspectItems}
-                  value={aspect || null}
-                  onValueChange={(value) => {
-                    if (value !== null) setAspect(value)
-                  }}
-                >
-                  <SelectTrigger id="image-test-aspect" className="w-full">
-                    <SelectValue placeholder={t("pages.models.selectAspect")} />
-                  </SelectTrigger>
-                  <SelectContent alignItemWithTrigger={false} align="start">
-                    <SelectGroup>
-                      {aspectItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
+            {task && (
+              <p className="text-sm">
+                {t("pages.models.taskStatus")}: {task.status}
+                {task.usage?.credits ? ` · ${task.usage.credits}` : ""}
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              {images.map((src) => (
+                <img
+                  className="w-full rounded-md"
+                  key={src}
+                  src={src}
+                  alt={prompt}
+                />
+              ))}
             </div>
-            <Field>
-              <FieldLabel htmlFor="image-test-count">
-                {t("pages.models.imageCount")}
-              </FieldLabel>
-              <Input
-                id="image-test-count"
-                type="number"
-                min={1}
-                max={capability?.max_images ?? 1}
-                value={count}
-                onChange={(event) => setCount(Number(event.target.value))}
-                required
-              />
-            </Field>
-            {(operation === "edit" || capability?.supports_reference_image) && (
-              <Field>
-                <FieldLabel htmlFor="image-test-references">
-                  {t("pages.models.referenceImages")}
-                </FieldLabel>
-                <Input
-                  id="image-test-references"
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  multiple
-                  onChange={(event) =>
-                    setReferences(Array.from(event.target.files ?? []))
-                  }
-                  required={operation === "edit"}
-                />
-              </Field>
-            )}
-            {operation === "edit" && capability?.supports_mask && (
-              <Field>
-                <FieldLabel htmlFor="image-test-mask">
-                  {t("pages.models.mask")}
-                </FieldLabel>
-                <Input
-                  id="image-test-mask"
-                  type="file"
-                  accept="image/png"
-                  onChange={(event) => setMask(event.target.files?.[0] ?? null)}
-                />
-              </Field>
-            )}
-          </FieldGroup>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {translateMessage(t, error)}
-            </p>
-          )}
-          {task && (
-            <p className="text-sm">
-              {t("pages.models.taskStatus")}: {task.status}
-              {task.usage?.credits ? ` · ${task.usage.credits}` : ""}
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            {images.map((src) => (
-              <img
-                className="w-full rounded-md"
-                key={src}
-                src={src}
-                alt={prompt}
-              />
-            ))}
-          </div>
+          </DialogFormBody>
           <Button
             type="submit"
             loading={busy}

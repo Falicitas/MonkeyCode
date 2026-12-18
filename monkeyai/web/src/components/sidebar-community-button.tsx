@@ -1,5 +1,4 @@
-import { DiscordIcon, WechatIcon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { MessageCircleIcon, MessagesSquareIcon } from "lucide-react"
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -29,12 +28,7 @@ export function SidebarCommunityButton() {
       rel="noopener noreferrer"
       className={communityButtonClassName}
     >
-      <HugeiconsIcon
-        icon={DiscordIcon}
-        className="size-4 shrink-0"
-        strokeWidth={2}
-        aria-hidden="true"
-      />
+      <MessagesSquareIcon className="size-4 shrink-0" aria-hidden="true" />
       Discord
     </a>
   )
@@ -84,12 +78,7 @@ function WeChatCommunityButton() {
         onPointerLeave={handlePointerLeave}
         className={communityButtonClassName}
       >
-        <HugeiconsIcon
-          icon={WechatIcon}
-          className="size-4 shrink-0"
-          strokeWidth={2}
-          aria-hidden="true"
-        />
+        <MessageCircleIcon className="size-4 shrink-0" aria-hidden="true" />
         {t("navigation.wechatCommunity")}
       </PopoverTrigger>
       <PopoverContent

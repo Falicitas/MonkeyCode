@@ -21,6 +21,9 @@ func TestAuthenticationPatchesPreserveOtherSettings(t *testing.T) {
 	}
 	repo := setting.NewPostgres(pool)
 	svc := setting.NewService(repo)
+	if _, err := svc.Put(ctx, "email", json.RawMessage(`{"sender_email":"admin@example.com","smtp_host":"smtp.example.com","smtp_port":587,"smtp_encryption":"starttls"}`), 1, actor); err != nil {
+		t.Fatal(err)
+	}
 	put := func(enabled, pass bool, stale []string) error {
 		o := map[string]any{"email_code_auto_registration_enabled": enabled, "email_code_enabled": true, "password_enabled": pass}
 		if stale != nil {

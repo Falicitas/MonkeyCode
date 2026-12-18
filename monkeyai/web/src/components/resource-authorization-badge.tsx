@@ -8,7 +8,6 @@ import {
 } from "@/components/ui/tooltip"
 import type { Grant } from "@/lib/resources"
 import type { AuthorizationSelection } from "@/lib/authorization-groups"
-import { cn } from "@/lib/utils"
 
 export function ResourceAuthorizationBadge({
   grants,
@@ -55,13 +54,8 @@ export function ResourceAuthorizationBadge({
   return (
     <Tooltip>
       <Badge
-        variant="outline"
-        className={cn(
-          "max-w-48 cursor-default",
-          names
-            ? "border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-200"
-            : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200"
-        )}
+        variant={names ? "outline" : "secondary"}
+        className="max-w-48 cursor-default"
         render={<TooltipTrigger render={<span />} tabIndex={0} />}
         aria-label={description}
       >

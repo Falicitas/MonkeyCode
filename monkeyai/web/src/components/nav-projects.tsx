@@ -19,13 +19,12 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
-import { HugeiconsIcon } from "@hugeicons/react"
 import {
-  MoreHorizontalCircle01Icon,
+  CircleEllipsisIcon,
   FolderIcon,
-  Share03Icon,
-  Delete02Icon,
-} from "@hugeicons/core-free-icons"
+  Share2Icon,
+  Trash2Icon,
+} from "lucide-react"
 
 export function NavProjects({
   projects,
@@ -57,10 +56,7 @@ export function NavProjects({
                   />
                 }
               >
-                <HugeiconsIcon
-                  icon={MoreHorizontalCircle01Icon}
-                  strokeWidth={2}
-                />
+                <CircleEllipsisIcon />
                 <span className="sr-only">{t("common.more")}</span>
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -70,30 +66,18 @@ export function NavProjects({
               >
                 <DropdownMenuGroup>
                   <DropdownMenuItem>
-                    <HugeiconsIcon
-                      icon={FolderIcon}
-                      strokeWidth={2}
-                      className="text-muted-foreground"
-                    />
+                    <FolderIcon className="text-muted-foreground" />
                     <span>{t("navigation.viewProject")}</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem>
-                    <HugeiconsIcon
-                      icon={Share03Icon}
-                      strokeWidth={2}
-                      className="text-muted-foreground"
-                    />
+                    <Share2Icon className="text-muted-foreground" />
                     <span>{t("navigation.shareProject")}</span>
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
                   <DropdownMenuItem>
-                    <HugeiconsIcon
-                      icon={Delete02Icon}
-                      strokeWidth={2}
-                      className="text-muted-foreground"
-                    />
+                    <Trash2Icon className="text-muted-foreground" />
                     <span>{t("navigation.deleteProject")}</span>
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
@@ -103,7 +87,7 @@ export function NavProjects({
         ))}
         <SidebarMenuItem>
           <SidebarMenuButton>
-            <HugeiconsIcon icon={MoreHorizontalCircle01Icon} strokeWidth={2} />
+            <CircleEllipsisIcon />
             <span>{t("common.more")}</span>
           </SidebarMenuButton>
         </SidebarMenuItem>

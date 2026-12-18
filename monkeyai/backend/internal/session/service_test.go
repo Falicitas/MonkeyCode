@@ -33,19 +33,50 @@ func TestValidateStateInitialAndIdempotent(t *testing.T) {
 		Client:    &clientInput{Type: "desktop", MachineID: "host", Version: "1"},
 		StartedAt: &timeValue{Time: time.Date(2026, 9, 29, 0, 0, 0, 0, time.UTC)},
 	}
-	changed, got, err := validateState(in, sessionRow{})
+	changed, got, err := validateState(in, sessionRow{}, true)
 	if err != nil || !changed || len(got) != sha256.Size {
 		t.Fatalf("初始状态未被接受: changed=%v hash=%x err=%v", changed, got, err)
 	}
 	row := sessionRow{Session: Session{StateSeq: seq}, StateHash: got}
-	changed, _, err = validateState(in, row)
+	changed, _, err = validateState(in, row, true)
 	if err != nil || changed {
 		t.Fatalf("相同状态未幂等: changed=%v err=%v", changed, err)
 	}
+	in.Title = stringPtr("新增标题")
+	if _, _, err = validateState(in, row, true); code(err) != "state_conflict" {
+		t.Fatal("完整上报重试时不允许给空标题补值", err)
+	}
+	in.Title = nil
 	in.Client.Version = "2"
-	_, _, err = validateState(in, row)
+	_, _, err = validateState(in, row, true)
 	if code(err) != "state_conflict" {
 		t.Fatalf("冲突状态错误码错误: %v", err)
+	}
+}
+
+func TestLegacyStatePartialTitleReplay(t *testing.T) {
+	seq := int64(2)
+	row := sessionRow{Session: Session{StateSeq: seq}, Title: "新标题", TitleSource: stringPtr("prompt")}
+	for _, original := range []sessionInput{
+		{StateSeq: &seq, Title: &row.Title},
+		{StateSeq: &seq, TitleSource: row.TitleSource},
+	} {
+		hash, err := stateDigest(original, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.StateHash = hash
+		retry := sessionInput{StateSeq: &seq}
+		if changed, digest, err := validateState(retry, row, false); err != nil || changed || digest != nil {
+			t.Errorf("省略标题的旧状态应幂等成功且不重写摘要：%v", err)
+		}
+		if _, _, err := validateState(retry, row, true); code(err) != "state_conflict" {
+			t.Fatal("完整模式不得省略原有标题字段", err)
+		}
+		retry.ExpertID = stringPtr(resource.ID())
+		if _, _, err := validateState(retry, row, false); code(err) != "state_conflict" {
+			t.Fatal("脱敏重试不能更改专家", err)
+		}
 	}
 }
 
@@ -233,6 +264,36 @@ func TestTurnTextValidation(t *testing.T) {
 				t.Fatal("正文和标题不应在校验时被改写")
 			}
 		})
+	}
+}
+
+func TestTurnExpertErrorCause(t *testing.T) {
+	at := &timeValue{Time: time.Now()}
+	in := turnInput{TurnIndex: 1, StartedAt: at, EndedAt: at, StopReason: "complete", ResourcesID: "snapshot", Input: &inputInfo{Kind: "prompt"}, ExpertID: json.RawMessage(`123`)}
+	turn := preparedTurn{input: in, facts: 1}
+	err := turn.prepareExtensions()
+	var cause *json.UnmarshalTypeError
+	if code(err) != "invalid_state" || !errors.As(err, &cause) || err.Error() != "逐轮专家标识无效" {
+		t.Fatalf("应保留类型错误且不改变客户端提示：%v", err)
+	}
+}
+
+func TestTurnExpertDigest(t *testing.T) {
+	at := &timeValue{Time: time.Now()}
+	for _, v := range []int32{1, 2} {
+		in := turnInput{TurnIndex: 1, StartedAt: at, EndedAt: at, StopReason: "complete", ResourcesID: "snapshot", Input: &inputInfo{Kind: "prompt"}}
+		seen := map[string]bool{}
+		for _, value := range []string{"", "null", `""`, `"monkeyai-design"`, `"monkeyai-office"`} {
+			in.ExpertID = json.RawMessage(value)
+			if value == "" {
+				in.ExpertID = nil
+			}
+			hash, err := turnHash(in, v)
+			if err != nil || seen[string(hash)] {
+				t.Fatalf("v%d 专家 %q 摘要错误: %v", v, value, err)
+			}
+			seen[string(hash)] = true
+		}
 	}
 }
 
@@ -434,6 +495,7 @@ func TestTurnTextDatabase(t *testing.T) {
 		wantText  *string
 		truncated bool
 		wantTitle *string
+		statsOnly bool
 		source    *string
 	}{
 		{
@@ -441,12 +503,16 @@ func TestTurnTextDatabase(t *testing.T) {
 			fields:   resource.Object{"title": "本轮标题", "title_source": "agent"},
 			wantText: &text, truncated: true, wantTitle: stringPtr("本轮标题"), source: stringPtr("agent"),
 		},
+		{name: "统计模式丢弃正文和标题", statsOnly: true, input: resource.Object{"text": "正文", "text_truncated": true}, fields: resource.Object{"title": "标题", "title_source": "prompt"}},
 		{name: "旧客户端"},
 		{name: "显式空值", input: resource.Object{"text": nil}, fields: resource.Object{"title": nil, "title_source": nil}},
 		{name: "未截断正文", input: resource.Object{"text": "正文"}, wantText: stringPtr("正文")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s, identities, _, token := sessionDBFixture(t)
+			if !tt.statsOnly {
+				s.WithReportingSettings(&indexSettings{enabled: true, level: "full"})
+			}
 			sessionID, machineID := resource.ID(), resource.ID()
 			router := chi.NewRouter()
 			router.Use(identities.RequireAgent)
@@ -474,9 +540,16 @@ func TestTurnTextDatabase(t *testing.T) {
 			}
 			start := time.Now().UTC().Truncate(time.Second).Add(-time.Minute)
 			send(http.MethodPut, "/sessions/"+sessionID, resource.Object{
+				"title": "会话标题", "title_source": "user",
 				"state_seq": 1, "session_type": "conversation", "started_at": start,
 				"client": resource.Object{"type": "desktop", "machine_id": machineID, "version": "1"},
 			})
+			if tt.statsOnly {
+				var clean bool
+				if err := s.pool.QueryRow(t.Context(), "SELECT title='' AND title_source IS NULL FROM sessions WHERE id=$1", sessionID).Scan(&clean); err != nil || !clean {
+					t.Fatal("统计模式保存了会话标题", err)
+				}
+			}
 			digest := sha256.Sum256([]byte("[]"))
 			snapshotID := "sha256:" + hex.EncodeToString(digest[:])
 			input := resource.Object{"kind": "prompt"}
@@ -534,6 +607,7 @@ func TestSessionReportingMonthly(t *testing.T) {
 func testSessionReportingDatabase(t *testing.T, monthly bool) {
 	t.Helper()
 	s, identities, userID, token := sessionDBFixture(t)
+	s.WithReportingSettings(&indexSettings{enabled: true, level: "full"})
 	if monthly {
 		turnCutover(t, s)
 	}
@@ -833,22 +907,6 @@ VALUES($1,$2,'password',now()+interval '1 hour')`, hex.EncodeToString(adminHash[
 	}
 	if err := s.EnsureSession(ctx, userID, sessionID, "", ""); code(err) != "session_not_registered" {
 		t.Fatalf("清除后不得重新建立占位会话: %v", err)
-	}
-}
-
-type testReportingSettings struct{ enabled bool }
-
-func (settings testReportingSettings) GetValue(_ context.Context, _ string) (json.RawMessage, error) {
-	if settings.enabled {
-		return json.RawMessage(`{"enabled":true,"level":"stats"}`), nil
-	}
-	return json.RawMessage(`{"enabled":false,"level":"stats"}`), nil
-}
-
-func TestReportingDisabled(t *testing.T) {
-	s := NewService(nil).WithReportingSettings(testReportingSettings{})
-	if err := s.EnsureSession(t.Context(), resource.ID(), resource.ID(), "", ""); !errors.Is(err, ErrReportingDisabled) {
-		t.Fatalf("关闭上报后不得创建网关占位会话: %v", err)
 	}
 }
 

@@ -35,6 +35,9 @@ func TestResourceNamesCatalogAndFallbacks(t *testing.T) {
 		{"rule", rule, "旧规则名称", "代码规范"},
 		{"skill", skill, "旧技能名称", "代码审查"},
 		{"expert", expert, "旧专家名称", "研发专家"},
+		{"expert", "monkeyai-office", "", "办公专家"},
+		{"skill", "00000000-0000-8000-8001-000000000001", "", "craft-color"},
+		{"skill", "skill:builtin:pet-motion-director", "", "pet-motion-director"},
 		{"connector", connector, "旧连接器名称", "公司知识库"},
 		{"rule", deleted, "历史规则名称", "历史规则名称"},
 		// A model UUID must not resolve as a rule.

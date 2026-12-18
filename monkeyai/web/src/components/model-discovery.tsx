@@ -1,9 +1,5 @@
 import { useEffect, useState, type RefObject } from "react"
-import {
-  LeftToRightListDashIcon,
-  Loading03Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { LoaderCircleIcon, ListIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -98,7 +94,7 @@ export function ModelDiscovery({
           />
         }
       >
-        <HugeiconsIcon icon={LeftToRightListDashIcon} className="size-4" />
+        <ListIcon className="size-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         anchor={anchor}
@@ -116,10 +112,7 @@ export function ModelDiscovery({
             aria-label={t("resources.tableLoading")}
             className="flex h-9 items-center justify-center"
           >
-            <HugeiconsIcon
-              icon={Loading03Icon}
-              className="size-4 animate-spin"
-            />
+            <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
           </div>
         ) : models.length === 0 ? (
           <div className="px-2 py-2 text-sm text-muted-foreground">

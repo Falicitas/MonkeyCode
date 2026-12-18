@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import {
   ConnectorCredentials,
   type ConnectorCredentialsHandle,
@@ -28,17 +29,16 @@ import { ResourceCardMenuButton } from "@/components/resource-card-menu-button"
 import { TableLoading } from "@/components/table-loading"
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import {
-  ArrowRight01Icon,
-  Delete02Icon,
-  Edit02Icon,
-  McpServerIcon,
-  MoreHorizontalIcon,
+  ChevronRightIcon,
+  EllipsisIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
-  PlusSignIcon,
+  PlusIcon,
+  ServerIcon,
   ToolboxIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  Trash2Icon,
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { ResourcePackageBadge } from "@/components/resource-package-badge"
 import { ResourceAuthorizationBadge } from "@/components/resource-authorization-badge"
@@ -88,12 +88,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -773,12 +768,12 @@ export function ToolsPage() {
                     />
                   }
                 >
-                  <HugeiconsIcon icon={PlusSignIcon} data-icon="inline-start" />
+                  <PlusIcon data-icon="inline-start" />
                   {t("pages.tools.add")}
                 </DialogTrigger>
                 <DialogContent
-                  className="max-h-[calc(100vh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-2xl"
-                  closeLabel={t("common.close")}
+                  data-form-layout=""
+                  className="sm:max-w-2xl"
                   aria-describedby={
                     importedServer ? "imported-connector-readonly" : undefined
                   }
@@ -796,7 +791,7 @@ export function ToolsPage() {
                       </DialogTitle>
                     </DialogHeader>
 
-                    <FieldGroup className="gap-4">
+                    <DialogFormBody>
                       <div
                         data-resource-basics=""
                         className="grid min-w-0 grid-cols-[minmax(0,1fr)_var(--resource-avatar-size,7.5rem)] items-start !gap-x-3 !gap-y-1 sm:!gap-x-4 sm:!gap-y-3"
@@ -806,28 +801,30 @@ export function ToolsPage() {
                             <FieldLabel htmlFor="mcp-name">
                               {t("pages.tools.name")}
                             </FieldLabel>
-                            <Input
-                              defaultValue={editingServer?.name}
-                              id="mcp-name"
-                              className="sm:mb-1"
-                              name="name"
-                              placeholder={t("pages.tools.namePlaceholder")}
-                              required
-                            />
+                            <ValidatedControl>
+                              <Input
+                                defaultValue={editingServer?.name}
+                                id="mcp-name"
+                                className="sm:mb-1"
+                                name="name"
+                                placeholder={t("pages.tools.namePlaceholder")}
+                                required
+                              />
+                            </ValidatedControl>
                           </Field>
                           <Field className="contents">
                             <FieldLabel htmlFor="mcp-description">
                               {t("pages.tools.toolDescription")}
                             </FieldLabel>
-                            <Input
-                              defaultValue={editingServer?.description}
-                              id="mcp-description"
-                              name="description"
-                              placeholder={t(
-                                "pages.tools.descriptionPlaceholder"
-                              )}
-                              required={!importedServer}
-                            />
+                            <ValidatedControl>
+                              <Input
+                                defaultValue={editingServer?.description}
+                                id="mcp-description"
+                                name="description"
+                                placeholder={t("pages.tools.descriptionPlaceholder")}
+                                required={!importedServer}
+                              />
+                            </ValidatedControl>
                           </Field>
                         </fieldset>
                         <ResourceAvatarField
@@ -842,11 +839,7 @@ export function ToolsPage() {
                             "resources.connectorAvatarInvalid"
                           )}
                           fallback={
-                            <HugeiconsIcon
-                              icon={McpServerIcon}
-                              className="size-8"
-                              strokeWidth={2}
-                            />
+                            <ServerIcon className="size-8" />
                           }
                         />
                       </div>
@@ -855,14 +848,16 @@ export function ToolsPage() {
                           <FieldLabel htmlFor="mcp-url">
                             {t("pages.tools.url")}
                           </FieldLabel>
-                          <Input
-                            defaultValue={editingServer?.url}
-                            id="mcp-url"
-                            name="url"
-                            placeholder={t("pages.tools.urlPlaceholder")}
-                            required
-                            type="url"
-                          />
+                          <ValidatedControl>
+                            <Input
+                              defaultValue={editingServer?.url}
+                              id="mcp-url"
+                              name="url"
+                              placeholder={t("pages.tools.urlPlaceholder")}
+                              required
+                              type="url"
+                            />
+                          </ValidatedControl>
                         </Field>
                         <Field className="min-w-0 rounded-lg border p-4">
                           <div className="flex items-center justify-between gap-2">
@@ -1163,25 +1158,21 @@ export function ToolsPage() {
                                             <FieldLabel htmlFor={name}>
                                               {label}
                                             </FieldLabel>
-                                            <Input
-                                              id={name}
-                                              name={name}
-                                              type={
-                                                key === "secret"
-                                                  ? "password"
-                                                  : "text"
-                                              }
-                                              defaultValue={
-                                                manualOAuthConfig[key] ?? ""
-                                              }
-                                              required={[
-                                                "authorization_url",
-                                                "token_url",
-                                                ...(!manualOAuthConfig.registration_url
-                                                  ? ["client_id"]
-                                                  : []),
-                                              ].includes(key)}
-                                            />
+                                            <ValidatedControl>
+                                              <Input
+                                                id={name}
+                                                name={name}
+                                                type={key === "secret" ? "password" : "text"}
+                                                defaultValue={manualOAuthConfig[key] ?? ""}
+                                                required={[
+                                                  "authorization_url",
+                                                  "token_url",
+                                                  ...(!manualOAuthConfig.registration_url
+                                                    ? ["client_id"]
+                                                    : []),
+                                                ].includes(key)}
+                                              />
+                                            </ValidatedControl>
                                           </Field>
                                         ))}
                                       <Field>
@@ -1290,11 +1281,7 @@ export function ToolsPage() {
                           <span className="font-medium">
                             {t("pages.models.advancedOptions")}
                           </span>
-                          <HugeiconsIcon
-                            className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90"
-                            icon={ArrowRight01Icon}
-                            strokeWidth={2}
-                          />
+                          <ChevronRightIcon className="ms-auto size-4 transition-transform group-aria-expanded:rotate-90 [[dir=rtl]_&]:rotate-180 [[dir=rtl]_&]:group-aria-expanded:-rotate-90" />
                         </CollapsibleTrigger>
                         <CollapsibleContent
                           id="mcp-advanced-options"
@@ -1340,7 +1327,7 @@ export function ToolsPage() {
                           </fieldset>
                         </CollapsibleContent>
                       </Collapsible>
-                    </FieldGroup>
+                    </DialogFormBody>
 
                     <ResourceNotice
                       error={remote.error || subjects.error}
@@ -1409,11 +1396,7 @@ export function ToolsPage() {
                         }
                       >
                         {server.type === "system" ? (
-                          <HugeiconsIcon
-                            className="size-6"
-                            icon={McpServerIcon}
-                            strokeWidth={2}
-                          />
+                          <ServerIcon className="size-6" />
                         ) : (
                           getCreatorInitial(server.creator)
                         )}
@@ -1456,10 +1439,7 @@ export function ToolsPage() {
                             />
                           }
                         >
-                          <HugeiconsIcon
-                            icon={MoreHorizontalIcon}
-                            strokeWidth={2}
-                          />
+                          <EllipsisIcon />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuGroup hidden={server.type !== "system"}>
@@ -1467,14 +1447,14 @@ export function ToolsPage() {
                               disabled={server.enabled || remote.pending}
                               onClick={() => setConnectorEnabled(server, true)}
                             >
-                              <HugeiconsIcon icon={PlayIcon} strokeWidth={2} />
+                              <PlayIcon />
                               {t("resources.enable")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               disabled={!server.enabled || remote.pending}
                               onClick={() => setConnectorEnabled(server, false)}
                             >
-                              <HugeiconsIcon icon={PauseIcon} strokeWidth={2} />
+                              <PauseIcon />
                               {t("resources.disable")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
@@ -1484,19 +1464,13 @@ export function ToolsPage() {
                               }
                               onClick={() => handleViewTools(server)}
                             >
-                              <HugeiconsIcon
-                                icon={ToolboxIcon}
-                                strokeWidth={2}
-                              />
+                              <ToolboxIcon />
                               {t("pages.tools.viewTools")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => handleEditServer(server)}
                             >
-                              <HugeiconsIcon
-                                icon={Edit02Icon}
-                                strokeWidth={2}
-                              />
+                              <PencilIcon />
                               {t("pages.tools.edit")}
                             </DropdownMenuItem>
                           </DropdownMenuGroup>
@@ -1509,10 +1483,7 @@ export function ToolsPage() {
                               disabled={server.origin === "package"}
                               onClick={() => setServerPendingDeletion(server)}
                             >
-                              <HugeiconsIcon
-                                icon={Delete02Icon}
-                                strokeWidth={2}
-                              />
+                              <Trash2Icon />
                               {t("pages.tools.delete")}
                             </DropdownMenuItem>
                           </DropdownMenuGroup>
@@ -1595,7 +1566,6 @@ export function ToolsPage() {
       >
         <DialogContent
           className="max-h-[calc(100vh-2rem)] sm:max-w-4xl"
-          closeLabel={t("common.close")}
           aria-describedby={
             viewingServer?.origin === "package"
               ? "imported-connector-tools-readonly"

@@ -5,6 +5,13 @@ export type SkillTag = {
   name: string
 }
 
+export function filterSkillTags(tags: SkillTag[], query: string) {
+  const keyword = query.trim().toLocaleLowerCase()
+  return keyword
+    ? tags.filter((tag) => tag.name.toLocaleLowerCase().includes(keyword))
+    : tags
+}
+
 export type SkillTagMutationResult = "saved" | "conflict" | "failed"
 
 export type SkillTagsContextValue = {

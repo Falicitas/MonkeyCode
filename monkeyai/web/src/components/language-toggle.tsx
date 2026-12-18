@@ -1,5 +1,4 @@
-import { LanguagesIcon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { LanguagesIcon } from "lucide-react"
 import type { ComponentProps } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -45,7 +44,7 @@ export function LanguageToggle({
           />
         }
       >
-        <HugeiconsIcon icon={LanguagesIcon} strokeWidth={2} />
+        <LanguagesIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">
         <DropdownMenuRadioGroup

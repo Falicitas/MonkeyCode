@@ -1,11 +1,7 @@
+import { SettingsTableArea } from "@/components/settings-layout"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { useSearchParams } from "react-router-dom"
-import {
-  FilterHorizontalIcon,
-  Loading03Icon,
-  Search02Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ListFilterIcon, SearchIcon } from "lucide-react"
 import { useAuth } from "@/hooks/use-auth"
 import { useTranslation } from "react-i18next"
 import { uiError } from "@/lib/ui-message"
@@ -455,10 +451,7 @@ export function BillingDetailsPage() {
               <DropdownMenuTrigger
                 render={<Button type="button" variant="outline" />}
               >
-                <HugeiconsIcon
-                  icon={FilterHorizontalIcon}
-                  data-icon="inline-start"
-                />
+                <ListFilterIcon data-icon="inline-start" />
                 {t("common.more")}
               </DropdownMenuTrigger>
               <DropdownMenuOptionsContent align="start">
@@ -482,16 +475,8 @@ export function BillingDetailsPage() {
                 </DropdownMenuGroup>
               </DropdownMenuOptionsContent>
             </DropdownMenu>
-            <Button type="submit" disabled={loading || searching}>
-              <HugeiconsIcon
-                icon={searching ? Loading03Icon : Search02Icon}
-                data-icon="inline-start"
-                className={
-                  searching
-                    ? "animate-spin motion-reduce:animate-none"
-                    : undefined
-                }
-              />
+            <Button type="submit" disabled={loading || searching} loading={searching}>
+              {!searching && <SearchIcon data-icon="inline-start" />}
               {t("pages.billingDetails.filters.search")}
             </Button>
             <TableExportButton<Entry>
@@ -507,10 +492,7 @@ export function BillingDetailsPage() {
               ]}
             />
           </form>
-          <ScrollArea
-            horizontal
-            className="min-h-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-          >
+          <SettingsTableArea className="border-0">
             <Table
               aria-busy={loading}
               className={!entries?.items.length ? "h-full" : undefined}
@@ -604,7 +586,7 @@ export function BillingDetailsPage() {
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </SettingsTableArea>
           {pagination}
         </CardContent>
       </Card>

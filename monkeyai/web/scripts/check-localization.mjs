@@ -31,14 +31,17 @@ const types = {
   ".webp": "image/webp",
 }
 const overviewResponse = {
-  "/api/admin/v1/statistics/models/overview": { days: [] },
-  "/api/admin/v1/statistics/session-reporting/members/overview": {
-    total_members: 0, days: [],
-    last_7d: { active_members: 0 }, previous_7d: { active_members: 0 },
-    last_24h: { active_members: 0 }, previous_24h: { active_members: 0 },
+  "/api/admin/v1/statistics/groups": { items: [] },
+  "/api/admin/v1/statistics/session-reporting/resources/panel": {
+    summary_observed: true, summary: {resources: 1, tasks: 1, users: 1, uses: 1},
+    previous_summary: {resources: 1, tasks: 1, users: 1, uses: 1},
+    items: [], trend: [], tools: [],
   },
-  "/api/admin/v1/statistics/session-reporting/sessions/overview":
-    emptySessionOverviewFixture(new Date("2026-11-03T12:00:00Z")),
+  "/api/admin/v1/statistics/overview": {
+    models: { days: [] },
+    members: { total_members: 0, selected_active: 0, days: [] },
+    sessions: emptySessionOverviewFixture(new Date("2026-11-03T12:00:00Z")),
+  },
 }
 
 async function fixture(language, width, authenticated = true, {
@@ -121,6 +124,35 @@ async function switchLanguage(page, from, language) {
   await page.waitForFunction((language) => document.documentElement.lang === language, language.value)
   assert.equal(await page.locator("html").getAttribute("dir"), language.value === "ar" ? "rtl" : "ltr")
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), LANGUAGE_STORAGE_KEY), language.value)
+}
+
+async function checkStatisticsLanguage() {
+  const {context, page, errors} = await fixture("zh-CN", 1440)
+  try {
+    let current = zhCN
+    for (const path of ["overview", "ai-behavior"]) {
+      await page.goto(origin + "/admin/statistics/" + path)
+      for (const language of languages) {
+        const dict = dictionaries[language.value]
+        if (current.language.change !== dict.language.change) await switchLanguage(page, current, language)
+        current = dict
+        const section = page.locator('[data-slot="console-content"]')
+        await section.getByLabel(dict.analytics.range, {exact:true}).waitFor()
+        await section.getByLabel(dict.analytics.group, {exact:true}).waitFor()
+        if (path === "overview") {
+          await section.getByRole("group", {name:dict.pages.realtimeStatus.metrics.modelCalls, exact:true}).waitFor()
+          await section.getByRole("region", {name:dict.analytics.members, exact:true}).waitFor()
+        } else {
+          await section.getByRole("tab", {name:dict.pages.sessionReporting.memberAnalysis.resourceKinds.skills,exact:true}).waitFor()
+          await section.getByText(dict.analytics.unchanged, {exact:true}).first().waitFor()
+          await section.getByRole("heading", {name:dict.analytics.resourceDetails,exact:true}).waitFor()
+        }
+        if (language.value === "en-US") assert.doesNotMatch(await section.innerText(), /[一-龥]/)
+      }
+    }
+    assert.deepEqual(errors, [])
+    console.log("统计页正文和筛选语言切换通过", languages.length)
+  } finally { await context.close() }
 }
 
 async function checkEntryLanguage() {
@@ -222,6 +254,7 @@ async function checkEntryLanguage() {
 }
 
 try {
+  await checkStatisticsLanguage()
   await checkEntryLanguage()
   for (const width of widths) {
     for (const language of languages) {

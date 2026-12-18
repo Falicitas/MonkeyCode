@@ -214,6 +214,10 @@ func newApplicationHandler(ctx context.Context, logger *slog.Logger, pool *pgxpo
 }
 
 func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, cfg config.Config, users member.UserWriter, groups member.GroupWriter, registrars []AdminRegistrar) (http.Handler, error) {
+	stateDir := cfg.RuntimeStateDir
+	if stateDir == "" {
+		stateDir = "data/runtime"
+	}
 	capabilities := licenseReader(registrars)
 	settings := setting.NewService(setting.NewPostgres(pool))
 	sessions := sessionreporting.NewService(pool).WithReportingSettings(settings).WithPurgeAuthorizer(func(ctx context.Context) bool {
@@ -255,10 +259,6 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	store := resource.NewStore(pool)
 	connectors := mcp.NewService(store, cfg.PublicURL).WithStorage(storage).WithProxyResolver(settings).WithNetworkSettings(settings)
 	if storage != nil && cfg.AnyDocSigningKey == "" {
-		stateDir := cfg.RuntimeStateDir
-		if stateDir == "" {
-			stateDir = "data/runtime"
-		}
 		var err error
 		cfg.AnyDocSigningKey, err = kb.LoadImportSigningKey(filepath.Join(stateDir, "kb-import-signing.key"))
 		if err != nil {
@@ -318,10 +318,6 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	identities.RegisterSharedAdminReads(shared.Get)
 	engineHosts := enginehost.NewService(pool).WithInstallation(cfg.PublicURL, cfg.EngineReleaseDir, cfg.EngineVersion).WithLicense(capabilities)
 	if cfg.EngineReleaseDir != "" {
-		stateDir := cfg.RuntimeStateDir
-		if stateDir == "" {
-			stateDir = "data/runtime"
-		}
 		key, err := enginehost.EnrollmentKey(filepath.Join(stateDir, "host-signing.key"))
 		if err != nil {
 			return nil, fmt.Errorf("初始化宿主接入签名: %w", err)
@@ -334,7 +330,9 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	groupService.RegisterSharedAdminReads(shared.Get)
 	settings.RegisterAdmin(admin)
 	charges.RegisterAdmin(admin, scopedGet)
-	stats.NewService(pool).RegisterAdmin(admin, scopedGet)
+	reports := stats.NewService(pool)
+	reports.RegisterAdmin(admin, scopedGet)
+	reports.GroupReads(scopedGet)("/statistics/member-candidates", identities.ScopedCandidates)
 	keys.RegisterAdmin(admin)
 	models.RegisterAdmin(admin)
 	store.RegisterAdmin(admin)
@@ -376,7 +374,7 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	resourceImports.WithDesignCatalog(designs).WithKnowledgeCatalog(knowledgeBases)
 	endpoints := endpoint.NewService(endpointStore, endpointAuth{identities}, logger, cfg.PublicURL).WithMaxConnections(cfg.EndpointMaxConnections)
 	endpoints.RegisterAgent(agent)
-	endpoints.RegisterMemberReads(scopedGet)
+	endpoints.RegisterMemberReads(reports.GroupReads(scopedGet))
 	identities.RegisterAgent(agent)
 	group.NewService(pool).RegisterAgent(interactive)
 	keys.RegisterAgent(agent.With(identity.RequireGatewayKeys))

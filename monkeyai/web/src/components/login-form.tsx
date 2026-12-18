@@ -1,6 +1,5 @@
-import { Loading03Icon, LockKeyIcon } from "@hugeicons/core-free-icons"
+import { LockKeyholeIcon } from "lucide-react"
 import { useState } from "react"
-import { HugeiconsIcon } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
 
 import { BrandLogo } from "@/components/brand-logo"
@@ -82,27 +81,14 @@ export function LoginForm({
                         type="button"
                         className="w-full min-w-0"
                         disabled={Boolean(oauthSubmitting)}
-                        aria-busy={oauthSubmitting === provider.id}
+                        loading={oauthSubmitting === provider.id}
                         aria-label={t("login.loginWith", {
                           provider: provider.name,
                         })}
                         title={provider.name}
                         onClick={() => onOAuthLogin(provider)}
                       >
-                        <HugeiconsIcon
-                          aria-hidden="true"
-                          icon={
-                            oauthSubmitting === provider.id
-                              ? Loading03Icon
-                              : LockKeyIcon
-                          }
-                          className={
-                            oauthSubmitting === provider.id
-                              ? "animate-spin motion-reduce:animate-none"
-                              : undefined
-                          }
-                          strokeWidth={2}
-                        />
+                        {oauthSubmitting !== provider.id && <LockKeyholeIcon aria-hidden="true" />}
                         <span className="truncate">{provider.name}</span>
                       </Button>
                     ))}

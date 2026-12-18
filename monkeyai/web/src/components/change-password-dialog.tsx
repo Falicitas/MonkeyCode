@@ -1,3 +1,4 @@
+import { DialogFormBody } from "@/components/form-dialog"
 import {
   useEffect,
   useId,
@@ -7,8 +8,7 @@ import {
   type RefObject,
 } from "react"
 import { useTranslation } from "react-i18next"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { EyeOffIcon, ViewIcon } from "@hugeicons/core-free-icons"
+import { EyeIcon, EyeOffIcon } from "lucide-react"
 
 import { changePassword as changeProfilePassword } from "@/lib/profile"
 import { useAppToast } from "@/components/animated-toast-provider"
@@ -24,7 +24,6 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { ScrollArea } from "@/components/ui/scroll-area"
 
 type PasswordKey = "current" | "next" | "confirm"
 
@@ -74,10 +73,7 @@ function PasswordField({
             aria-pressed={visible}
             onClick={() => setVisible((current) => !current)}
           >
-            <HugeiconsIcon
-              icon={visible ? EyeOffIcon : ViewIcon}
-              strokeWidth={2}
-            />
+            {visible ? <EyeOffIcon /> : <EyeIcon />}
           </Button>
         </div>
       </div>
@@ -183,8 +179,8 @@ export function ChangePasswordDialog({
       }}
     >
       <DialogContent
-        className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-md"
-        closeLabel={t("common.close")}
+        data-form-layout=""
+        className="sm:max-w-md"
         showCloseButton={!saving}
         finalFocus={returnFocusRef}
       >
@@ -196,10 +192,10 @@ export function ChangePasswordDialog({
           onSubmit={(event) => void submit(event)}
           noValidate
         >
-          <ScrollArea className="-me-3 -ms-1 flex min-h-0 flex-1 flex-col [&_[data-slot=scroll-area-viewport]]:min-h-0">
+          <DialogFormBody>
             <fieldset
               disabled={saving || !hasPassword}
-              className="min-w-0 space-y-4 py-1 pe-3 ps-1"
+              className="min-w-0 space-y-4"
             >
               {!hasPassword && (
                 <p className="text-sm text-muted-foreground" role="status">
@@ -220,7 +216,7 @@ export function ChangePasswordDialog({
                 />
               ))}
             </fieldset>
-          </ScrollArea>
+          </DialogFormBody>
           <DialogFooter className="shrink-0">
             <Button
               type="button"

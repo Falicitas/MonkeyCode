@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { ImageUploadIcon, Loading03Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { LoaderCircleIcon, ImageUpIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
@@ -101,14 +100,11 @@ export function ResourceAvatarField({
             loading && "opacity-100"
           )}
         >
-          <HugeiconsIcon
-            icon={loading ? Loading03Icon : ImageUploadIcon}
-            className={cn(
-              "size-6",
-              loading && "animate-spin motion-reduce:animate-none"
-            )}
-            strokeWidth={2}
-          />
+          {loading ? (
+            <LoaderCircleIcon className="size-6 animate-spin motion-reduce:animate-none" />
+          ) : (
+            <ImageUpIcon className="size-6" />
+          )}
         </span>
       </Button>
       <Input

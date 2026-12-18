@@ -1,3 +1,4 @@
+import { DialogFormBody, ValidatedControl } from "@/components/form-dialog"
 import { useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
 import { translateMessage, uiError, type UiMessage } from "@/lib/ui-message"
@@ -72,8 +73,8 @@ export function HostSetupDialog({
       }}
     >
       <DialogContent
-        className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-xl"
-        closeLabel={t("environmentAdmin.close")}
+        data-form-layout=""
+        className="sm:max-w-xl"
       >
         <DialogHeader>
           <DialogTitle>{t("environmentAdmin.setupTitle")}</DialogTitle>
@@ -192,7 +193,7 @@ function SetupForm({
 
   return (
     <form onSubmit={submit} className="flex min-h-0 min-w-0 flex-col gap-5">
-      <div className="-mx-1 min-h-0 min-w-0 space-y-4 overflow-y-auto overflow-x-hidden px-1">
+      <DialogFormBody>
         <fieldset disabled={busy} className="min-w-0 space-y-5">
           <Field>
             <FieldLabel htmlFor="setup-host-name">
@@ -239,16 +240,18 @@ function SetupForm({
               <FieldLabel htmlFor="setup-disk">
                 {t("environmentAdmin.setupDisk")} (GiB)
               </FieldLabel>
-              <Input
-                id="setup-disk"
-                type="number"
-                required
-                min="0.0625"
-                max="16384"
-                step="any"
-                value={disk}
-                onChange={(event) => setDisk(event.target.value)}
-              />
+              <ValidatedControl>
+                <Input
+                  id="setup-disk"
+                  type="number"
+                  required
+                  min="0.0625"
+                  max="16384"
+                  step="any"
+                  value={disk}
+                  onChange={(event) => setDisk(event.target.value)}
+                />
+              </ValidatedControl>
               <p className="text-xs text-muted-foreground">
                 {t("environmentAdmin.setupDiskHint")}
               </p>
@@ -261,7 +264,7 @@ function SetupForm({
           </p>
         )}
         <FormError error={translateMessage(t, error)} />
-      </div>
+      </DialogFormBody>
       <DialogFooter className="shrink-0">
         <Button
           type="button"

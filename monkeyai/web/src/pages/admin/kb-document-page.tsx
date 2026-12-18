@@ -4,8 +4,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useBlocker, useNavigate, useParams } from "react-router-dom"
-import { ArrowLeft01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ChevronLeftIcon } from "lucide-react"
 
 import { useAppToast } from "@/components/animated-toast-provider"
 import { LocalizedMessage } from "@/components/localized-message"
@@ -235,7 +234,7 @@ function DocumentEditorPage({
           onClick={back}
           disabled={saving}
         >
-          <HugeiconsIcon icon={ArrowLeft01Icon} />
+          <ChevronLeftIcon />
         </Button>
         <Input
           className="min-w-0 flex-1"

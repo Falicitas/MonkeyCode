@@ -20,7 +20,7 @@ export function ResourcePackageBadge({
   return (
     <Tooltip>
       <Badge
-        variant="amber"
+        variant="secondary"
         className="hover:opacity-80"
         render={
           <TooltipTrigger

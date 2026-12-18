@@ -9,10 +9,10 @@ import (
 	"net/http"
 
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/emaildomain"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberpolicy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/web"
-
-	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/identity"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/logging"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -45,7 +45,35 @@ func (s *Service) RegisterAdmin(router chi.Router) {
 	router.Patch("/settings/authentication", s.patchRegistrationDomains)
 	router.Get("/settings/"+clientAccessKey, s.clientAccessPolicy)
 	router.Patch("/settings/"+clientAccessKey, s.clientAccessPolicy)
+	router.Delete("/settings/email", s.deleteEmail)
 	router.Post("/settings/email/test", s.testEmail)
+}
+
+func (s *Service) deleteEmail(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	fail := func(message string, cause error) {
+		logging.ResponseDetail(ctx, message, cause)
+		if err := web.InternalResponse(ctx, w); err != nil && ctx.Err() == nil {
+			slog.With("error", err, "event", "http.response.failed").WarnContext(ctx, "写入 HTTP 响应失败")
+		}
+	}
+	writer, ok := s.store.(interface {
+		DeleteEmail(context.Context, string) error
+	})
+	if !ok {
+		fail("当前存储不支持移除发信配置", nil)
+		return
+	}
+	user, _ := identity.UserFromContext(ctx)
+	if err := writer.DeleteEmail(ctx, user.ID); err != nil {
+		if errors.Is(err, errLastAdminLogin) {
+			web.JSON(ctx, w, http.StatusConflict, map[string]any{"error": web.Body(ctx, "last_admin_login", "")})
+			return
+		}
+		fail("移除发信配置失败", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Service) patchRegistrationDomains(w http.ResponseWriter, r *http.Request) {
@@ -136,6 +164,10 @@ func (s *Service) putSetting(w http.ResponseWriter, r *http.Request) {
 	}
 	user, _ := identity.UserFromContext(r.Context())
 	record, err := s.Put(r.Context(), chi.URLParam(r, "key"), input.Value, input.SchemaVersion, user.ID)
+	if errors.Is(err, errLastAdminLogin) || errors.Is(err, errEmailRequired) {
+		settingError(r.Context(), w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		settingError(r.Context(), w, http.StatusBadRequest, err.Error())
 		return

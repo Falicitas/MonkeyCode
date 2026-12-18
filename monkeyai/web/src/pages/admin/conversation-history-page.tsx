@@ -1,10 +1,6 @@
+import { SettingsTableArea } from "@/components/settings-layout"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
-import {
-  FilterHorizontalIcon,
-  Loading03Icon,
-  Search02Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ListFilterIcon, SearchIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { TableExportButton } from "@/components/table-export-button"
 import { TablePagination } from "@/components/table-pagination"
@@ -27,7 +23,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Table,
   TableBody,
@@ -455,10 +450,7 @@ export function ConversationHistoryPage() {
               <DropdownMenuTrigger
                 render={<Button type="button" variant="outline" />}
               >
-                <HugeiconsIcon
-                  icon={FilterHorizontalIcon}
-                  data-icon="inline-start"
-                />
+                <ListFilterIcon data-icon="inline-start" />
                 {copy.fields}
               </DropdownMenuTrigger>
               <DropdownMenuOptionsContent align="start">
@@ -488,16 +480,8 @@ export function ConversationHistoryPage() {
                 </DropdownMenuGroup>
               </DropdownMenuOptionsContent>
             </DropdownMenu>
-            <Button type="submit" disabled={request.loading}>
-              <HugeiconsIcon
-                icon={request.loading ? Loading03Icon : Search02Icon}
-                className={
-                  request.loading
-                    ? "animate-spin motion-reduce:animate-none"
-                    : undefined
-                }
-                data-icon="inline-start"
-              />
+            <Button type="submit" loading={request.loading}>
+              {!request.loading && <SearchIcon data-icon="inline-start" />}
               {copy.search}
             </Button>
             <div className="ms-auto flex items-center gap-2">
@@ -536,10 +520,7 @@ export function ConversationHistoryPage() {
               </DropdownMenu>
             </div>
           </form>
-          <ScrollArea
-            horizontal
-            className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-visible"
-          >
+          <SettingsTableArea className="border-0">
             <Table
               className={cn(
                 "table-auto [&_td:first-child]:ps-[var(--card-spacing)] [&_td:last-child]:pe-[var(--card-spacing)] [&_th:first-child]:ps-[var(--card-spacing)] [&_th:last-child]:pe-[var(--card-spacing)]",
@@ -602,7 +583,7 @@ export function ConversationHistoryPage() {
                 )}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </SettingsTableArea>
           <TablePagination
             page={currentPage}
             pageSize={pageSize}

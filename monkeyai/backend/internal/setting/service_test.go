@@ -126,29 +126,41 @@ func TestProxySettingRedactsAndResolves(t *testing.T) {
 	}
 }
 
-func TestSessionReportingSwitchRequiresExplicitBoolean(t *testing.T) {
-	service := NewService(&memoryStore{records: map[string]Record{}})
-	value, err := service.GetValue(t.Context(), "session_reporting")
-	if err != nil || !strings.Contains(string(value), `"enabled":true`) {
-		t.Fatalf("新服务端默认启用统计上报: %s %v", value, err)
+func TestReportingPolicy(t *testing.T) {
+	const key = "session_reporting"
+	store := &memoryStore{records: map[string]Record{}}
+	s := NewService(store)
+	check := func(enabled bool, level string) {
+		t.Helper()
+		cfg, err := s.AgentConfig(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, err := s.AdminGet(t.Context(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, data := range []json.RawMessage{cfg.Settings[key], rec.Value} {
+			var p map[string]any
+			if err := json.Unmarshal(data, &p); err != nil || p["enabled"] != enabled || p["level"] != level || p["facts_version"] != float64(2) || p["confirm_full"] != nil {
+				t.Fatalf("上报策略不符：%s，%v", data, err)
+			}
+		}
 	}
-	if _, err := service.Put(t.Context(), "session_reporting", json.RawMessage(`{"level":"stats"}`), 1, "admin"); err == nil {
-		t.Fatal("缺少 enabled 不得误关闭上报")
+	check(true, "stats")
+	store.records[key] = Record{Key: key, Value: json.RawMessage(`{"enabled":false,"level":"stats"}`)}
+	check(false, "stats")
+	store.records[key] = Record{Key: key, Value: json.RawMessage(`{"enabled":true,"level":"full"}`)}
+	check(true, "stats")
+	for _, invalid := range []string{`{"level":"stats"}`, `{"enabled":true,"level":"full"}`} {
+		if _, err := s.Put(t.Context(), key, json.RawMessage(invalid), 1, "admin"); err == nil {
+			t.Fatal("未明确确认不应允许完整采集")
+		}
 	}
-	if _, err := service.Put(t.Context(), "session_reporting", json.RawMessage(`{"enabled":false,"level":"stats"}`), 1, "admin"); err != nil {
+	if _, err := s.Put(t.Context(), key, json.RawMessage(`{"enabled":true,"level":"full","confirm_full":true}`), 1, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	value, err = service.GetValue(t.Context(), "session_reporting")
-	if err != nil || !strings.Contains(string(value), `"enabled":false`) {
-		t.Fatalf("配置变更应立即生效: %s %v", value, err)
-	}
-	if _, err := service.Put(t.Context(), "session_reporting", json.RawMessage(`{"enabled":true,"level":"full"}`), 1, "admin"); err != nil {
-		t.Fatal(err)
-	}
-	config, err := service.AgentConfig(t.Context())
-	if err != nil || string(config.Settings["session_reporting"]) != `{"enabled":true,"level":"stats"}` {
-		t.Fatalf("一期只能向客户端下发 stats: %s %v", config.Settings["session_reporting"], err)
-	}
+	check(true, "full")
 }
 
 func TestPutRejectsBrokenStoredSecrets(t *testing.T) {

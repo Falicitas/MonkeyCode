@@ -1,11 +1,7 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
+import { StatisticsGroup } from "@/hooks/use-statistics-group"
 import { Combobox } from "@base-ui/react/combobox"
-import {
-  Cancel01Icon,
-  Loading03Icon,
-  UnfoldMoreIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { LoaderCircleIcon, ChevronsUpDownIcon, XIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -56,9 +52,15 @@ export function UserSearch({
 }: UserSearchProps) {
   const { t } = useTranslation()
   const { user } = useAuth()
+  const group = useContext(StatisticsGroup)?.value ?? null
+  const lookupPath =
+    group === null
+      ? "/api/admin/v1/users"
+      : "/api/admin/v1/statistics/member-candidates"
   const showDeleted = includeDeleted && user?.role === "admin"
   const lookupParams =
     (managed ? "&scope=managed" : "") +
+    (group ? "&scope_group_id=" + encodeURIComponent(group) : "") +
     (showDeleted ? "&include_deleted=true" : "")
   const lookupKey = JSON.stringify([user?.id, user?.role, lookupParams])
   const generatedID = useId()
@@ -103,7 +105,7 @@ export function UserSearch({
     if (users || !userID || resolvedUser?.id === userID) return
     const controller = new AbortController()
     void api<Result>(
-      `/api/admin/v1/users?id=${encodeURIComponent(userID)}${lookupParams}`,
+      `${lookupPath}?id=${encodeURIComponent(userID)}${lookupParams}`,
       { signal: controller.signal }
     )
       .then((data) => {
@@ -114,14 +116,14 @@ export function UserSearch({
         /* The UUID remains usable if its display lookup fails. */
       })
     return () => controller.abort()
-  }, [userID, resolvedUser?.id, users, lookupParams, lookupKey])
+  }, [userID, resolvedUser?.id, users, lookupPath, lookupParams, lookupKey])
 
   useEffect(() => {
     if (users || !open) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       void api<Result>(
-        `/api/admin/v1/users?q=${encodeURIComponent(term)}&limit=20${lookupParams}`,
+        `${lookupPath}?q=${encodeURIComponent(term)}&limit=20${lookupParams}`,
         { signal: controller.signal }
       )
         .then((data) => {
@@ -142,7 +144,7 @@ export function UserSearch({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [open, term, requestKey, users, lookupParams])
+  }, [open, term, requestKey, users, lookupParams, lookupPath])
 
   const current = users
     ? {
@@ -219,6 +221,7 @@ export function UserSearch({
           <Combobox.Trigger
             ref={trigger}
             id={id ?? generatedID}
+            data-picker-trigger=""
             aria-label={inputPlaceholder}
             title={
               selected
@@ -249,11 +252,7 @@ export function UserSearch({
                 ? selected.name || selected.email || selected.id
                 : inputPlaceholder}
             </span>
-            <HugeiconsIcon
-              icon={UnfoldMoreIcon}
-              className="size-4 shrink-0 text-muted-foreground"
-              strokeWidth={2}
-            />
+            <ChevronsUpDownIcon className="size-4 shrink-0 text-muted-foreground" />
           </Combobox.Trigger>
         ) : (
           <Combobox.Input
@@ -300,7 +299,7 @@ export function UserSearch({
               />
             }
           >
-            <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+            <XIcon className="size-3.5" />
           </Combobox.Clear>
         )}
       </div>
@@ -334,10 +333,7 @@ export function UserSearch({
                 aria-label={t("resources.tableLoading")}
                 className="flex h-10 items-center justify-center"
               >
-                <HugeiconsIcon
-                  icon={Loading03Icon}
-                  className="size-4 animate-spin motion-reduce:animate-none"
-                />
+                <LoaderCircleIcon aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
               </div>
             ) : current.error ? (
               <div role="alert" className="p-2 text-sm text-destructive">

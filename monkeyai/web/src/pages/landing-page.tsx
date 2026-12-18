@@ -1,12 +1,11 @@
 import { useEffect } from "react"
 import {
-  ArrowUpRight01Icon,
-  Briefcase01Icon,
-  ComputerProgramming01Icon,
-  Download01Icon,
-  PaintBoardIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+  ArrowUpRightIcon,
+  BriefcaseIcon,
+  DownloadIcon,
+  MonitorCogIcon,
+  PaletteIcon,
+} from "lucide-react"
 import { Trans, useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 
@@ -22,7 +21,7 @@ import { LOGIN_PATH } from "@/lib/routes"
 const modes = [
   {
     id: "coding",
-    icon: ComputerProgramming01Icon,
+    icon: MonitorCogIcon,
     descriptionKey: "landing.modeDescriptions.coding",
     cardClass:
       "border-blue-200 bg-blue-50/70 dark:border-blue-900/60 dark:bg-blue-950/25",
@@ -31,7 +30,7 @@ const modes = [
   },
   {
     id: "work",
-    icon: Briefcase01Icon,
+    icon: BriefcaseIcon,
     descriptionKey: "landing.modeDescriptions.work",
     cardClass:
       "border-amber-200 bg-amber-50/70 dark:border-amber-900/60 dark:bg-amber-950/25",
@@ -40,7 +39,7 @@ const modes = [
   },
   {
     id: "design",
-    icon: PaintBoardIcon,
+    icon: PaletteIcon,
     descriptionKey: "landing.modeDescriptions.design",
     cardClass:
       "border-violet-200 bg-violet-50/70 dark:border-violet-900/60 dark:bg-violet-950/25",
@@ -100,7 +99,7 @@ export function LandingPage() {
             </div>
             <Button nativeButton={false} render={<Link to={LOGIN_PATH} />}>
               {t("login.submit")}
-              <HugeiconsIcon icon={ArrowUpRight01Icon} aria-hidden="true" />
+              <ArrowUpRightIcon aria-hidden="true" />
             </Button>
           </div>
         </div>
@@ -122,7 +121,7 @@ export function LandingPage() {
                 size="lg"
                 render={<a href="#downloads" />}
               >
-                <HugeiconsIcon icon={Download01Icon} aria-hidden="true" />
+                <DownloadIcon aria-hidden="true" />
                 {t("landing.downloads.title")}
               </Button>
               <Button
@@ -132,7 +131,7 @@ export function LandingPage() {
                 render={<Link to={LOGIN_PATH} />}
               >
                 {t("login.submit")}
-                <HugeiconsIcon icon={ArrowUpRight01Icon} aria-hidden="true" />
+                <ArrowUpRightIcon aria-hidden="true" />
               </Button>
             </div>
           </div>
@@ -149,12 +148,7 @@ export function LandingPage() {
                   <span
                     className={`flex size-10 shrink-0 items-center justify-center rounded-lg ${mode.iconClass}`}
                   >
-                    <HugeiconsIcon
-                      icon={mode.icon}
-                      className="size-5"
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
+                    <mode.icon className="size-5" strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold">

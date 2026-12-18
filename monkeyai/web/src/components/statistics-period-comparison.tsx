@@ -1,5 +1,4 @@
-import { ArrowDownRight01Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { ArrowDownRight } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import {
@@ -59,23 +58,22 @@ export function StatisticsPeriodComparison({
         className={cn(
           "ms-auto shrink-0 cursor-default whitespace-nowrap text-sm font-medium tabular-nums",
           comparison.direction === "up"
-            ? "text-green-600 dark:text-green-400"
+            ? "text-[var(--success)]"
             : comparison.direction === "down"
-              ? "text-red-600 dark:text-red-400"
+              ? "text-[var(--destructive)]"
               : "text-muted-foreground"
         )}
         aria-label={description}
       >
         <span aria-hidden="true" className="inline-flex items-center gap-1">
-          <HugeiconsIcon
-            icon={ArrowDownRight01Icon}
+          <ArrowDownRight
             className={
               comparison.direction === "up" || roundedPercent === 0
                 ? "-rotate-90"
                 : undefined
             }
             size={16}
-            strokeWidth={1.75}
+            strokeWidth={2}
           />
           {percent ?? t(`${translationKey}.new`)}
         </span>

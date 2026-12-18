@@ -3,6 +3,7 @@ import { readFile, stat } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
+import { formatChartCount } from "../src/lib/statistics.ts"
 import { addDays, eachDayOfInterval, format, subYears } from "date-fns"
 
 const executablePath = process.env.CHROME_BIN
@@ -71,6 +72,8 @@ const days = dates.map((date, index) => ({
   conversations: index % 33,
 }))
 const overview = {
+  selected_active: 137,
+  previous_activity: { active_members: 182, new_members: 12 },
   total_members: 431,
   last_7d: { active_members: 137 },
   previous_7d: { active_members: 182 },
@@ -85,6 +88,7 @@ const overview = {
   })),
 }
 const detail = (user) => ({
+  token_trend: [{ date: "2026-11-03", input_tokens: 20, output_tokens: 10 }],
   member: {
     ...user,
     status: "active",
@@ -130,6 +134,7 @@ const detail = (user) => ({
 })
 const emptyDetail = {
   ...detail(users[1]),
+  token_trend: [],
   summary: {
     ...detail(users[1]).summary,
     tasks: 0,
@@ -168,6 +173,8 @@ try {
     await page.clock.setFixedTime(new Date(overview.generated_at))
     const errors = [],
       detailRequests = [],
+      detailGroups = [],
+      modelBlocks = [],
       historyRequests = [],
       overviewRequests = []
     page.on("pageerror", (error) => errors.push(error.message))
@@ -190,11 +197,28 @@ try {
         assert.equal(request.method(), "GET", `unexpected mutation ${p}`)
         if (p.startsWith("/api/admin/v1/statistics/")) overviewRequests.push(p)
         let body = { items: [] }
-        if (p === overviewPath) body = overview
-        else if (p === modelOverviewPath) {
-          assert.equal(url.search, "")
+        if (p.endsWith("/statistics/groups"))
+          body = { items: [{ id: "team", name: "研发组" }] }
+        else if (p === overviewPath) {
+          const block = url.searchParams.get("block")
+          const range = Number(url.searchParams.get("days"))
+          assert.ok([1, 7, 30, 90].includes(range))
+          assert.ok(["activity", "depth"].includes(block))
+          body =
+            block === "activity"
+              ? { ...overview, days: overview.days.slice(-range) }
+              : {
+                  message_depth: {
+                    percentiles: Array.from({ length: 101 }, (_, i) => i),
+                    top_members: [],
+                  },
+                }
+        } else if (p === modelOverviewPath) {
+          const block = url.searchParams.get("block")
+          assert.ok(["usage", "quality", "distribution"].includes(block))
+          modelBlocks.push(block)
           await modelsReady
-          if (modelMode === "error")
+          if (modelMode === "error" && block === "distribution")
             return route.fulfill({
               status: 503,
               json: {
@@ -215,16 +239,26 @@ try {
           body = {
             timezone: "Asia/Shanghai",
             generated_at: overview.generated_at,
-            message_distribution: {
-              from: new Date(
-                Date.parse(overview.generated_at) - 86_400_000
-              ).toISOString(),
-              until: overview.generated_at,
-              total_messages: distributionModels.reduce(
-                (sum, model) => sum + model.messages,
-                0
-              ),
-              models: distributionModels,
+            message_distributions: {
+              30: {
+                from: new Date(
+                  Date.parse(overview.generated_at) - 86_400_000
+                ).toISOString(),
+                until: overview.generated_at,
+                total_messages: distributionModels.reduce(
+                  (sum, model) => sum + model.messages,
+                  0
+                ),
+                models: distributionModels,
+              },
+            },
+            previous_usage: {
+              30: {
+                model_calls: 40,
+                credits: "360",
+                input_tokens: 30000,
+                output_tokens: 9000,
+              },
             },
             last_24h: {
               model_calls: 150,
@@ -252,10 +286,18 @@ try {
               credits: "12",
             })),
           }
+          const fields =
+            block === "usage"
+              ? ["days", "previous_usage", "last_24h", "previous_24h"]
+              : block === "quality"
+                ? ["last_30m"]
+                : ["message_distributions"]
+          body = Object.fromEntries(fields.map((k) => [k, body[k]]))
         } else if (p.startsWith(prefix)) {
           const id = decodeURIComponent(p.slice(prefix.length))
           detailRequests.push(id)
-          assert.equal(url.search, "")
+          detailGroups.push(url.searchParams.get("scope_group_id"))
+          assert.equal(url.searchParams.get("token_days"), "30")
           if (hold) await gate
           if (mode === "error")
             return route.fulfill({
@@ -270,15 +312,24 @@ try {
             })
           body = user.id === users[1].id ? emptyDetail : detail(user)
         } else if (
-          p === "/api/admin/v1/users" &&
+          (p === "/api/admin/v1/users" ||
+            p === "/api/admin/v1/statistics/member-candidates") &&
           (url.searchParams.has("q") || url.searchParams.has("id"))
         ) {
+          if (p.endsWith("/member-candidates"))
+            assert.equal(url.searchParams.get("scope"), "managed")
           const id = url.searchParams.get("id"),
             term = url.searchParams.get("q")?.toLowerCase() || ""
           body = {
             items: users.filter((user) => {
-              if (user.deleted && url.searchParams.get("include_deleted") !== "true") return false
-              return id ? user.id === id : `${user.name} ${user.email}`.toLowerCase().includes(term)
+              if (
+                user.deleted &&
+                url.searchParams.get("include_deleted") !== "true"
+              )
+                return false
+              return id
+                ? user.id === id
+                : `${user.name} ${user.email}`.toLowerCase().includes(term)
             }),
             has_next: false,
           }
@@ -344,22 +395,36 @@ try {
       0
     )
     const total = root.getByRole("group", { name: "成员总数", exact: true })
-    await total.locator('p[title="431 · 团队全部成员"]').waitFor()
-    const weekly = root.getByRole("group", {
-      name: "活跃成员 · 7 天",
+    await total.locator('strong[title="431 · 团队全部成员"]').waitFor()
+    const active = root.getByRole("group", {
+      name: "活跃成员 · 近 30 天",
       exact: true,
     })
+    await active
+      .locator('[title="上期 182"]')
+      .getByText("下降", { exact: true })
+      .waitFor({ state: "attached" })
+    assert.ok((await active.innerText()).includes("24.7%"))
+    const figure = root.getByRole("figure", { name: "新增与活跃用户" })
+    await figure.locator(".recharts-bar-rectangle").first().waitFor()
     assert.equal(
-      await weekly
-        .locator('[data-slot="tooltip-trigger"]')
-        .getAttribute("aria-label"),
-      "较此前 7 天减少 25%"
+      await figure.locator(".recharts-bar-rectangle").count(),
+      overview.days
+        .slice(-30)
+        .reduce(
+          (n, d) =>
+            n + Number(d.active_members > 0) + Number(d.new_members > 0),
+          0
+        )
     )
-    for (const title of ["新增用户", "活跃用户"]) {
-      const figure = root.getByRole("figure", { name: title, exact: true })
-      await figure.locator(".recharts-bar-rectangle").first().waitFor()
-      assert.equal(await figure.locator(".recharts-bar-rectangle").count(), 90)
-    }
+    await root
+      .getByRole("figure", { name: "成员消息量分布" })
+      .getByText(/P90/)
+      .first()
+      .waitFor()
+    await root.getByLabel("统计分组").click()
+    await page.getByRole("option", { name: "研发组" }).click()
+    await total.locator("strong").waitFor()
     const control = root.getByRole("combobox", {
       name: "选择成员",
       exact: true,
@@ -417,16 +482,16 @@ try {
       0
     )
     await root.getByText("平台组", { exact: true }).waitFor()
+    assert.equal(detailGroups.at(-1), "team")
+    const summaryCard = (label) =>
+      root.getByRole("group", { name: label + " · 近 30 天", exact: true })
     for (const [label, value] of [
       ["会话数", "123"],
       ["消息数", "345"],
       ["消耗积分", "1,234"],
     ]) {
       assert.equal(
-        await root
-          .getByRole("group", { name: label, exact: true })
-          .locator("p[title]")
-          .innerText(),
+        await summaryCard(label).locator("strong[title]").innerText(),
         value
       )
     }
@@ -453,7 +518,7 @@ try {
       )
     }
     const heatmap = root.getByRole("region", {
-      name: /^近一年共 [\d,]+ 条消息$/,
+      name: /^近一年共 .+ 条消息$/,
     })
     const cells = heatmap.locator("button[data-date]")
     assert.equal(await cells.count(), days.length)
@@ -485,7 +550,7 @@ try {
     )
     assert.equal(
       await heatmap.locator('[data-slot="card-title"]').innerText(),
-      `近一年共 ${new Intl.NumberFormat("zh-CN").format(days.reduce((sum, day) => sum + day.conversations, 0))} 条消息`
+      `近一年共 ${formatChartCount(days.reduce((sum, day) => sum + day.conversations, 0))} 条消息`
     )
     for (const day of activity)
       assert.equal(day.opacity, Math.min(1, day.count / 50))
@@ -494,7 +559,7 @@ try {
       await lastDay.getAttribute("aria-label"),
       /^2026 年 11 月 3 日 · [\d,]+ 条消息$/
     )
-    await lastDay.focus()
+    await lastDay.hover()
     await page
       .locator('[data-slot="tooltip-content"][data-open]')
       .getByText(await lastDay.getAttribute("aria-label"), { exact: true })
@@ -552,28 +617,14 @@ try {
       ["消息数", conversationPath, "/api/admin/v1/statistics/conversations"],
       ["消耗积分", "/admin/billing/details", "/api/admin/v1/billing/entries"],
     ]) {
-      const card = root.getByRole("group", { name: label, exact: true }),
-        link = card.getByRole("link", { name: label, exact: true }),
-        body = card.locator('[data-slot="card-content"]')
+      const card = summaryCard(label)
+      const link = card.getByRole("link", { name: label, exact: true })
       assert.equal(
         await link.getAttribute("href"),
-        `${destination}?user_id=${users[0].id}`
-      )
-      assert.equal(
-        await card
-          .locator('[data-slot="card-header"]')
-          .getByRole("link")
-          .count(),
-        0
-      )
-      const bounds = await body.boundingBox()
-      await body.hover({ position: { x: bounds.width - 8, y: 8 } })
-      await page.waitForFunction(
-        (element) => getComputedStyle(element).color === "rgb(13, 148, 136)",
-        await link.elementHandle()
+        destination + "?user_id=" + users[0].id
       )
       const response = historyResponse(api, { user_id: users[0].id })
-      await body.click({ position: { x: bounds.width - 8, y: 8 } })
+      await link.click()
       await response
       assert.equal(new URL(page.url()).pathname, destination)
       assert.equal(new URL(page.url()).searchParams.get("user_id"), users[0].id)
@@ -583,6 +634,7 @@ try {
       )
       await page.goBack()
       await root.getByText("linmei@example.com", { exact: true }).waitFor()
+      assert.equal(detailGroups.at(-1), null, "离开统计模块后不能沿用原分组")
     }
     let response = historyResponse("/api/admin/v1/statistics/history", {
       user_id: users[0].id,
@@ -615,10 +667,7 @@ try {
     await choose("许宁", "许宁")
     await root.getByText("xuning@example.com", { exact: true }).waitFor()
     assert.equal(
-      await root
-        .getByRole("group", { name: "会话数", exact: true })
-        .locator("p[title]")
-        .innerText(),
+      await summaryCard("会话数").locator("strong[title]").innerText(),
       "0"
     )
     assert.equal(await cells.count(), days.length)
@@ -649,10 +698,7 @@ try {
       await root.getByText("xuning@example.com", { exact: true }).count(),
       0
     )
-    assert.equal(
-      await root.getByRole("group", { name: "会话数", exact: true }).count(),
-      0
-    )
+    assert.equal(await summaryCard("会话数").count(), 0)
     mode = "success"
     await root.getByRole("button", { name: "重试", exact: true }).click()
     await root.getByText("xuning@example.com", { exact: true }).waitFor()
@@ -661,10 +707,7 @@ try {
       .getByRole("alert")
       .getByText("成员不存在", { exact: true })
       .waitFor()
-    assert.equal(
-      await root.getByRole("group", { name: "会话数", exact: true }).count(),
-      0
-    )
+    assert.equal(await summaryCard("会话数").count(), 0)
     for (const dark of [false, true]) {
       await page.evaluate(
         (dark) => document.documentElement.classList.toggle("dark", dark),
@@ -679,14 +722,8 @@ try {
     // Model analysis only requests model statistics; user/session cards live on their own pages.
     overviewRequests.length = 0
     await page.goto(`${baseURL}/admin/statistics/models`)
-    const loadingDistribution = page.getByRole("region", {
-      name: "模型使用分布",
-      exact: true,
-    })
-    await loadingDistribution
-      .getByRole("status", { name: "加载统计数据…", exact: true })
-      .waitFor()
-    assert.equal(await loadingDistribution.locator("[data-count]").count(), 0)
+    await page.getByRole("status", { name: "正在加载模型使用分布" }).waitFor()
+    assert.equal(await page.locator("[data-model-id]").count(), 0)
     releaseModels()
     for (const label of [
       "用户总量",
@@ -698,23 +735,36 @@ try {
     ])
       assert.equal(await page.getByText(label, { exact: true }).count(), 0)
     for (const label of [
-      "积分消耗量",
-      "调用次数",
-      "输入 Token",
-      "输出 Token",
+      "积分消耗趋势",
+      "模型调用趋势",
+      "输入 Token 趋势",
+      "输出 Token 趋势",
     ]) {
-      const figure = page.getByRole("figure", { name: label, exact: true })
-      await figure.locator(".recharts-bar-rectangle").first().waitFor()
-      assert.equal(await figure.locator(".recharts-bar-rectangle").count(), 90)
+      const chart = page.getByRole("region", { name: label, exact: true })
+      await chart.locator(".recharts-bar-rectangle").first().waitFor()
+      assert.equal(await chart.locator(".recharts-bar-rectangle").count(), 30)
     }
-    assert.equal(await page.getByRole("figure").count(), 4)
+    const health = page.getByRole("region", { name: "模型运行质量" })
+    await health.getByText("近 30 分钟", { exact: true }).waitFor()
+    for (const [name, label, value, secondary, detail] of [
+      ["调用表现", "模型成功率", "100%", "缓存命中率", "50%"],
+      ["响应速度", "平均首字时间", "0.5 秒", "平均响应时间", "1 秒"],
+      ["吞吐量", "Token / 分钟", "10", "调用 / 分钟", "3"],
+    ]) {
+      const metric = health.getByRole("group", { name, exact: true })
+      await metric.getByText(label, { exact: true }).waitFor()
+      assert.equal(await metric.locator("strong").innerText(), value)
+      await metric.getByText(secondary, { exact: true }).waitFor()
+      await metric.getByText(detail, { exact: true }).waitFor()
+    }
+    assert.equal(await health.getByRole("group").count(), 3)
     const modelDistribution = page.getByRole("region", {
       name: "模型使用分布",
       exact: true,
     })
-    await modelDistribution.getByText("24 小时", { exact: true }).waitFor()
+    await modelDistribution.getByText("近 30 天", { exact: true }).waitFor()
     const distributionBar = modelDistribution.locator(
-      '[data-slot="model-message-distribution-bar"]'
+      '[data-slot="distribution-bar"]'
     )
     assert.equal(
       await distributionBar.evaluate(
@@ -723,18 +773,20 @@ try {
       12
     )
     const distributionSegments = await distributionBar
-      .locator("[data-model-id]")
+      .locator("path[data-segment]")
       .evaluateAll((elements) =>
         elements.map((element) => ({
           count: Number(element.dataset.count),
-          width: Number.parseFloat(element.style.width),
-          color: getComputedStyle(element).backgroundColor,
+          width:
+            (100 * element.getBBox().width) /
+            element.ownerSVGElement.viewBox.baseVal.width,
+          color: getComputedStyle(element).fill,
         }))
       )
-    assert.equal(distributionSegments.length, 6)
+    assert.equal(distributionSegments.length, 8)
     assert.deepEqual(
       distributionSegments.map((segment) => segment.count),
-      [93, 67, 41, 29, 17, 23]
+      [93, 67, 41, 29, 17, 11, 7, 5]
     )
     assert.equal(
       distributionSegments.reduce((sum, segment) => sum + segment.count, 0),
@@ -749,36 +801,53 @@ try {
     for (const segment of distributionSegments) {
       assert(Math.abs(segment.width - (segment.count / 270) * 100) < 0.0001)
       assert.notEqual(segment.color, "rgba(0, 0, 0, 0)")
+      assert.notEqual(segment.color, "none")
     }
     const distributionLegend = modelDistribution.locator(
-      '[data-slot="model-message-distribution-legend"]'
+      '[data-slot="distribution-legend"]'
     )
     assert.deepEqual(
-      (await distributionLegend.locator(":scope > span").allTextContents()).map(
-        (text) => text.trim()
-      ),
+      (
+        await distributionLegend
+          .locator('[data-slot="distribution-label"]')
+          .allTextContents()
+      ).map((text) => text.trim()),
       [
         "GPT-5.2",
         "Claude Opus 4.6",
         "DeepSeek V4",
         "Qwen3 Max",
         "Gemini 3 Pro",
-        "其他",
+        "GLM-5",
+        "其他（1）",
+        "未知模型",
       ]
     )
-    const legendTops = await distributionLegend
-      .locator(":scope > span")
-      .evaluateAll((elements) =>
-        elements.map((element) => element.getBoundingClientRect().top)
-      )
-    assert(legendTops.every((top) => Math.abs(top - legendTops[0]) <= 1))
+    assert.equal(
+      await distributionLegend
+        .locator('[data-slot="distribution-label"]')
+        .count(),
+      distributionSegments.length
+    )
     assert.equal(await modelDistribution.getByRole("button").count(), 0)
     const firstDistributionSegment = distributionBar
-      .locator("[data-model-id]")
+      .locator("path[data-segment]")
       .first()
     await firstDistributionSegment.focus()
-    await page
-      .locator('[data-slot="tooltip-content"][data-open]')
+    await modelDistribution
+      .getByText("GPT-5.2 · 93 条消息 · 34.4%", { exact: true })
+      .waitFor()
+    await page.keyboard.press("Tab")
+    await modelDistribution
+      .getByText("Claude Opus 4.6 · 67 条消息 · 24.8%", { exact: true })
+      .waitFor()
+    await page.keyboard.press("Escape")
+    await modelDistribution
+      .getByText("共 270 条消息，按消息数计算占比")
+      .waitFor()
+    await firstDistributionSegment.hover()
+    await distributionBar
+      .locator(".recharts-tooltip-wrapper")
       .getByText("GPT-5.2 · 93 条消息 · 34.4%", { exact: true })
       .waitFor()
     await page.keyboard.press("Escape")
@@ -801,14 +870,24 @@ try {
         )
       )
     }
-    const comparison = page.locator('[aria-label="较此前 24 小时增加 50%"]')
-    await comparison.focus()
-    await page
-      .locator('[data-slot="tooltip-content"][data-open]')
-      .getByText("此前 24 小时：100", { exact: true })
-      .waitFor()
-    await page.keyboard.press("Escape")
-    assert.deepEqual(overviewRequests, [modelOverviewPath])
+    const comparison = page
+      .getByRole("group", { name: "模型调用次数" })
+      .locator('[title="上期 40"]')
+    assert.ok((await comparison.innerText()).includes("50%"))
+    assert.deepEqual(modelBlocks.slice().sort(), [
+      "distribution",
+      "quality",
+      "usage",
+    ])
+    assert.deepEqual(
+      overviewRequests.sort(),
+      [
+        modelOverviewPath,
+        modelOverviewPath,
+        modelOverviewPath,
+        "/api/admin/v1/statistics/groups",
+      ].sort()
+    )
     modelMode = "six"
     await page.reload()
     await distributionLegend.getByText("GLM-5", { exact: true }).waitFor()
@@ -819,7 +898,7 @@ try {
     )
     modelMode = "unknown"
     await page.reload()
-    const unknownSegment = distributionBar.locator('[data-model-id="unknown"]')
+    const unknownSegment = distributionBar.locator('[data-segment="unknown"]')
     await unknownSegment.waitFor()
     assert.equal(await unknownSegment.getAttribute("data-count"), "8")
     assert.equal(
@@ -830,15 +909,24 @@ try {
     modelMode = "empty"
     await page.reload()
     await modelDistribution
-      .getByText("当前筛选范围内暂无数据。", { exact: true })
+      .getByText("所选时段没有消息记录", { exact: true })
       .waitFor()
     assert.equal(await modelDistribution.locator("[data-count]").count(), 0)
     modelMode = "error"
     await page.reload()
-    await modelDistribution.getByText("—", { exact: true }).waitFor()
+    const failure = page
+      .getByRole("alert")
+      .filter({ hasText: "模型统计暂不可用" })
+      .filter({ has: page.getByRole("button", { name: "重试" }) })
+    await failure.waitFor()
+    await page
+      .getByRole("group", { name: "模型调用次数" })
+      .locator("strong")
+      .waitFor()
     assert.equal(await modelDistribution.locator("[data-count]").count(), 0)
     modelMode = "success"
-    await page.reload()
+    const before = modelBlocks.length
+    await failure.getByRole("button", { name: "重试" }).click()
     await distributionLegend.getByText("GPT-5.2", { exact: true }).waitFor()
     assert.equal(
       await distributionBar
@@ -847,7 +935,7 @@ try {
         .getAttribute("data-count"),
       "93"
     )
-    assert.deepEqual(overviewRequests, Array(6).fill(modelOverviewPath))
+    assert.deepEqual(modelBlocks.slice(before), ["distribution"])
     assert(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth

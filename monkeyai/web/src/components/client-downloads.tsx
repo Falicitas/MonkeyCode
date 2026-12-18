@@ -1,14 +1,12 @@
 import { useEffect, useState } from "react"
 import {
-  AndroidIcon,
-  AppleIcon,
-  ArrowDown01Icon,
-  ComputerIcon,
+  ChevronDownIcon,
   LaptopIcon,
+  MonitorIcon,
+  SmartphoneIcon,
+  TabletSmartphoneIcon,
   TerminalIcon,
-  WindowsNewIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+} from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -30,19 +28,19 @@ import {
 } from "@/components/ui/dropdown-menu"
 
 const platforms = [
-  { key: "android", icon: AndroidIcon, variants: ["android"] },
-  { key: "ios", icon: AppleIcon, variants: ["ios"] },
-  { key: "windows", icon: WindowsNewIcon, variants: ["windows"] },
+  { key: "android", icon: SmartphoneIcon, variants: ["android"] },
+  { key: "ios", icon: TabletSmartphoneIcon, variants: ["ios"] },
+  { key: "windows", icon: MonitorIcon, variants: ["windows"] },
   {
     key: "linux",
     icon: TerminalIcon,
     variants: ["linux_x64"],
   },
   { key: "macos", icon: LaptopIcon, variants: ["macos_arm64"] },
-  { key: "kylin", icon: ComputerIcon, variants: [] },
-  { key: "uos", icon: ComputerIcon, variants: ["linux_x64"] },
-  { key: "harmonyMobile", icon: ComputerIcon, variants: ["harmony"] },
-  { key: "harmonyDesktop", icon: ComputerIcon, variants: ["harmony_desktop"] },
+  { key: "kylin", icon: MonitorIcon, variants: [] },
+  { key: "uos", icon: MonitorIcon, variants: ["linux_x64"] },
+  { key: "harmonyMobile", icon: MonitorIcon, variants: ["harmony"] },
+  { key: "harmonyDesktop", icon: MonitorIcon, variants: ["harmony_desktop"] },
 ] as const
 
 const clientGroups = [
@@ -158,13 +156,10 @@ export function ClientDownloads() {
                               />
                             }
                           >
-                            <HugeiconsIcon
-                              icon={platform.icon}
-                              aria-hidden="true"
-                            />
+                            <platform.icon aria-hidden="true" />
                             {t(`landing.downloads.${platform.key}`)}
                           </DialogTrigger>
-                          <DialogContent closeLabel={t("common.close")}>
+                          <DialogContent>
                             <DialogHeader>
                               <DialogTitle>
                                 {t(
@@ -254,15 +249,9 @@ export function ClientDownloads() {
                                     />
                                   }
                                 >
-                                  <HugeiconsIcon
-                                    icon={platform.icon}
-                                    aria-hidden="true"
-                                  />
+                                  <platform.icon aria-hidden="true" />
                                   {t(`landing.downloads.${platform.key}`)}
-                                  <HugeiconsIcon
-                                    icon={ArrowDown01Icon}
-                                    aria-hidden="true"
-                                  />
+                                  <ChevronDownIcon aria-hidden="true" />
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent className="w-max min-w-40">
                                   {options
@@ -314,10 +303,7 @@ export function ClientDownloads() {
                                 />
                               }
                             >
-                              <HugeiconsIcon
-                                icon={platform.icon}
-                                aria-hidden="true"
-                              />
+                              <platform.icon aria-hidden="true" />
                               {label}
                             </Button>
                           ) : (
@@ -328,10 +314,7 @@ export function ClientDownloads() {
                               className="rounded-full"
                               disabled
                             >
-                              <HugeiconsIcon
-                                icon={platform.icon}
-                                aria-hidden="true"
-                              />
+                              <platform.icon aria-hidden="true" />
                               {label}
                             </Button>
                           )

@@ -183,6 +183,30 @@ func TestProxyIgnoresSessionWhenReportingDisabled(t *testing.T) {
 	}
 }
 
+type rejectingSessionResolver struct{}
+
+func (rejectingSessionResolver) EnsureSession(context.Context, string, string, string, string) error {
+	return errors.New("会话关联失败")
+}
+
+func TestProxyRejectsInvalidSession(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("会话关联失败时不应转发请求")
+	}))
+	t.Cleanup(upstream.Close)
+	gateway := NewProxy(ResolverFunc(func(context.Context, string, string) (Target, error) {
+		return testTarget(upstream.URL + "/v1"), nil
+	}), discardLogger()).WithSessionResolver(rejectingSessionResolver{})
+	r := newProxyRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"gpt-5"}`))
+	r.Header.Set("Authorization", "Bearer runtime-secret")
+	r.Header.Set("X-MAI-Session-ID", "11111111-1111-4111-8111-111111111111")
+	w := httptest.NewRecorder()
+	gateway.ServeHTTP(w, r)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("会话关联失败应拒绝请求: %d", w.Code)
+	}
+}
+
 func TestProxyRecordsUsage(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{

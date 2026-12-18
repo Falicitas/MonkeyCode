@@ -82,6 +82,9 @@ func parseScopes(clientID, value string) ([]string, error) {
 		if _, ok := scopeNames[scope]; !ok {
 			return nil, oauthError("invalid_scope", "不支持请求的权限")
 		}
+		if clientID == RuntimeClientID && !slices.Contains(runtimeScopes, scope) {
+			return nil, oauthError("invalid_scope", "运行环境不能申请此权限")
+		}
 		if scope == AccountResources && clientID != RuntimeClientID {
 			return nil, oauthError("invalid_scope", "此委托权限仅用于设备授权")
 		}

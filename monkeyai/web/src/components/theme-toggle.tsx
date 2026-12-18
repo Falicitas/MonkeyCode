@@ -1,9 +1,4 @@
-import {
-  MoonSlowWindIcon,
-  Sun03Icon,
-  SunMoonIcon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
+import { MoonIcon, SunIcon, SunMoonIcon } from "lucide-react"
 import type { ComponentProps } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -19,13 +14,13 @@ import {
 } from "@/components/ui/dropdown-menu"
 
 const themeOptions = [
-  { value: "light", labelKey: "theme.light", icon: Sun03Icon },
-  { value: "dark", labelKey: "theme.dark", icon: MoonSlowWindIcon },
+  { value: "light", labelKey: "theme.light", icon: SunIcon },
+  { value: "dark", labelKey: "theme.dark", icon: MoonIcon },
   { value: "system", labelKey: "theme.system", icon: SunMoonIcon },
 ] satisfies Array<{
   value: Theme
   labelKey: "theme.light" | "theme.dark" | "theme.system"
-  icon: typeof Sun03Icon
+  icon: typeof SunIcon
 }>
 
 type ThemeToggleProps = Pick<ComponentProps<typeof Button>, "variant" | "size">
@@ -52,7 +47,7 @@ export function ThemeToggle({
           />
         }
       >
-        <HugeiconsIcon icon={currentTheme.icon} strokeWidth={2} />
+        <currentTheme.icon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">
         <DropdownMenuRadioGroup
@@ -66,7 +61,7 @@ export function ThemeToggle({
               value={option.value}
               closeOnClick
             >
-              <HugeiconsIcon icon={option.icon} strokeWidth={2} />
+              <option.icon />
               {t(option.labelKey)}
             </DropdownMenuRadioItem>
           ))}

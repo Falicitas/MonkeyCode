@@ -100,7 +100,6 @@ export function HostCommand({
       >
         <DialogContent
           className="max-h-[85vh] overflow-y-auto sm:max-w-lg"
-          closeLabel={text("close")}
         >
           <DialogHeader>
             <DialogTitle>{text("command")}</DialogTitle>

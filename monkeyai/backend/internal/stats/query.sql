@@ -1,3 +1,41 @@
+-- name: ListStatisticsGroups :many
+WITH RECURSIVE visible(id) AS (
+    SELECT g.id FROM groups g
+    WHERE g.deleted_at IS NULL AND (sqlc.arg(all_groups)::boolean OR EXISTS (
+        SELECT FROM group_users gu WHERE gu.group_id=g.id AND gu.user_id=nullif(sqlc.arg(viewer)::text,'')::uuid
+            AND gu.is_supervisor AND gu.removed_at IS NULL))
+    UNION
+    SELECT g.id FROM groups g JOIN visible p ON g.parent_id=p.id WHERE g.deleted_at IS NULL
+), selected(id) AS (
+    SELECT v.id FROM visible v WHERE sqlc.arg(root_id)::text='' OR v.id=nullif(sqlc.arg(root_id)::text,'')::uuid
+    UNION
+    SELECT g.id FROM groups g JOIN selected p ON g.parent_id=p.id WHERE g.deleted_at IS NULL
+)
+SELECT g.id,g.name FROM selected s JOIN groups g ON g.id=s.id ORDER BY g.name,g.id;
+
+-- name: StatisticsGroupMembers :one
+WITH RECURSIVE visible(id) AS (
+    SELECT g.id FROM groups g
+    WHERE g.deleted_at IS NULL AND (sqlc.arg(visible_users)::uuid[] IS NULL OR EXISTS (
+        SELECT FROM group_users gu WHERE gu.group_id=g.id AND gu.user_id=nullif(sqlc.arg(viewer)::text,'')::uuid
+            AND gu.is_supervisor AND gu.removed_at IS NULL))
+    UNION
+    SELECT g.id FROM groups g JOIN visible p ON g.parent_id=p.id WHERE g.deleted_at IS NULL
+), selected(id) AS (
+    SELECT v.id FROM visible v WHERE v.id=sqlc.arg(root_id)::uuid
+    UNION
+    SELECT g.id FROM groups g JOIN selected p ON g.parent_id=p.id WHERE g.deleted_at IS NULL
+)
+SELECT ARRAY(
+    SELECT DISTINCT u.id FROM selected g
+    JOIN group_users gu ON gu.group_id=g.id AND gu.removed_at IS NULL
+    JOIN users u ON u.id=gu.user_id AND u.deleted_at IS NULL
+    WHERE sqlc.arg(visible_users)::uuid[] IS NULL OR u.id=ANY(sqlc.arg(visible_users)::uuid[])
+)::uuid[] AS members WHERE EXISTS(SELECT FROM selected);
+
+-- name: ConfigureResourcePanel :exec
+SELECT set_config('plan_cache_mode','force_custom_plan',true), set_config('jit','off',true);
+
 -- name: ListHistory :many
 SELECT
     jsonb_build_object('id', s.id, 'title', s.title, 'title_source', s.title_source, 'user_id', s.owner_user_id, 'user_name', u.name, 'user_email', u.email,
@@ -183,21 +221,31 @@ WITH bounds AS NOT MATERIALIZED (
         date_trunc('hour', until_at, 'UTC') AS full_until
     FROM windows
 ), window_parts AS (
-    SELECT w.name, coalesce(sum(h.calls), 0) AS calls,
+    SELECT w.name, h.hour_start, coalesce(sum(h.calls), 0) AS calls,
         coalesce(sum(h.input_tokens), 0) AS input_tokens, coalesce(sum(h.output_tokens), 0) AS output_tokens
     FROM window_bounds w LEFT JOIN stats_model_hourly h ON h.hour_start >= w.full_from AND h.hour_start < w.full_until
         AND (sqlc.arg(visible_users)::uuid[] IS NULL OR h.user_id = ANY(sqlc.arg(visible_users)::uuid[]))
-    GROUP BY w.name
+    GROUP BY w.name,h.hour_start
     UNION ALL
-    SELECT w.name, count(c.completed_at),
+    SELECT w.name, date_trunc('hour',c.completed_at,'UTC') AS hour_start, count(c.completed_at),
         coalesce(sum(c.input_tokens) FILTER (WHERE c.usage_known), 0),
         coalesce(sum(c.output_tokens) FILTER (WHERE c.usage_known), 0)
     FROM window_bounds w LEFT JOIN detail_calls c ON c.completed_at >= w.from_at AND c.completed_at < w.until_at
         AND (c.completed_at < w.full_from OR c.completed_at >= w.full_until)
-    GROUP BY w.name
+    GROUP BY w.name,date_trunc('hour',c.completed_at,'UTC')
 ), window_totals AS (
     SELECT name, sum(calls) AS calls, sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens
     FROM window_parts GROUP BY name
+), recent_hours AS (
+    SELECT h.hour_start FROM bounds b CROSS JOIN LATERAL generate_series(b.hour_at-interval '24 hours', b.hour_at, interval '1 hour') h(hour_start)
+    WHERE h.hour_start < b.now_at
+), hourly_credit_parts AS (
+    SELECT h.hour_start,sum(h.credits) credits FROM stats_model_credit_hourly h JOIN window_bounds w ON w.name='last_24h' AND h.hour_start>=w.full_from AND h.hour_start<w.full_until
+    WHERE sqlc.arg(visible_users)::uuid[] IS NULL OR h.user_id=ANY(sqlc.arg(visible_users)::uuid[]) GROUP BY 1
+    UNION ALL
+    SELECT date_trunc('hour',e.occurred_at,'UTC'),-sum(e.credit_delta) FROM credit_ledger_entries e JOIN window_bounds w ON w.name='last_24h' AND e.occurred_at>=w.from_at AND e.occurred_at<w.until_at
+      AND (e.occurred_at<w.full_from OR e.occurred_at>=w.full_until)
+    WHERE e.category='model' AND e.entry_type IN ('charge','refund') AND (sqlc.arg(visible_users)::uuid[] IS NULL OR e.user_id=ANY(sqlc.arg(visible_users)::uuid[])) GROUP BY 1
 ), daily_call_parts AS (
     SELECT (h.hour_start AT TIME ZONE 'Asia/Shanghai')::date AS day,
         sum(h.calls) AS calls, sum(h.input_tokens) AS input_tokens, sum(h.output_tokens) AS output_tokens
@@ -225,21 +273,71 @@ WITH bounds AS NOT MATERIALIZED (
         AND e.category = 'model' AND e.entry_type IN ('charge', 'refund') GROUP BY 1
 ), credits_by_day AS (
     SELECT day, sum(credits) AS credits FROM daily_credit_parts GROUP BY day
+), prior_lengths AS (SELECT 1 AS n UNION ALL SELECT 7 UNION ALL SELECT 30 UNION ALL SELECT 90),
+prior_ranges AS (
+    SELECT n, CASE WHEN n=1 THEN b.now_at-interval '48 hours'
+                   ELSE ((b.today-2*n+1)::timestamp AT TIME ZONE 'Asia/Shanghai') END lo,
+           b.now_at-n*interval '24 hours' hi FROM bounds b CROSS JOIN prior_lengths
+), prior_hours AS (
+    SELECT n,lo,hi,date_trunc('hour',lo,'UTC') + CASE WHEN lo=date_trunc('hour',lo,'UTC') THEN interval '0' ELSE interval '1 hour' END full_lo,
+           date_trunc('hour',hi,'UTC') full_hi FROM prior_ranges
+    -- 回填起点之前的小时桶没有成员归属，不能把残缺的上期当成完整基线。
+    WHERE sqlc.arg(visible_users)::uuid[] IS NULL OR lo >= (SELECT from_hour FROM stats_model_user_backfill)
+), prior_edges AS (
+    SELECT n,lo,full_lo hi FROM prior_hours WHERE lo<full_lo UNION ALL SELECT n,full_hi,hi FROM prior_hours WHERE full_hi<hi
+), prior_calls AS (
+    SELECT w.n,sum(h.calls) calls,sum(h.input_tokens) input_tokens,sum(h.output_tokens) output_tokens
+    -- 清除最后一次调用会留下归零的小时桶，它不构成可比较的上期记录。
+    FROM prior_hours w JOIN stats_model_hourly h ON h.hour_start>=w.full_lo AND h.hour_start<w.full_hi AND h.calls>0
+    WHERE sqlc.arg(visible_users)::uuid[] IS NULL OR h.user_id=ANY(sqlc.arg(visible_users)::uuid[]) GROUP BY w.n
+    UNION ALL SELECT w.n,count(*),coalesce(sum(c.input_tokens) FILTER(WHERE c.usage_known),0),coalesce(sum(c.output_tokens) FILTER(WHERE c.usage_known),0)
+    FROM prior_edges w JOIN model_calls c ON c.completed_at>=w.lo AND c.completed_at<w.hi AND c.status<>'running'
+    WHERE sqlc.arg(visible_users)::uuid[] IS NULL OR c.user_id=ANY(sqlc.arg(visible_users)::uuid[]) GROUP BY w.n
+), prior_credits AS (
+    SELECT w.n,sum(h.credits) credits FROM prior_hours w JOIN stats_model_credit_hourly h ON h.hour_start>=w.full_lo AND h.hour_start<w.full_hi
+    WHERE sqlc.arg(visible_users)::uuid[] IS NULL OR h.user_id=ANY(sqlc.arg(visible_users)::uuid[]) GROUP BY w.n
+    UNION ALL SELECT w.n,-sum(e.credit_delta) FROM prior_edges w JOIN credit_ledger_entries e ON e.occurred_at>=w.lo AND e.occurred_at<w.hi
+    WHERE e.category='model' AND e.entry_type IN ('charge','refund') AND (sqlc.arg(visible_users)::uuid[] IS NULL OR e.user_id=ANY(sqlc.arg(visible_users)::uuid[])) GROUP BY w.n
 ), message_models AS (
-    SELECT t.model_id, count(*) AS messages
+    SELECT t.model_id, count(*) FILTER (WHERE t.started_at >= b.now_at-interval '24 hours') AS recent,
+        count(*) FILTER (WHERE t.started_at >= ((b.today-6)::timestamp AT TIME ZONE 'Asia/Shanghai')) AS week,
+        count(*) FILTER (WHERE t.started_at >= ((b.today-29)::timestamp AT TIME ZONE 'Asia/Shanghai')) AS month,
+        count(*) AS quarter
     FROM session_turns t JOIN sessions s ON s.id = t.session_id CROSS JOIN bounds b
     WHERE (sqlc.arg(visible_users)::uuid[] IS NULL OR s.owner_user_id = ANY(sqlc.arg(visible_users)::uuid[]))
       AND s.parent_session_id IS NULL AND s.reporting_enabled_at IS NOT NULL
       AND NOT s.placeholder AND s.deleted_at IS NULL AND s.purged_at IS NULL AND s.started_at < b.now_at
-      AND t.started_at >= b.now_at - interval '24 hours' AND t.started_at < b.now_at
+      AND t.started_at >= ((b.today-89)::timestamp AT TIME ZONE 'Asia/Shanghai') AND t.started_at < b.now_at
     GROUP BY t.model_id
+), distribution_rows AS (
+    SELECT p.model_id, coalesce(nullif(btrim(m.display_name), ''),nullif(btrim(m.model_id), '')) AS name,
+        v.n, CASE v.n WHEN 1 THEN p.recent WHEN 7 THEN p.week WHEN 30 THEN p.month ELSE p.quarter END AS messages
+    FROM message_models p LEFT JOIN models m ON m.id=p.model_id CROSS JOIN prior_lengths v
+), distributions AS (
+    SELECT w.n,jsonb_build_object('from',CASE WHEN w.n=1 THEN b.now_at-interval '24 hours' ELSE ((b.today-w.n+1)::timestamp AT TIME ZONE 'Asia/Shanghai') END,
+        'until',b.now_at,'total_messages',coalesce(sum(p.messages),0),'models',coalesce(jsonb_agg(jsonb_build_object('id',p.model_id,'name',p.name,'messages',p.messages)
+        ORDER BY p.messages DESC,p.model_id NULLS LAST) FILTER (WHERE p.messages>0),'[]'::jsonb)) AS value
+    FROM prior_lengths w CROSS JOIN bounds b LEFT JOIN distribution_rows p ON p.n=w.n GROUP BY w.n,b.now_at,b.today
 )
-SELECT jsonb_build_object(
-    'timezone', 'Asia/Shanghai', 'generated_at', (SELECT now_at FROM bounds),
+SELECT (jsonb_build_object(
+    'timezone', 'Asia/Shanghai',
+    'generated_at', (SELECT now_at FROM bounds))
+|| CASE WHEN sqlc.arg(block)::text IN ('', 'usage') THEN jsonb_build_object(
+    'previous_usage', (SELECT jsonb_object_agg(n,jsonb_build_object('model_calls',p.calls,'input_tokens',p.input_tokens,'output_tokens',p.output_tokens,'credits',c.credits::text))
+        FROM prior_lengths LEFT JOIN (SELECT n,sum(calls) calls,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens FROM prior_calls GROUP BY n) p USING(n)
+        LEFT JOIN (SELECT n,sum(credits) credits FROM prior_credits GROUP BY n) c USING(n)),
+    'hours', (SELECT jsonb_agg(jsonb_build_object('date',to_char(h.hour_start AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:00'),
+        'model_calls',coalesce(p.calls,0),'input_tokens',coalesce(p.input_tokens,0),'output_tokens',coalesce(p.output_tokens,0),'credits',coalesce(c.credits,0)::text) ORDER BY h.hour_start)
+        FROM recent_hours h LEFT JOIN window_parts p ON p.name='last_24h' AND h.hour_start=p.hour_start LEFT JOIN hourly_credit_parts c ON c.hour_start=h.hour_start),
     'last_24h', (SELECT jsonb_build_object('model_calls', calls, 'input_tokens', input_tokens, 'output_tokens', output_tokens)
         FROM window_totals WHERE name = 'last_24h'),
     'previous_24h', (SELECT jsonb_build_object('model_calls', calls, 'input_tokens', input_tokens, 'output_tokens', output_tokens)
         FROM window_totals WHERE name = 'previous_24h'),
+    'days', (SELECT jsonb_agg(jsonb_build_object('date', d.day::text,
+        'model_calls', coalesce(c.calls,0), 'input_tokens', coalesce(c.input_tokens,0),
+        'output_tokens', coalesce(c.output_tokens,0), 'credits', coalesce(e.credits,0)::text) ORDER BY d.day)
+        FROM days d LEFT JOIN calls_by_day c ON c.day = d.day LEFT JOIN credits_by_day e ON e.day = d.day)) ELSE '{}'::jsonb END
+|| CASE WHEN sqlc.arg(block)::text IN ('', 'quality') THEN jsonb_build_object(
     'last_30m', (SELECT jsonb_build_object(
         'tpm', coalesce(sum(input_tokens + output_tokens) FILTER (WHERE usage_known),0) / 30.0,
         'rpm', count(*) / 30.0,
@@ -247,19 +345,10 @@ SELECT jsonb_build_object(
         'model_success_rate', 100.0 * count(*) FILTER (WHERE status = 'succeeded') / nullif(count(*),0),
         'avg_response_time', (SELECT duration_ms FROM trimmed_durations WHERE metric = 'response'),
         'avg_first_token_time', (SELECT duration_ms FROM trimmed_durations WHERE metric = 'first_token'))
-        FROM detail_calls WHERE completed_at >= sqlc.arg(at)::timestamptz - interval '30 minutes'),
-    'message_distribution', jsonb_build_object(
-        'from', (SELECT now_at - interval '24 hours' FROM bounds), 'until', (SELECT now_at FROM bounds),
-        'total_messages', (SELECT coalesce(sum(messages), 0) FROM message_models),
-        'models', coalesce((SELECT jsonb_agg(jsonb_build_object('id', p.model_id,
-            'name', coalesce(nullif(btrim(m.display_name), ''), nullif(btrim(m.model_id), '')), 'messages', p.messages)
-            ORDER BY p.messages DESC, p.model_id NULLS LAST)
-            FROM message_models p LEFT JOIN models m ON m.id = p.model_id), '[]'::jsonb)),
-    'days', (SELECT jsonb_agg(jsonb_build_object('date', d.day::text,
-        'model_calls', coalesce(c.calls,0), 'input_tokens', coalesce(c.input_tokens,0),
-        'output_tokens', coalesce(c.output_tokens,0), 'credits', coalesce(e.credits,0)::text) ORDER BY d.day)
-        FROM days d LEFT JOIN calls_by_day c ON c.day = d.day LEFT JOIN credits_by_day e ON e.day = d.day)
-);
+        FROM detail_calls WHERE completed_at >= sqlc.arg(at)::timestamptz - interval '30 minutes')) ELSE '{}'::jsonb END
+|| CASE WHEN sqlc.arg(block)::text IN ('', 'distribution') THEN jsonb_build_object(
+    'message_distribution', (SELECT value FROM distributions WHERE n=1),
+    'message_distributions', (SELECT jsonb_object_agg(n,value) FROM distributions)) ELSE '{}'::jsonb END)::jsonb;
 
 -- name: ReportingSessionOverview :one
 WITH bounds AS (
@@ -277,19 +366,38 @@ WITH bounds AS (
     SELECT (s.started_at AT TIME ZONE 'Asia/Shanghai')::date AS day, count(*) AS total
     FROM roots s CROSS JOIN bounds b
     WHERE s.started_at >= ((b.today - 89)::timestamp AT TIME ZONE 'Asia/Shanghai') GROUP BY 1
-), activity_by_day AS (
-    SELECT (t.started_at AT TIME ZONE 'Asia/Shanghai')::date AS day,
-           count(*) AS messages, count(DISTINCT t.session_id) AS active_sessions
+), session_days AS (
+    SELECT (t.started_at AT TIME ZONE 'Asia/Shanghai')::date AS day,t.session_id,count(*) AS messages
     FROM session_turns t JOIN roots s ON s.id = t.session_id CROSS JOIN bounds b
-    WHERE t.started_at >= ((b.today - 89)::timestamp AT TIME ZONE 'Asia/Shanghai') AND t.started_at < b.now_at GROUP BY 1
+    WHERE t.started_at >= ((b.today - 89)::timestamp AT TIME ZONE 'Asia/Shanghai') AND t.started_at < b.now_at GROUP BY 1,2
+), activity_by_day AS (
+    SELECT day,sum(messages) messages,count(*) active_sessions FROM session_days GROUP BY day
 ), recent AS MATERIALIZED (
-    SELECT t.session_id, t.model_id, t.stop_reason, extract(epoch FROM (t.ended_at - t.started_at))::double precision AS seconds
+    SELECT t.started_at,t.session_id, t.model_id, t.stop_reason, extract(epoch FROM (t.ended_at - t.started_at))::double precision AS seconds
     FROM session_turns t JOIN roots s ON s.id = t.session_id CROSS JOIN bounds b
     WHERE t.started_at >= b.now_at - interval '24 hours' AND t.started_at < b.now_at
+), hour_activity AS (
+    SELECT date_trunc('hour',started_at,'UTC') hour_start,count(*) messages,count(DISTINCT session_id) active_sessions FROM recent GROUP BY 1
+), hour_new AS (
+    SELECT date_trunc('hour',started_at,'UTC') hour_start,count(*) new_sessions FROM roots CROSS JOIN bounds WHERE started_at>=now_at-interval '24 hours' GROUP BY 1
 ), per_session AS (
     SELECT session_id, count(*) AS messages FROM recent GROUP BY session_id
 ), per_model AS (
     SELECT model_id, count(*) AS messages FROM recent GROUP BY model_id
+), prior_windows AS (
+    SELECT n, CASE WHEN n=1 THEN b.now_at-interval '48 hours'
+                   ELSE (b.today-2*n+1)::timestamp AT TIME ZONE 'Asia/Shanghai' END AS from_at,
+           b.now_at - n * interval '24 hours' AS until_at
+    FROM bounds b CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 7 UNION ALL SELECT 30 UNION ALL SELECT 90) periods
+), prior_activity AS (
+    SELECT w.n, CASE WHEN created.history > 0 THEN jsonb_build_object(
+        'new_sessions', created.total, 'active_sessions', activity.sessions, 'messages', activity.messages) END AS value
+    FROM prior_windows w
+    CROSS JOIN LATERAL (SELECT count(*) AS history, count(*) FILTER (WHERE s.started_at >= w.from_at) AS total
+        FROM roots s WHERE s.started_at < w.until_at) created
+    CROSS JOIN LATERAL (SELECT count(*) AS messages,count(DISTINCT t.session_id) AS sessions
+        FROM session_turns t JOIN roots s ON s.id=t.session_id
+        WHERE t.started_at >= w.from_at AND t.started_at < w.until_at AND s.started_at < w.until_at) activity
 ), recent_summary AS (
     SELECT count(*) AS messages,
         jsonb_build_object(
@@ -308,37 +416,45 @@ WITH bounds AS (
         'p10', percentile_disc(0.1) WITHIN GROUP (ORDER BY messages),
         'p90', percentile_disc(0.9) WITHIN GROUP (ORDER BY messages)) AS distribution FROM per_session
 )
-SELECT jsonb_build_object(
-    'timezone', 'Asia/Shanghai', 'generated_at', b.now_at,
+SELECT (jsonb_build_object(
+    'timezone', 'Asia/Shanghai',
+    'generated_at', b.now_at)
+|| CASE WHEN sqlc.arg(block)::text IN ('', 'activity') THEN jsonb_build_object(
     'total_sessions', (SELECT count(*) FROM roots),
+    'previous_activity', (SELECT jsonb_object_agg(n,value) FROM prior_activity),
     'new_sessions_24h', (SELECT count(*) FROM roots WHERE started_at >= b.now_at - interval '24 hours'),
-    'active_sessions_24h', c.sessions,
+    'active_sessions_24h', (SELECT count(*) FROM per_session),
+    'active_by_range', (SELECT jsonb_build_object('7',count(DISTINCT session_id) FILTER (WHERE day>=b.today-6),'30',count(DISTINCT session_id) FILTER (WHERE day>=b.today-29),'90',count(DISTINCT session_id)) FROM session_days),
+    'hours', (SELECT jsonb_agg(jsonb_build_object('date',to_char(h.hour_start AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:00'),'new_sessions',coalesce(n.new_sessions,0),'active_sessions',coalesce(a.active_sessions,0),'messages',coalesce(a.messages,0)) ORDER BY h.hour_start)
+        FROM generate_series(date_trunc('hour',b.now_at-interval '24 hours','UTC'),date_trunc('hour',b.now_at,'UTC'),interval '1 hour') h(hour_start)
+        LEFT JOIN hour_activity a USING(hour_start) LEFT JOIN hour_new n USING(hour_start) WHERE h.hour_start<b.now_at),
     'total_messages', (SELECT count(*) FROM session_turns t JOIN roots s ON s.id = t.session_id WHERE t.started_at < b.now_at),
-    'last_24h', jsonb_build_object('from', b.now_at - interval '24 hours', 'until', b.now_at,
+    'days', (SELECT jsonb_agg(jsonb_build_object('date', d.day::text, 'new_sessions', coalesce(n.total, 0),
+        'active_sessions', coalesce(a.active_sessions, 0), 'messages', coalesce(a.messages, 0)) ORDER BY d.day)
+        FROM days d LEFT JOIN new_by_day n ON n.day = d.day LEFT JOIN activity_by_day a ON a.day = d.day)) ELSE '{}'::jsonb END
+|| CASE WHEN sqlc.arg(block)::text IN ('', 'messages') THEN jsonb_build_object(
+    'last_24h', (SELECT jsonb_build_object('from', b.now_at - interval '24 hours', 'until', b.now_at,
         'messages', r.messages, 'outcomes', r.outcomes, 'duration_seconds', r.duration_seconds,
         'messages_per_session', c.distribution,
         'models', coalesce((SELECT jsonb_agg(jsonb_build_object('id', p.model_id,
             'name', coalesce(nullif(btrim(m.display_name), ''), nullif(btrim(m.model_id), '')), 'messages', p.messages)
             ORDER BY p.messages DESC, p.model_id NULLS LAST)
-            FROM per_model p LEFT JOIN models m ON m.id = p.model_id), '[]'::jsonb)),
-    'days', (SELECT jsonb_agg(jsonb_build_object('date', d.day::text, 'new_sessions', coalesce(n.total, 0),
-        'active_sessions', coalesce(a.active_sessions, 0), 'messages', coalesce(a.messages, 0)) ORDER BY d.day)
-        FROM days d LEFT JOIN new_by_day n ON n.day = d.day LEFT JOIN activity_by_day a ON a.day = d.day)
-) FROM bounds b CROSS JOIN recent_summary r CROSS JOIN message_counts c;
+            FROM per_model p LEFT JOIN models m ON m.id = p.model_id), '[]'::jsonb)) FROM recent_summary r CROSS JOIN message_counts c)) ELSE '{}'::jsonb END)::jsonb FROM bounds b;
 
 -- name: ReportingMembersOverview :one
 WITH bounds AS (
     SELECT sqlc.arg(at)::timestamptz AS now_at,
-           (sqlc.arg(at)::timestamptz AT TIME ZONE 'Asia/Shanghai')::date AS today
+           sqlc.arg(from_time)::timestamptz AS from_at,CASE WHEN sqlc.arg(hourly)::boolean THEN 'hour' ELSE 'day' END unit
 ), members AS MATERIALIZED (
     SELECT id, created_at FROM users WHERE deleted_at IS NULL
       AND (sqlc.arg(visible_users)::uuid[] IS NULL OR id = ANY(sqlc.arg(visible_users)::uuid[]))
 ), days AS (
-    SELECT d.day::date AS day
-    FROM bounds b CROSS JOIN LATERAL generate_series((b.today - 89)::timestamp, b.today::timestamp, interval '1 day') AS d(day)
+    SELECT d.bucket AS day FROM bounds b CROSS JOIN LATERAL generate_series(date_trunc(b.unit,b.from_at AT TIME ZONE 'Asia/Shanghai'),date_trunc(b.unit,b.now_at AT TIME ZONE 'Asia/Shanghai'), CASE WHEN sqlc.arg(hourly)::boolean THEN interval '1 hour' ELSE interval '1 day' END) d(bucket)
+    WHERE NOT sqlc.arg(hourly)::boolean OR d.bucket < (b.now_at AT TIME ZONE 'Asia/Shanghai')
 ), activity AS MATERIALIZED (
-    SELECT s.owner_user_id, (t.started_at AT TIME ZONE 'Asia/Shanghai')::date AS day,
-           count(*) FILTER (WHERE t.started_at >= b.now_at - interval '168 hours'
+    SELECT s.owner_user_id, date_trunc(b.unit,t.started_at AT TIME ZONE 'Asia/Shanghai') AS day,
+           bool_or(t.started_at>=b.from_at) AS selected,
+           count(*) FILTER (WHERE t.started_at >= sqlc.arg(depth_from)::timestamptz
                AND s.parent_session_id IS NULL AND s.reporting_enabled_at IS NOT NULL AND NOT s.placeholder
                AND s.deleted_at IS NULL AND s.purged_at IS NULL AND s.started_at < b.now_at) AS sent_messages,
            bool_or(t.started_at >= b.now_at - interval '168 hours') AS last_7d,
@@ -347,8 +463,8 @@ WITH bounds AS (
            bool_or(t.started_at >= b.now_at - interval '48 hours' AND t.started_at < b.now_at - interval '24 hours') AS previous_24h
     FROM session_turns t JOIN sessions s ON s.id = t.session_id
         JOIN members m ON m.id = s.owner_user_id CROSS JOIN bounds b
-    WHERE t.started_at >= ((b.today - 89)::timestamp AT TIME ZONE 'Asia/Shanghai') AND t.started_at < b.now_at
-    GROUP BY s.owner_user_id, (t.started_at AT TIME ZONE 'Asia/Shanghai')::date
+    WHERE t.started_at >= least(b.from_at,b.now_at-interval '336 hours') AND t.started_at < b.now_at
+    GROUP BY s.owner_user_id, date_trunc(b.unit,t.started_at AT TIME ZONE 'Asia/Shanghai')
 ), summary AS (
     SELECT count(DISTINCT owner_user_id) FILTER (WHERE last_7d) AS last_7d,
            count(DISTINCT owner_user_id) FILTER (WHERE previous_7d) AS previous_7d,
@@ -356,12 +472,12 @@ WITH bounds AS (
            count(DISTINCT owner_user_id) FILTER (WHERE previous_24h) AS previous_24h
     FROM activity
 ), new_by_day AS (
-    SELECT (m.created_at AT TIME ZONE 'Asia/Shanghai')::date AS day, count(*) AS total
+    SELECT date_trunc(b.unit,m.created_at AT TIME ZONE 'Asia/Shanghai') AS day, count(*) AS total
     FROM members m CROSS JOIN bounds b
-    WHERE m.created_at >= ((b.today - 89)::timestamp AT TIME ZONE 'Asia/Shanghai') AND m.created_at < b.now_at
+    WHERE m.created_at >= b.from_at AND m.created_at < b.now_at
     GROUP BY 1
 ), active_by_day AS (
-    SELECT day, count(*) AS total FROM activity GROUP BY day
+    SELECT day, count(*) AS total FROM activity WHERE selected GROUP BY day
 ), member_counts AS MATERIALIZED (
     SELECT m.id, coalesce(sum(a.sent_messages), 0)::bigint AS messages
     FROM members m LEFT JOIN activity a ON a.owner_user_id = m.id GROUP BY m.id
@@ -370,22 +486,49 @@ WITH bounds AS (
 ), leaders AS (
     SELECT id, messages FROM member_counts WHERE messages > 0 ORDER BY messages DESC, id LIMIT 15
 )
-SELECT jsonb_build_object(
+SELECT (jsonb_build_object(
+    'timezone', 'Asia/Shanghai',
+    'generated_at', (SELECT now_at FROM bounds))
+|| CASE WHEN sqlc.arg(block)::text IN ('', 'activity') THEN jsonb_build_object(
+    'total_members', (SELECT count(*) FROM members),
+    'selected_active', (SELECT count(DISTINCT owner_user_id) FROM activity WHERE selected),
+    'last_7d', (SELECT jsonb_build_object('active_members', summary.last_7d) FROM summary),
+    'previous_7d', (SELECT jsonb_build_object('active_members', summary.previous_7d) FROM summary),
+    'last_24h', (SELECT jsonb_build_object('active_members', summary.last_24h) FROM summary),
+    'previous_24h', (SELECT jsonb_build_object('active_members', summary.previous_24h) FROM summary),
+    'days', (SELECT jsonb_agg(jsonb_build_object('date', to_char(d.day,CASE WHEN sqlc.arg(hourly)::boolean THEN 'YYYY-MM-DD HH24:00' ELSE 'YYYY-MM-DD' END), 'new_members', coalesce(n.total, 0), 'active_members', coalesce(a.total, 0)) ORDER BY d.day)
+             FROM days d LEFT JOIN new_by_day n ON n.day = d.day LEFT JOIN active_by_day a ON a.day = d.day)) ELSE '{}'::jsonb END
+|| CASE WHEN sqlc.arg(block)::text IN ('', 'depth') THEN jsonb_build_object(
     'message_depth', jsonb_build_object(
         'percentiles', coalesce((SELECT jsonb_agg(o.counts[greatest(1, (p.rank * o.n + 99) / 100)::int] ORDER BY p.rank)
             FROM ordered_counts o CROSS JOIN generate_series(0, 100) AS p(rank) WHERE o.n > 0), '[]'::jsonb),
         'top_members', coalesce((SELECT jsonb_agg(jsonb_build_object('id', u.id, 'name', u.name, 'email', u.email,
             'avatar_url', coalesce(nullif(btrim(u.custom_avatar_url), ''), nullif(btrim(u.avatar_url), '')), 'messages', l.messages)
-            ORDER BY l.messages DESC, l.id) FROM leaders l JOIN users u ON u.id = l.id), '[]'::jsonb)),
-    'total_members', (SELECT count(*) FROM members),
-    'last_7d', jsonb_build_object('active_members', summary.last_7d),
-    'previous_7d', jsonb_build_object('active_members', summary.previous_7d),
-    'last_24h', jsonb_build_object('active_members', summary.last_24h),
-    'previous_24h', jsonb_build_object('active_members', summary.previous_24h),
-    'timezone', 'Asia/Shanghai', 'generated_at', (SELECT now_at FROM bounds),
-    'days', (SELECT jsonb_agg(jsonb_build_object('date', d.day::text, 'new_members', coalesce(n.total, 0), 'active_members', coalesce(a.total, 0)) ORDER BY d.day)
-             FROM days d LEFT JOIN new_by_day n ON n.day = d.day LEFT JOIN active_by_day a ON a.day = d.day)
-) FROM summary;
+            ORDER BY l.messages DESC, l.id) FROM leaders l JOIN users u ON u.id = l.id), '[]'::jsonb))) ELSE '{}'::jsonb END)::jsonb;
+
+-- name: OverviewPreviousActivity :one
+WITH scoped_sessions AS NOT MATERIALIZED (
+    SELECT s.id, s.owner_user_id,
+        s.parent_session_id IS NULL AND s.reporting_enabled_at IS NOT NULL AND NOT s.placeholder
+        AND s.deleted_at IS NULL AND s.purged_at IS NULL AND s.started_at < sqlc.arg(until_time)::timestamptz AS root_visible
+    FROM sessions s
+    WHERE sqlc.arg(visible_users)::uuid[] IS NULL OR s.owner_user_id=ANY(sqlc.arg(visible_users)::uuid[])
+), history AS (
+    -- 与会话分析一致：有历史根会话但上期无消息时，基线为 0 而非未采集。
+    SELECT EXISTS(SELECT FROM scoped_sessions WHERE root_visible) AS known
+)
+SELECT jsonb_build_object(
+    'new_members', (SELECT count(*) FILTER (WHERE u.created_at >= sqlc.arg(from_time)::timestamptz)
+        FROM users u WHERE u.deleted_at IS NULL AND u.created_at < sqlc.arg(until_time)::timestamptz
+          AND (sqlc.arg(visible_users)::uuid[] IS NULL OR u.id=ANY(sqlc.arg(visible_users)::uuid[])) HAVING count(*)>0),
+    'active_members', nullif(count(DISTINCT owner_user_id) FILTER (WHERE member_visible),0),
+    'active_sessions', CASE WHEN (SELECT known FROM history) THEN count(DISTINCT session_id) FILTER (WHERE root_visible) END,
+    'messages', CASE WHEN (SELECT known FROM history) THEN count(*) FILTER (WHERE root_visible) END)
+FROM (
+    SELECT s.owner_user_id,t.session_id,u.deleted_at IS NULL AS member_visible,s.root_visible
+    FROM session_turns t JOIN scoped_sessions s ON s.id=t.session_id JOIN users u ON u.id=s.owner_user_id
+    WHERE t.started_at >= sqlc.arg(from_time)::timestamptz AND t.started_at < sqlc.arg(until_time)::timestamptz
+) facts;
 
 -- name: ReportingMemberAnalysis :one
 WITH bounds AS (
@@ -400,6 +543,29 @@ WITH bounds AS (
            coalesce(nullif(btrim(custom_avatar_url), ''), nullif(btrim(avatar_url), '')) AS avatar_url
     FROM users WHERE id = sqlc.arg(user_id)::uuid AND deleted_at IS NULL
       AND (sqlc.arg(visible_users)::uuid[] IS NULL OR id = ANY(sqlc.arg(visible_users)::uuid[]))
+), token_bounds AS (
+    SELECT sqlc.arg(token_from)::timestamptz AS lo, now_at AS hi,
+        CASE WHEN sqlc.arg(hourly)::boolean THEN 'hour' ELSE 'day' END AS unit
+    FROM bounds
+), token_hours AS (
+    SELECT h.hour_start AS at_time, h.input_tokens, h.output_tokens
+    FROM stats_model_hourly h JOIN member m ON m.id=h.user_id CROSS JOIN token_bounds b
+    WHERE h.hour_start >= b.lo AND h.hour_start < date_trunc('hour',b.hi,'UTC')
+    UNION ALL
+    SELECT c.completed_at, c.input_tokens, c.output_tokens
+    FROM model_calls c JOIN member m ON m.id=c.user_id CROSS JOIN token_bounds b
+    WHERE c.status <> 'running' AND c.usage_known AND c.completed_at >= b.lo AND c.completed_at < b.hi
+      AND (c.completed_at < date_trunc('hour',b.lo,'UTC') + CASE WHEN b.lo=date_trunc('hour',b.lo,'UTC') THEN interval '0' ELSE interval '1 hour' END
+           OR c.completed_at >= date_trunc('hour',b.hi,'UTC'))
+), token_totals AS (
+    SELECT date_trunc(b.unit,h.at_time AT TIME ZONE 'Asia/Shanghai') AS bucket,
+        sum(h.input_tokens) AS input_tokens,sum(h.output_tokens) AS output_tokens
+    FROM token_hours h CROSS JOIN token_bounds b GROUP BY 1
+), token_points AS (
+    SELECT d.bucket,coalesce(t.input_tokens,0) AS input_tokens,coalesce(t.output_tokens,0) AS output_tokens
+    FROM token_bounds b CROSS JOIN LATERAL generate_series(date_trunc(b.unit,b.lo AT TIME ZONE 'Asia/Shanghai'),
+        date_trunc(b.unit,(b.hi-interval '1 microsecond') AT TIME ZONE 'Asia/Shanghai'),('1 ' || b.unit)::interval) d(bucket)
+    LEFT JOIN token_totals t USING(bucket)
 ), roots AS MATERIALIZED (
     SELECT s.id, s.title, s.started_at, s.last_active_at,
            CASE WHEN s.turn_count_verified THEN s.turn_count ELSE NULL END AS turn_count
@@ -422,13 +588,15 @@ SELECT jsonb_build_object(
     'timezone', 'Asia/Shanghai', 'generated_at', b.now_at,
     'member', jsonb_build_object('id', m.id, 'name', m.name, 'email', m.email, 'status', m.status, 'avatar_url', m.avatar_url,
         'groups', coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'name', g.name) ORDER BY g.created_at, g.id)
-            FROM groups g WHERE g.deleted_at IS NULL AND EXISTS (
+            FROM groups g WHERE g.deleted_at IS NULL AND (sqlc.arg(visible_groups)::uuid[] IS NULL OR g.id=ANY(sqlc.arg(visible_groups)::uuid[])) AND EXISTS (
                 SELECT 1 FROM group_users gu WHERE gu.group_id = g.id AND gu.user_id = m.id AND gu.removed_at IS NULL)), '[]'::jsonb)),
     'summary', jsonb_build_object('from', b.summary_from, 'until', b.now_at,
         'tasks', (SELECT count(*) FROM roots WHERE started_at >= b.summary_from),
         'conversations', (SELECT coalesce(sum(recent_conversations), 0) FROM activity),
         'credits', (SELECT coalesce(-sum(e.credit_delta), 0)::text FROM credit_ledger_entries e
             WHERE e.user_id = m.id AND e.entry_type IN ('charge', 'refund') AND e.occurred_at >= b.summary_from AND e.occurred_at < b.now_at)),
+    'token_trend', (SELECT jsonb_agg(jsonb_build_object('date',CASE WHEN sqlc.arg(hourly)::boolean THEN to_char(bucket,'YYYY-MM-DD HH24:MI') ELSE to_char(bucket,'YYYY-MM-DD') END,
+        'input_tokens',input_tokens,'output_tokens',output_tokens) ORDER BY bucket) FROM token_points),
     'created_resources', jsonb_build_object(
         'models', (SELECT count(*) FROM models WHERE owner_user_id = m.id AND deleted_at IS NULL),
         'knowledge_bases', NULL,
@@ -546,6 +714,95 @@ WHERE s.reporting_enabled_at IS NOT NULL AND s.deleted_at IS NULL AND s.purged_a
     AND (p.f->>'resource_id' IS NULL AND p.f->>'resource_version' IS NULL OR EXISTS (
         SELECT 1 FROM session_resource_snapshot_items ri WHERE ri.session_id = t.session_id AND ri.snapshot_id = t.resources_snapshot_id
             AND (p.f->>'resource_id' IS NULL OR ri.resource_id = p.f->>'resource_id') AND (p.f->>'resource_version' IS NULL OR ri.version = p.f->>'resource_version')));
+
+
+-- name: ResourcePanel :one
+WITH cohort AS NOT MATERIALIZED (SELECT s.id,s.owner_user_id uid,r.id root FROM sessions s JOIN sessions r ON r.id=coalesce(s.parent_session_id,s.id) AND r.owner_user_id=s.owner_user_id
+ JOIN users u ON u.id=s.owner_user_id WHERE r.parent_session_id IS NULL AND NOT r.placeholder AND r.reporting_enabled_at IS NOT NULL AND r.deleted_at IS NULL AND r.purged_at IS NULL
+ AND NOT s.placeholder AND s.reporting_enabled_at IS NOT NULL AND s.deleted_at IS NULL AND s.purged_at IS NULL
+ AND (sqlc.arg(visible_users)::uuid[] IS NULL OR s.owner_user_id=ANY(sqlc.arg(visible_users)::uuid[])) AND (sqlc.arg(member)::text='' OR strpos(lower(u.name||' '||u.email||' '||u.id::text),lower(sqlc.arg(member)::text))>0)),
+ bulk_cohort AS MATERIALIZED (SELECT * FROM cohort),
+ window_turns AS NOT MATERIALIZED (SELECT s.uid,s.root,t.session_id,t.turn_index,t.started_at,t.resources_snapshot_id,t.snapshot_covered_types,t.usage_covered_types,t.expert_id FROM cohort s JOIN session_turns t ON t.session_id=s.id WHERE t.started_at >= sqlc.arg(previous_from)::timestamptz AND t.started_at < sqlc.arg(until_time)::timestamptz AND (t.started_at < sqlc.arg(previous_until)::timestamptz OR t.started_at >= sqlc.arg(from_time)::timestamptz)),
+ turns AS NOT MATERIALIZED (SELECT * FROM window_turns WHERE started_at >= sqlc.arg(from_time)::timestamptz),
+ available AS (SELECT DISTINCT t.root,t.session_id,t.turn_index,i.catalog_resource_id rid,
+     coalesce(sqlc.arg(kind)::text='expert' AND t.expert_id=i.catalog_resource_id,false) expert_used,
+     (sqlc.arg(kind)::text IN ('skill','expert','connector') OR coalesce(sqlc.arg(kind)::text=ANY(t.usage_covered_types),false)) AS observed
+     FROM turns t JOIN session_resource_snapshot_items i ON i.session_id=t.session_id AND i.snapshot_id=t.resources_snapshot_id WHERE sqlc.arg(kind)::text=ANY(t.snapshot_covered_types) AND i.kind=sqlc.arg(kind)::text AND i.enabled AND i.available AND i.catalog_resource_id IS NOT NULL),
+ builtin_keys AS (
+     SELECT b.key::text AS raw_key, (b.value->>'id')::uuid AS id, b.value->>'name' AS name
+     FROM jsonb_each(sqlc.arg(builtins)::jsonb) b),
+ window_events AS (
+ SELECT t.uid,t.root,t.session_id,t.turn_index,t.started_at,u.resource_id rid,coalesce(u.resource_id::text,'unattributed') key,u.use_count n,u.failed_count failed,CASE WHEN u.failed_count IS NOT NULL THEN u.use_count END known,NULL::int duration,NULL::text tool FROM window_turns t JOIN session_turn_resource_usages u USING(session_id,turn_index) WHERE u.resource_type=sqlc.arg(kind)::text
+ -- 新轮次已有按技能汇总的记录。仅在同一轮没有技能汇总时读取原始事件。
+ UNION ALL SELECT t.uid,t.root,t.session_id,t.turn_index,t.started_at,coalesce(b.id,k.id),coalesce(b.id::text,k.id::text,'unattributed'),
+     1,(NOT e.ok)::int,1,NULL,NULL
+ FROM window_turns t JOIN session_skill_events e USING(session_id,turn_index)
+ LEFT JOIN builtin_keys b ON b.raw_key=e.skill_id
+ -- 专家可改绑同名技能；历史事件只能使用固定内置映射或直接上报的 UUID。
+ LEFT JOIN skills k ON b.id IS NULL AND k.id::text=lower(e.skill_id)
+ WHERE sqlc.arg(kind)::text='skill' AND NOT EXISTS (
+     SELECT FROM session_turn_resource_usages u WHERE u.session_id=t.session_id AND u.turn_index=t.turn_index AND u.resource_type='skill')
+ UNION ALL SELECT c.uid,c.root,NULL,NULL,t.first_at,t.expert_id,coalesce(t.expert_id::text,'general'),t.n,NULL,NULL,NULL,NULL
+ FROM (SELECT session_id,expert_id,min(started_at) first_at,count(*) n FROM session_turns
+       WHERE sqlc.arg(kind)::text='expert' AND started_at>=sqlc.arg(previous_from)::timestamptz AND started_at<sqlc.arg(until_time)::timestamptz
+         -- 历史轮次没有专家采集依据时，不将其计为通用助理。
+         AND (expert_id IS NOT NULL OR report_hash_version IS NOT NULL OR 'expert'=ANY(snapshot_covered_types))
+         AND (started_at<sqlc.arg(previous_until)::timestamptz OR started_at>=sqlc.arg(from_time)::timestamptz)
+         AND (sqlc.arg(visible_users)::uuid[] IS NULL AND sqlc.arg(member)::text='' OR session_id IN (SELECT id FROM bulk_cohort))
+       GROUP BY session_id,expert_id,(started_at>=sqlc.arg(from_time)::timestamptz),date_trunc(CASE WHEN sqlc.arg(hourly)::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai')) t
+ JOIN bulk_cohort c ON c.id=t.session_id
+ UNION ALL SELECT c.uid,c.root,c.id,NULL,m.started_at,m.connector_id,m.connector_id::text,1,(m.status='failed')::int,(m.status IN ('succeeded','failed'))::int,m.duration_ms,m.tool_id::text FROM bulk_cohort c JOIN mcp_tool_calls m ON m.session_id=c.id AND m.user_id=c.uid WHERE sqlc.arg(kind)::text='connector' AND m.started_at >=sqlc.arg(previous_from)::timestamptz AND m.started_at <sqlc.arg(until_time)::timestamptz AND (m.started_at < sqlc.arg(previous_until)::timestamptz OR m.started_at >= sqlc.arg(from_time)::timestamptz)),
+ events AS (SELECT * FROM window_events WHERE started_at >= sqlc.arg(from_time)::timestamptz),
+ usage AS (SELECT key,count(DISTINCT uid) users,count(DISTINCT root) tasks,sum(n) uses,sum(failed) failed,sum(known) known,percentile_cont(0.95) WITHIN GROUP(ORDER BY duration) p95 FROM events GROUP BY key),
+ task_adoption AS (SELECT a.rid,a.root,bool_or(a.expert_used OR e.rid IS NOT NULL) adopted,bool_and(a.observed) observed FROM available a LEFT JOIN events e USING(session_id,turn_index,rid) GROUP BY a.rid,a.root),
+ adoption AS (SELECT rid::text key,count(*) available,bool_and(observed) observed,
+     CASE WHEN bool_and(adopted OR observed) THEN count(*) FILTER(WHERE adopted) END adopted FROM task_adoption GROUP BY rid),
+ -- 有实际事件就保留已知用量；仅有快照时，只有该资源所有可用轮次都覆盖了用量才能填零。
+ totals AS (SELECT coalesce(u.key,a.key) key,(u.key IS NOT NULL OR a.observed) observed,
+     coalesce(users,CASE WHEN a.observed THEN 0 END) users,
+     coalesce(tasks,CASE WHEN a.observed THEN 0 END) tasks,
+     coalesce(uses,CASE WHEN a.observed THEN 0 END) uses,
+     failed,known,p95,coalesce(available,0) available,CASE WHEN sqlc.arg(kind)::text<>'connector' THEN adopted END adopted
+     FROM usage u FULL JOIN adoption a USING(key)),
+ directory AS (SELECT id::text key,name,origin FROM skills WHERE sqlc.arg(kind)::text='skill' UNION ALL SELECT id::text,name,origin FROM experts WHERE sqlc.arg(kind)::text='expert' UNION ALL SELECT id::text,name,origin FROM rules WHERE sqlc.arg(kind)::text='rule' UNION ALL SELECT id::text,name,origin FROM connectors WHERE sqlc.arg(kind)::text='connector' UNION ALL SELECT id::text,name,ownership_type FROM knowledge_bases WHERE sqlc.arg(kind)::text='knowledge_base'),
+ -- Collapse repeated calls/turns before distinct counts. Keep raw events for latency and same-turn adoption.
+ bucket_usage AS (SELECT date_trunc(CASE WHEN sqlc.arg(hourly)::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai') bucket,
+     started_at>=sqlc.arg(from_time)::timestamptz current_period,uid,root,key,(rid IS NOT NULL OR key='general') identified,sum(n) n
+     FROM window_events WHERE sqlc.arg(kind)::text<>'expert' GROUP BY 1,2,3,4,5,6
+     UNION ALL SELECT date_trunc(CASE WHEN sqlc.arg(hourly)::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai'),
+        started_at>=sqlc.arg(from_time)::timestamptz,uid,root,key,(rid IS NOT NULL OR key='general'),n FROM window_events WHERE sqlc.arg(kind)::text='expert'),
+ card_daily AS (SELECT to_char(bucket,CASE WHEN sqlc.arg(hourly)::boolean THEN 'YYYY-MM-DD HH24:00' ELSE 'YYYY-MM-DD' END) AS day,
+     count(DISTINCT key) FILTER (WHERE identified) resources,count(DISTINCT uid) users,count(DISTINCT root) tasks,sum(n) uses FROM bucket_usage WHERE current_period GROUP BY bucket),
+ daily AS (SELECT day,users,tasks,uses FROM card_daily WHERE sqlc.arg(selected)::text=''
+     UNION ALL SELECT to_char(bucket,CASE WHEN sqlc.arg(hourly)::boolean THEN 'YYYY-MM-DD HH24:00' ELSE 'YYYY-MM-DD' END),count(DISTINCT uid),count(DISTINCT root),sum(n)
+     FROM bucket_usage WHERE current_period AND sqlc.arg(selected)::text<>'' AND key=sqlc.arg(selected)::text GROUP BY bucket),
+ tool_usage AS (SELECT tool,count(*) calls,count(*) FILTER(WHERE failed=1) failed FROM events WHERE sqlc.arg(kind)::text='connector' AND key=sqlc.arg(selected)::text AND tool IS NOT NULL GROUP BY tool)
+ , period_summary AS (SELECT current_period,jsonb_build_object('resources',count(DISTINCT key) FILTER(WHERE identified),'users',count(DISTINCT uid),'tasks',count(DISTINCT root),'uses',coalesce(sum(n),0)) value FROM bucket_usage GROUP BY 1),
+ coverage AS (SELECT min(started_at) FILTER (WHERE sqlc.arg(kind)::text=ANY(snapshot_covered_types)) snapshot_from,
+     min(started_at) FILTER (WHERE sqlc.arg(kind)::text=ANY(usage_covered_types)) usage_from FROM turns
+     WHERE sqlc.arg(kind)::text=ANY(snapshot_covered_types) OR sqlc.arg(kind)::text=ANY(usage_covered_types)),
+ periods AS (SELECT true AS period UNION ALL SELECT false),
+ summaries AS (SELECT period,coalesce(value,'{"resources":0,"users":0,"tasks":0,"uses":0}'::jsonb) value, CASE WHEN value IS NOT NULL THEN true WHEN sqlc.arg(kind)::text='expert' THEN false ELSE EXISTS (
+       SELECT 1 FROM window_turns t WHERE t.started_at>=CASE WHEN p.period THEN sqlc.arg(from_time)::timestamptz ELSE sqlc.arg(previous_from)::timestamptz END
+         AND t.started_at<CASE WHEN p.period THEN sqlc.arg(until_time)::timestamptz ELSE sqlc.arg(previous_until)::timestamptz END
+         AND (sqlc.arg(kind)::text NOT IN ('knowledge_base','rule') OR sqlc.arg(kind)::text=ANY(t.usage_covered_types))) END observed FROM periods p LEFT JOIN period_summary s ON s.current_period=period)
+SELECT (jsonb_build_object(
+    'enabled', true)
+|| CASE WHEN sqlc.arg(block)::text IN ('', 'activity') THEN jsonb_build_object(
+    'summary', (SELECT value FROM summaries WHERE period),
+    'summary_observed', (SELECT observed FROM summaries WHERE period),
+    'previous_summary', (SELECT value FROM summaries WHERE NOT period AND observed),
+    'coverage_from', (SELECT snapshot_from FROM coverage),
+    'usage_from', (SELECT usage_from FROM coverage),
+    'card_trend', (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY day),'[]') FROM card_daily d),
+    'trend', (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY day),'[]') FROM daily d),
+    'tools', (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY calls DESC,tool),'[]') FROM tool_usage t)) ELSE '{}'::jsonb END
+|| CASE WHEN sqlc.arg(block)::text IN ('', 'items') THEN jsonb_build_object(
+    'items', (SELECT coalesce(jsonb_agg(to_jsonb(t)||jsonb_build_object(
+        'name',coalesce(b.name,d.name),'source',CASE WHEN b.id IS NOT NULL THEN 'builtin' ELSE d.origin END)
+        ORDER BY tasks DESC NULLS LAST,uses DESC NULLS LAST,t.key),'[]')
+        FROM totals t LEFT JOIN builtin_keys b ON b.raw_key=t.key LEFT JOIN directory d ON d.key=t.key AND b.id IS NULL)) ELSE '{}'::jsonb END)::jsonb
+;
 
 -- name: ReportingResources :one
 -- Inline session filters so time-bounded facts can drive the joins instead of

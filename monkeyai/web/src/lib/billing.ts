@@ -55,6 +55,19 @@ export type Quotas = {
 }
 export type QuotaMemberSort = "name-asc" | "credits-asc"
 
+export function creditUnits(value: string | null | undefined) {
+  if (!value || !/^-?\d+(?:\.\d{1,6})?$/.test(value)) return null
+  const [whole, fraction = ""] = value.replace(/^-/, "").split(".")
+  const units = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"))
+  return value.startsWith("-") ? -units : units
+}
+
+export function formatCreditUnits(units: bigint, locale: string) {
+  const digits = (units < 0n ? -units : units).toString().padStart(7, "0")
+  const sign = units < 0n ? "-" : ""
+  return credits(sign + digits.slice(0, -6) + "." + digits.slice(-6), locale)
+}
+
 export function sortQuotaUsers(
   users: QuotaUser[],
   sort: QuotaMemberSort,
@@ -64,20 +77,14 @@ export function sortQuotaUsers(
     numeric: true,
     sensitivity: "base",
   })
-  const balance = (value: string | undefined) => {
-    if (!value || !/^-?\d+(?:\.\d{1,6})?$/.test(value)) return null
-    const [whole, fraction = ""] = value.replace(/^-/, "").split(".")
-    const units = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"))
-    return value.startsWith("-") ? -units : units
-  }
   return [...users].sort((a, b) => {
     const nameOrder =
       collator.compare(a.name || a.email || a.id, b.name || b.email || b.id) ||
       collator.compare(a.email, b.email) ||
       a.id.localeCompare(b.id)
     if (sort === "name-asc") return nameOrder
-    const left = balance(a.balance_credits)
-    const right = balance(b.balance_credits)
+    const left = creditUnits(a.balance_credits)
+    const right = creditUnits(b.balance_credits)
     if (left === null) return right === null ? nameOrder : 1
     if (right === null) return -1
     const order = left < right ? -1 : left > right ? 1 : 0

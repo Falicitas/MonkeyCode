@@ -587,7 +587,8 @@ try {
         await page.locator("#model-api-key").fill("draft-key")
         await page.locator("#model-advanced-trigger").click()
         await page.locator("#model-context-size").fill("513")
-        for (const name of ["生图模型", "视频模型", "向量模型"]) {
+        assert.deepEqual(await page.getByRole("dialog").getByRole("tab").allTextContents(), ["大语言模型", "生图模型", "视频模型"])
+        for (const name of ["生图模型", "视频模型"]) {
           await tab(name)
           assert.equal(await page.locator("#model-base-url").inputValue(), "")
           assert.equal(await page.locator("#model-api-key").inputValue(), "")
@@ -1121,7 +1122,7 @@ try {
         await closed(page)
       }
       let expectedContext = scenario.edit ? 128000 : 256000,
-        expectedOutput = scenario.edit ? fixture.advanced_config.max_output_tokens : 16384,
+        expectedOutput = scenario.edit ? fixture.advanced_config.max_output_tokens : 16000,
         expectedMultiplier = scenario.edit ? 2.5 : 1,
         expectedProxy = scenario.edit ? "test-proxy" : ""
       if (scenario.customAdvanced) {
@@ -1129,7 +1130,7 @@ try {
         await opened(page)
         for (const [id, value] of [
           ["model-context-size", "512"],
-          ["model-max-output-tokens", "32768"],
+          ["model-max-output-tokens", "32"],
           ["model-multiplier", "1.75"],
         ])
           await fill(page, id, value)
@@ -1178,7 +1179,7 @@ try {
         await click(page, "#model-advanced-trigger")
         await closed(page)
         expectedContext = 512000
-        expectedOutput = 32768
+        expectedOutput = 32000
         expectedMultiplier = 1.75
         expectedProxy = "test-proxy"
       }
@@ -1213,7 +1214,7 @@ try {
           scenario.invalid === "model-context-size"
             ? "256"
             : scenario.invalid === "model-max-output-tokens"
-              ? "16384"
+              ? "16"
               : "1"
         )
         await click(page, "#model-advanced-trigger")

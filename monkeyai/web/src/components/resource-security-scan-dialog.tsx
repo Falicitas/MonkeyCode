@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next"
-import { Shield02Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { LoaderCircle } from "lucide-react"
+import { LoaderCircleIcon, ShieldIcon } from "lucide-react"
 
 import { ScanModelField } from "@/components/scan-model-field"
 import { UserAvatar } from "@/components/user-avatar"
@@ -253,12 +251,7 @@ export function ResourceSecurityScanDialog({
           >
             {scanState === "idle" && (
               <div className="flex items-start gap-3">
-                <HugeiconsIcon
-                  aria-hidden="true"
-                  className="mt-0.5 size-5 shrink-0 text-muted-foreground"
-                  icon={Shield02Icon}
-                  strokeWidth={1.5}
-                />
+                <ShieldIcon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
                 <div className="min-w-0">
                   <p className="font-medium">{label("idleTitle")}</p>
                   <p className="mt-1 text-sm text-muted-foreground">
@@ -269,10 +262,10 @@ export function ResourceSecurityScanDialog({
             )}
             {scanState === "scanning" && (
               <div className="flex items-start gap-3">
-                <LoaderCircle
+                <LoaderCircleIcon
                   strokeWidth={1.5}
                   aria-hidden="true"
-                  className="mt-0.5 size-5 shrink-0 text-muted-foreground motion-safe:animate-spin"
+                  className="mt-0.5 size-5 shrink-0 text-muted-foreground animate-spin motion-reduce:animate-none"
                 />
                 <div className="min-w-0">
                   <p className="skill-scan-shimmer w-fit font-medium">
@@ -286,12 +279,7 @@ export function ResourceSecurityScanDialog({
             )}
             {result && (
               <div className="flex items-start gap-3">
-                <HugeiconsIcon
-                  icon={result.icon}
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                  className={`mt-0.5 size-5 shrink-0 ${result.color}`}
-                />
+                <result.icon strokeWidth={1.5} aria-hidden="true" className={`mt-0.5 size-5 shrink-0 ${result.color}`} />
                 <div className="min-w-0 flex-1">
                   <p className={cn("font-medium", result.color)}>
                     {label(result.title)}
