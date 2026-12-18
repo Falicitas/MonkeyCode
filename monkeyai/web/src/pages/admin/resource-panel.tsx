@@ -66,7 +66,7 @@ type Item = (
   adopted: number | null
 }
 type Data = {
-  summary: Summary
+  summary: { [K in keyof Summary]: number | null }
   summary_observed: boolean
   previous_summary: Summary | null
   coverage_from: string | null
@@ -320,7 +320,7 @@ export function ResourcePanel() {
               valueClassName={unknown ? "text-muted-foreground" : undefined}
               comparison={
                 <MetricComparison
-                  value={data.summary[key]}
+                  value={data.summary[key] ?? 0}
                   prior={data.previous_summary?.[key]}
                   observed={data.summary_observed}
                 />

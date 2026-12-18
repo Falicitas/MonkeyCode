@@ -34,7 +34,7 @@ func TestValidateStateInitialAndIdempotent(t *testing.T) {
 		StartedAt: &timeValue{Time: time.Date(2026, 9, 29, 0, 0, 0, 0, time.UTC)},
 	}
 	changed, got, err := validateState(in, sessionRow{}, true)
-	if err != nil || !changed || len(got) != sha256.Size {
+	if err != nil || !changed || len(got) != 1+sha256.Size || got[0] != digestFull {
 		t.Fatalf("初始状态未被接受: changed=%v hash=%x err=%v", changed, got, err)
 	}
 	row := sessionRow{Session: Session{StateSeq: seq}, StateHash: got}
@@ -787,7 +787,7 @@ func testSessionReportingDatabase(t *testing.T, monthly bool) {
 			t.Fatal(err)
 		}
 	}
-	if turns != 1 || acked != 1 || tools != 1 || skills != 1 || snapshots != 1 || snapshotItems != 1 || inputTokens == nil || *inputTokens != 25 || len(storedHash) != sha256.Size {
+	if turns != 1 || acked != 1 || tools != 1 || skills != 1 || snapshots != 1 || snapshotItems != 1 || inputTokens == nil || *inputTokens != 25 || len(storedHash) != 1+sha256.Size {
 		t.Fatalf("轮次事务内容不完整: turns=%d acked=%d tools=%d skills=%d snapshots=%d items=%d tokens=%v hash=%x", turns, acked, tools, skills, snapshots, snapshotItems, inputTokens, storedHash)
 	}
 

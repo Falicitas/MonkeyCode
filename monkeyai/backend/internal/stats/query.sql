@@ -717,60 +717,82 @@ WHERE s.reporting_enabled_at IS NOT NULL AND s.deleted_at IS NULL AND s.purged_a
 
 
 -- name: ResourcePanel :one
-WITH cohort AS NOT MATERIALIZED (SELECT s.id,s.owner_user_id uid,r.id root FROM sessions s JOIN sessions r ON r.id=coalesce(s.parent_session_id,s.id) AND r.owner_user_id=s.owner_user_id
- JOIN users u ON u.id=s.owner_user_id WHERE r.parent_session_id IS NULL AND NOT r.placeholder AND r.reporting_enabled_at IS NOT NULL AND r.deleted_at IS NULL AND r.purged_at IS NULL
- AND NOT s.placeholder AND s.reporting_enabled_at IS NOT NULL AND s.deleted_at IS NULL AND s.purged_at IS NULL
- AND (sqlc.arg(visible_users)::uuid[] IS NULL OR s.owner_user_id=ANY(sqlc.arg(visible_users)::uuid[])) AND (sqlc.arg(member)::text='' OR strpos(lower(u.name||' '||u.email||' '||u.id::text),lower(sqlc.arg(member)::text))>0)),
- bulk_cohort AS MATERIALIZED (SELECT * FROM cohort),
- window_turns AS NOT MATERIALIZED (SELECT s.uid,s.root,t.session_id,t.turn_index,t.started_at,t.resources_snapshot_id,t.snapshot_covered_types,t.usage_covered_types,t.expert_id FROM cohort s JOIN session_turns t ON t.session_id=s.id WHERE t.started_at >= sqlc.arg(previous_from)::timestamptz AND t.started_at < sqlc.arg(until_time)::timestamptz AND (t.started_at < sqlc.arg(previous_until)::timestamptz OR t.started_at >= sqlc.arg(from_time)::timestamptz)),
- turns AS NOT MATERIALIZED (SELECT * FROM window_turns WHERE started_at >= sqlc.arg(from_time)::timestamptz),
- available AS (SELECT DISTINCT t.root,t.session_id,t.turn_index,i.catalog_resource_id rid,
-     coalesce(sqlc.arg(kind)::text='expert' AND t.expert_id=i.catalog_resource_id,false) expert_used,
-     (sqlc.arg(kind)::text IN ('skill','expert','connector') OR coalesce(sqlc.arg(kind)::text=ANY(t.usage_covered_types),false)) AS observed
-     FROM turns t JOIN session_resource_snapshot_items i ON i.session_id=t.session_id AND i.snapshot_id=t.resources_snapshot_id WHERE sqlc.arg(kind)::text=ANY(t.snapshot_covered_types) AND i.kind=sqlc.arg(kind)::text AND i.enabled AND i.available AND i.catalog_resource_id IS NOT NULL),
- builtin_keys AS (
-     SELECT b.key::text AS raw_key, (b.value->>'id')::uuid AS id, b.value->>'name' AS name
-     FROM jsonb_each(sqlc.arg(builtins)::jsonb) b),
- window_events AS (
- SELECT t.uid,t.root,t.session_id,t.turn_index,t.started_at,u.resource_id rid,coalesce(u.resource_id::text,'unattributed') key,u.use_count n,u.failed_count failed,CASE WHEN u.failed_count IS NOT NULL THEN u.use_count END known,NULL::int duration,NULL::text tool FROM window_turns t JOIN session_turn_resource_usages u USING(session_id,turn_index) WHERE u.resource_type=sqlc.arg(kind)::text
- -- 新轮次已有按技能汇总的记录。仅在同一轮没有技能汇总时读取原始事件。
- UNION ALL SELECT t.uid,t.root,t.session_id,t.turn_index,t.started_at,coalesce(b.id,k.id),coalesce(b.id::text,k.id::text,'unattributed'),
-     1,(NOT e.ok)::int,1,NULL,NULL
- FROM window_turns t JOIN session_skill_events e USING(session_id,turn_index)
- LEFT JOIN builtin_keys b ON b.raw_key=e.skill_id
- -- 专家可改绑同名技能；历史事件只能使用固定内置映射或直接上报的 UUID。
- LEFT JOIN skills k ON b.id IS NULL AND k.id::text=lower(e.skill_id)
- WHERE sqlc.arg(kind)::text='skill' AND NOT EXISTS (
-     SELECT FROM session_turn_resource_usages u WHERE u.session_id=t.session_id AND u.turn_index=t.turn_index AND u.resource_type='skill')
- UNION ALL SELECT c.uid,c.root,NULL,NULL,t.first_at,t.expert_id,coalesce(t.expert_id::text,'general'),t.n,NULL,NULL,NULL,NULL
- FROM (SELECT session_id,expert_id,min(started_at) first_at,count(*) n FROM session_turns
-       WHERE sqlc.arg(kind)::text='expert' AND started_at>=sqlc.arg(previous_from)::timestamptz AND started_at<sqlc.arg(until_time)::timestamptz
-         -- 历史轮次没有专家采集依据时，不将其计为通用助理。
-         AND (expert_id IS NOT NULL OR report_hash_version IS NOT NULL OR 'expert'=ANY(snapshot_covered_types))
-         AND (started_at<sqlc.arg(previous_until)::timestamptz OR started_at>=sqlc.arg(from_time)::timestamptz)
-         AND (sqlc.arg(visible_users)::uuid[] IS NULL AND sqlc.arg(member)::text='' OR session_id IN (SELECT id FROM bulk_cohort))
-       GROUP BY session_id,expert_id,(started_at>=sqlc.arg(from_time)::timestamptz),date_trunc(CASE WHEN sqlc.arg(hourly)::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai')) t
- JOIN bulk_cohort c ON c.id=t.session_id
- UNION ALL SELECT c.uid,c.root,c.id,NULL,m.started_at,m.connector_id,m.connector_id::text,1,(m.status='failed')::int,(m.status IN ('succeeded','failed'))::int,m.duration_ms,m.tool_id::text FROM bulk_cohort c JOIN mcp_tool_calls m ON m.session_id=c.id AND m.user_id=c.uid WHERE sqlc.arg(kind)::text='connector' AND m.started_at >=sqlc.arg(previous_from)::timestamptz AND m.started_at <sqlc.arg(until_time)::timestamptz AND (m.started_at < sqlc.arg(previous_until)::timestamptz OR m.started_at >= sqlc.arg(from_time)::timestamptz)),
- events AS (SELECT * FROM window_events WHERE started_at >= sqlc.arg(from_time)::timestamptz),
- usage AS (SELECT key,count(DISTINCT uid) users,count(DISTINCT root) tasks,sum(n) uses,sum(failed) failed,sum(known) known,percentile_cont(0.95) WITHIN GROUP(ORDER BY duration) p95 FROM events GROUP BY key),
- task_adoption AS (SELECT a.rid,a.root,bool_or(a.expert_used OR e.rid IS NOT NULL) adopted,bool_and(a.observed) observed FROM available a LEFT JOIN events e USING(session_id,turn_index,rid) GROUP BY a.rid,a.root),
- adoption AS (SELECT rid::text key,count(*) available,bool_and(observed) observed,
-     CASE WHEN bool_and(adopted OR observed) THEN count(*) FILTER(WHERE adopted) END adopted FROM task_adoption GROUP BY rid),
- -- 有实际事件就保留已知用量；仅有快照时，只有该资源所有可用轮次都覆盖了用量才能填零。
- totals AS (SELECT coalesce(u.key,a.key) key,(u.key IS NOT NULL OR a.observed) observed,
-     coalesce(users,CASE WHEN a.observed THEN 0 END) users,
-     coalesce(tasks,CASE WHEN a.observed THEN 0 END) tasks,
-     coalesce(uses,CASE WHEN a.observed THEN 0 END) uses,
-     failed,known,p95,coalesce(available,0) available,CASE WHEN sqlc.arg(kind)::text<>'connector' THEN adopted END adopted
-     FROM usage u FULL JOIN adoption a USING(key)),
- directory AS (SELECT id::text key,name,origin FROM skills WHERE sqlc.arg(kind)::text='skill' UNION ALL SELECT id::text,name,origin FROM experts WHERE sqlc.arg(kind)::text='expert' UNION ALL SELECT id::text,name,origin FROM rules WHERE sqlc.arg(kind)::text='rule' UNION ALL SELECT id::text,name,origin FROM connectors WHERE sqlc.arg(kind)::text='connector' UNION ALL SELECT id::text,name,ownership_type FROM knowledge_bases WHERE sqlc.arg(kind)::text='knowledge_base'),
- -- Collapse repeated calls/turns before distinct counts. Keep raw events for latency and same-turn adoption.
- bucket_usage AS (SELECT date_trunc(CASE WHEN sqlc.arg(hourly)::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai') bucket,
-     started_at>=sqlc.arg(from_time)::timestamptz current_period,uid,root,key,(rid IS NOT NULL OR key='general') identified,sum(n) n
-     FROM window_events WHERE sqlc.arg(kind)::text<>'expert' GROUP BY 1,2,3,4,5,6
-     UNION ALL SELECT date_trunc(CASE WHEN sqlc.arg(hourly)::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai'),
-        started_at>=sqlc.arg(from_time)::timestamptz,uid,root,key,(rid IS NOT NULL OR key='general'),n FROM window_events WHERE sqlc.arg(kind)::text='expert'),
+WITH cohort AS NOT MATERIALIZED (
+    SELECT s.id,s.owner_user_id uid,r.id root,s.expert_id
+    FROM sessions s JOIN sessions r ON r.id=coalesce(s.parent_session_id,s.id) AND r.owner_user_id=s.owner_user_id
+    JOIN users u ON u.id=s.owner_user_id
+    WHERE r.parent_session_id IS NULL AND NOT r.placeholder AND r.reporting_enabled_at IS NOT NULL AND r.deleted_at IS NULL AND r.purged_at IS NULL
+      AND NOT s.placeholder AND s.reporting_enabled_at IS NOT NULL AND s.deleted_at IS NULL AND s.purged_at IS NULL
+      AND (sqlc.arg(visible_users)::uuid[] IS NULL OR s.owner_user_id=ANY(sqlc.arg(visible_users)::uuid[]))
+      AND (sqlc.arg(member)::text='' OR strpos(lower(u.name||' '||u.email||' '||u.id::text),lower(sqlc.arg(member)::text))>0)
+), window_turns AS NOT MATERIALIZED (
+    SELECT s.uid,s.root,s.expert_id,t.session_id,t.turn_index,t.started_at,t.resources_snapshot_id
+    FROM cohort s JOIN session_turns t ON t.session_id=s.id
+    WHERE t.started_at >= sqlc.arg(previous_from)::timestamptz AND t.started_at < sqlc.arg(until_time)::timestamptz
+      AND (t.started_at < sqlc.arg(previous_until)::timestamptz OR t.started_at >= sqlc.arg(from_time)::timestamptz)
+), builtin_keys AS (
+    SELECT b.key::text AS raw_key,(b.value->>'id')::text AS id,b.value->>'name' AS name
+    FROM jsonb_each(sqlc.arg(builtins)::jsonb) b
+),
+ directory AS (
+    SELECT id::text AS key,name,origin FROM skills WHERE sqlc.arg(kind)::text='skill'
+    UNION ALL SELECT id::text,name,origin FROM experts WHERE sqlc.arg(kind)::text='expert'
+    UNION ALL SELECT id::text,name,origin FROM rules WHERE sqlc.arg(kind)::text='rule'
+    UNION ALL SELECT id::text,name,origin FROM connectors WHERE sqlc.arg(kind)::text='connector'
+    UNION ALL SELECT id::text,name,ownership_type FROM knowledge_bases WHERE sqlc.arg(kind)::text='knowledge_base'
+),
+ -- 旧快照没有目录外键。仅按固定内置键或稳定 ID 识别，绝不查当前同名绑定。
+ available AS (
+    SELECT DISTINCT t.uid,t.root,t.session_id,t.turn_index,t.started_at,t.expert_id,
+           coalesce(b.id,d.key) AS rid
+    FROM window_turns t JOIN session_resource_snapshot_items i
+      ON i.session_id=t.session_id AND i.snapshot_id=t.resources_snapshot_id
+    LEFT JOIN builtin_keys b ON b.raw_key=i.resource_id
+    LEFT JOIN directory d ON b.id IS NULL AND d.key=lower(i.resource_id)
+    WHERE i.kind=sqlc.arg(kind)::text AND i.enabled AND i.available
+      AND (b.id IS NOT NULL OR d.key IS NOT NULL)
+      AND (sqlc.arg(kind)::text='expert' OR t.started_at>=sqlc.arg(from_time)::timestamptz)
+), window_events AS (
+    SELECT t.uid,t.root,t.session_id,t.turn_index,t.started_at,
+           coalesce(b.id,d.key,'unattributed') AS key,1 AS n,(NOT e.ok)::int AS failed,
+           1 AS known,NULL::int AS duration,NULL::text AS tool
+    FROM window_turns t JOIN session_skill_events e USING(session_id,turn_index)
+    LEFT JOIN builtin_keys b ON b.raw_key=e.skill_id
+    LEFT JOIN directory d ON b.id IS NULL AND d.key=lower(e.skill_id)
+    WHERE sqlc.arg(kind)::text='skill'
+    UNION ALL
+    -- 只计会话明确选择且轮次快照印证的专家，不能把空值当作通用助理。
+    SELECT uid,root,session_id,turn_index,started_at,rid,1,NULL,NULL,NULL,NULL
+    FROM available WHERE sqlc.arg(kind)::text='expert' AND rid=expert_id::text
+    UNION ALL
+    SELECT c.uid,c.root,c.id,NULL,m.started_at,m.connector_id::text,1,
+           (m.status='failed')::int,(m.status IN ('succeeded','failed'))::int,m.duration_ms,m.tool_id::text
+    FROM cohort c JOIN mcp_tool_calls m ON m.session_id=c.id AND m.user_id=c.uid
+    WHERE sqlc.arg(kind)::text='connector'
+      AND m.started_at>=sqlc.arg(previous_from)::timestamptz AND m.started_at<sqlc.arg(until_time)::timestamptz
+      AND (m.started_at<sqlc.arg(previous_until)::timestamptz OR m.started_at>=sqlc.arg(from_time)::timestamptz)
+), events AS (SELECT * FROM window_events WHERE started_at >= sqlc.arg(from_time)::timestamptz),
+ usage AS (
+    SELECT key,count(DISTINCT uid) users,count(DISTINCT root) tasks,sum(n) uses,sum(failed) failed,
+           sum(known) known,percentile_cont(0.95) WITHIN GROUP(ORDER BY duration) p95
+    FROM events GROUP BY key
+), task_adoption AS (
+    SELECT a.rid,a.root,bool_or(e.key IS NOT NULL) adopted
+    FROM available a LEFT JOIN events e ON e.session_id=a.session_id AND e.turn_index=a.turn_index AND e.key=a.rid
+    WHERE a.started_at>=sqlc.arg(from_time)::timestamptz GROUP BY a.rid,a.root
+), adoption AS (
+    -- 无覆盖标记，缺失事件的任务不能视为未采用。
+    SELECT rid AS key,count(*) available,CASE WHEN bool_and(adopted) THEN count(*) END adopted
+    FROM task_adoption GROUP BY rid
+), totals AS (
+    SELECT coalesce(u.key,a.key) key,u.key IS NOT NULL AS observed,users,tasks,uses,
+           failed,known,p95,coalesce(available,0) available,adopted
+    FROM usage u FULL JOIN adoption a USING(key)
+), bucket_usage AS (
+    SELECT date_trunc(CASE WHEN sqlc.arg(hourly)::boolean THEN 'hour' ELSE 'day' END,started_at AT TIME ZONE 'Asia/Shanghai') bucket,
+           started_at>=sqlc.arg(from_time)::timestamptz current_period,uid,root,key,key<>'unattributed' identified,sum(n) n
+    FROM window_events GROUP BY 1,2,3,4,5
+),
  card_daily AS (SELECT to_char(bucket,CASE WHEN sqlc.arg(hourly)::boolean THEN 'YYYY-MM-DD HH24:00' ELSE 'YYYY-MM-DD' END) AS day,
      count(DISTINCT key) FILTER (WHERE identified) resources,count(DISTINCT uid) users,count(DISTINCT root) tasks,sum(n) uses FROM bucket_usage WHERE current_period GROUP BY bucket),
  daily AS (SELECT day,users,tasks,uses FROM card_daily WHERE sqlc.arg(selected)::text=''
@@ -778,22 +800,15 @@ WITH cohort AS NOT MATERIALIZED (SELECT s.id,s.owner_user_id uid,r.id root FROM 
      FROM bucket_usage WHERE current_period AND sqlc.arg(selected)::text<>'' AND key=sqlc.arg(selected)::text GROUP BY bucket),
  tool_usage AS (SELECT tool,count(*) calls,count(*) FILTER(WHERE failed=1) failed FROM events WHERE sqlc.arg(kind)::text='connector' AND key=sqlc.arg(selected)::text AND tool IS NOT NULL GROUP BY tool)
  , period_summary AS (SELECT current_period,jsonb_build_object('resources',count(DISTINCT key) FILTER(WHERE identified),'users',count(DISTINCT uid),'tasks',count(DISTINCT root),'uses',coalesce(sum(n),0)) value FROM bucket_usage GROUP BY 1),
- coverage AS (SELECT min(started_at) FILTER (WHERE sqlc.arg(kind)::text=ANY(snapshot_covered_types)) snapshot_from,
-     min(started_at) FILTER (WHERE sqlc.arg(kind)::text=ANY(usage_covered_types)) usage_from FROM turns
-     WHERE sqlc.arg(kind)::text=ANY(snapshot_covered_types) OR sqlc.arg(kind)::text=ANY(usage_covered_types)),
- periods AS (SELECT true AS period UNION ALL SELECT false),
- summaries AS (SELECT period,coalesce(value,'{"resources":0,"users":0,"tasks":0,"uses":0}'::jsonb) value, CASE WHEN value IS NOT NULL THEN true WHEN sqlc.arg(kind)::text='expert' THEN false ELSE EXISTS (
-       SELECT 1 FROM window_turns t WHERE t.started_at>=CASE WHEN p.period THEN sqlc.arg(from_time)::timestamptz ELSE sqlc.arg(previous_from)::timestamptz END
-         AND t.started_at<CASE WHEN p.period THEN sqlc.arg(until_time)::timestamptz ELSE sqlc.arg(previous_until)::timestamptz END
-         AND (sqlc.arg(kind)::text NOT IN ('knowledge_base','rule') OR sqlc.arg(kind)::text=ANY(t.usage_covered_types))) END observed FROM periods p LEFT JOIN period_summary s ON s.current_period=period)
+ summary AS (SELECT value FROM period_summary WHERE current_period)
 SELECT (jsonb_build_object(
     'enabled', true)
 || CASE WHEN sqlc.arg(block)::text IN ('', 'activity') THEN jsonb_build_object(
-    'summary', (SELECT value FROM summaries WHERE period),
-    'summary_observed', (SELECT observed FROM summaries WHERE period),
-    'previous_summary', (SELECT value FROM summaries WHERE NOT period AND observed),
-    'coverage_from', (SELECT snapshot_from FROM coverage),
-    'usage_from', (SELECT usage_from FROM coverage),
+    'summary', coalesce((SELECT value FROM summary),'{"resources":null,"users":null,"tasks":null,"uses":null}'::jsonb),
+    'summary_observed', EXISTS (SELECT FROM summary),
+    'previous_summary', (SELECT value FROM period_summary WHERE NOT current_period),
+    'coverage_from', NULL,
+    'usage_from', NULL,
     'card_trend', (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY day),'[]') FROM card_daily d),
     'trend', (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY day),'[]') FROM daily d),
     'tools', (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY calls DESC,tool),'[]') FROM tool_usage t)) ELSE '{}'::jsonb END

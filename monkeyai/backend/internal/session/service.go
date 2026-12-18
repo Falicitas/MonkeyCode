@@ -112,27 +112,26 @@ type Session struct {
 
 type sessionRow struct {
 	Session
-	Title            string     `json:"title"`
-	TitleSource      *string    `json:"title_source"`
-	SessionType      string     `json:"session_type"`
-	ClientType       string     `json:"client_type"`
-	ClientName       string     `json:"client_name"`
-	Mode             *string    `json:"mode"`
-	WorkspaceKind    *string    `json:"workspace_kind"`
-	ClientVersion    *string    `json:"client_version"`
-	EngineVersion    *string    `json:"engine_version"`
-	RuntimeVersion   *string    `json:"runtime_version"`
-	StartedProvis    bool       `json:"started_provis"`
-	ClockSuspect     bool       `json:"clock_suspect"`
-	StateHash        []byte     `json:"state_hash"`
-	StateHashVersion *int16     `json:"state_hash_version"`
-	StateReceivedAt  *time.Time `json:"state_received_at"`
-	ResourcesID      *string    `json:"resources_id"`
-	FactsVersion     *int32     `json:"facts_version"`
-	LastStopReason   *string    `json:"last_stop_reason"`
-	ActiveSeconds    int64      `json:"active_seconds"`
-	ClientDeletedAt  *time.Time `json:"client_deleted_at"`
-	HostVerified     bool       `json:"host_verified"`
+	Title           string     `json:"title"`
+	TitleSource     *string    `json:"title_source"`
+	SessionType     string     `json:"session_type"`
+	ClientType      string     `json:"client_type"`
+	ClientName      string     `json:"client_name"`
+	Mode            *string    `json:"mode"`
+	WorkspaceKind   *string    `json:"workspace_kind"`
+	ClientVersion   *string    `json:"client_version"`
+	EngineVersion   *string    `json:"engine_version"`
+	RuntimeVersion  *string    `json:"runtime_version"`
+	StartedProvis   bool       `json:"started_provis"`
+	ClockSuspect    bool       `json:"clock_suspect"`
+	StateHash       []byte     `json:"state_hash"`
+	StateReceivedAt *time.Time `json:"state_received_at"`
+	ResourcesID     *string    `json:"resources_id"`
+	FactsVersion    *int32     `json:"facts_version"`
+	LastStopReason  *string    `json:"last_stop_reason"`
+	ActiveSeconds   int64      `json:"active_seconds"`
+	ClientDeletedAt *time.Time `json:"client_deleted_at"`
+	HostVerified    bool       `json:"host_verified"`
 }
 
 func sessionFailure(status int, code, message string) *resource.Error {

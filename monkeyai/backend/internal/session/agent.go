@@ -142,7 +142,7 @@ func (s *Service) putSession(w http.ResponseWriter, r *http.Request) {
 			resource.Fail(r.Context(), w, err)
 			return
 		}
-		// 会话级外键只关联后台专家，内置专家的归属记录在轮次上。
+		// 会话级外键只能关联后台专家，内置专家从轮次引用的快照识别。
 		expertID := in.ExpertID
 		if expertID != nil && reportcatalog.IsBuiltinExpert(*expertID) {
 			expertID = nil
@@ -254,15 +254,31 @@ func stateDigest(in sessionInput, statsOnly bool) ([]byte, error) {
 	return digest[:], nil
 }
 
-// 完整上报含隐私字段时，原摘要后紧跟统计摘要。原有单摘要仍按原格式读取。
-func replayDigest(stored []byte, redacted bool) []byte {
-	if len(stored) != 2*sha256.Size {
-		return stored
+// 旧库只保存 32 字节 SHA-256。新摘要加一个格式字节，不改写旧记录。
+const (
+	digestLegacy byte = 1
+	digestFull   byte = 2
+	digestStats  byte = 3
+	digestDual   byte = 4
+)
+
+func replayDigest(stored []byte, redacted bool) (byte, []byte) {
+	switch len(stored) {
+	case sha256.Size:
+		return digestLegacy, stored
+	case 1 + sha256.Size:
+		if stored[0] == digestFull || stored[0] == digestStats {
+			return stored[0], stored[1:]
+		}
+	case 1 + 2*sha256.Size:
+		if stored[0] == digestDual {
+			if redacted {
+				return digestStats, stored[1+sha256.Size:]
+			}
+			return digestFull, stored[1 : 1+sha256.Size]
+		}
 	}
-	if redacted {
-		return stored[sha256.Size:]
-	}
-	return stored[:sha256.Size]
+	return 0, nil
 }
 
 func validateState(in sessionInput, row sessionRow, full bool) (bool, []byte, error) {
@@ -272,36 +288,31 @@ func validateState(in sessionInput, row sessionRow, full bool) (bool, []byte, er
 	hasTitle := in.Title != nil || in.TitleSource != nil
 	if *in.StateSeq > row.StateSeq || row.StateHash == nil {
 		hash, err := stateDigest(in, !full)
-		if err == nil && full && hasTitle {
+		if err != nil {
+			return false, nil, err
+		}
+		format := digestFull
+		if !full {
+			format = digestStats
+		} else if hasTitle {
 			stats, err := stateDigest(in, true)
 			if err != nil {
 				return false, nil, err
 			}
 			hash = append(hash, stats...)
+			format = digestDual
 		}
-		return err == nil, hash, err
+		return true, append([]byte{format}, hash...), nil
 	}
-	if len(row.StateHash) == 2*sha256.Size {
-		redacted := !full && !hasTitle
-		hash, err := stateDigest(in, redacted)
-		if err != nil {
-			return false, nil, err
-		}
-		if bytes.Equal(hash, replayDigest(row.StateHash, redacted)) {
-			return false, nil, nil
-		}
-		return false, nil, conflict("state_conflict", "相同 state_seq 的 state_hash 不一致")
+	format, expected := replayDigest(row.StateHash, !full && !hasTitle)
+	hash, err := stateDigest(in, format == digestStats)
+	if err != nil {
+		return false, nil, err
 	}
-	for _, statsOnly := range []bool{false, true} {
-		hash, err := stateDigest(in, statsOnly)
-		if err != nil {
-			return false, nil, err
-		}
-		if bytes.Equal(hash, row.StateHash) {
-			return false, nil, nil
-		}
+	if bytes.Equal(hash, expected) {
+		return false, nil, nil
 	}
-	if !full && row.StateHashVersion == nil {
+	if !full && format == digestLegacy {
 		type titleFields struct{ title, source *string }
 		// 早期统计摘要剔除了标题且没有标记。
 		candidates := []titleFields{{}}

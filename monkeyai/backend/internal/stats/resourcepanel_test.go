@@ -11,25 +11,33 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 )
 
-func TestAdoptionRequiresObservedUsage(t *testing.T) {
+func TestPanelSnapshotIsNotUsage(t *testing.T) {
 	s, owner, _ := fixture(t)
-	sid, rule := resource.ID(), resource.ID()
+	sid, rule, kb := resource.ID(), resource.ID(), resource.ID()
 	at := s.now().Add(-time.Hour)
-	conversationSession(t, s, owner, sid, "合成会话", at)
+	conversationSession(t, s, owner, sid, "可用快照", at)
 	conversationTurn(t, s, sid, 1, at, "complete", nil, 0, 0)
-	exec(t, s, "UPDATE session_turns SET snapshot_covered_types=ARRAY['rule'] WHERE session_id=$1", sid)
-	exec(t, s, "INSERT INTO session_resource_snapshot_items(session_id,snapshot_id,resource_id,catalog_resource_id,kind,enabled,available) VALUES($1,'snapshot',$2::uuid::text,$2,'rule',true,true)", sid, rule)
-	read := func() map[string]any {
-		out := request(t, s, "/statistics/session-reporting/resources/panel?kind=rule", 200)
-		return out["items"].([]any)[0].(map[string]any)
+	conversationTurn(t, s, sid, 2, at.Add(time.Second), "complete", nil, 0, 0)
+	exec(t, s, "INSERT INTO rules(id,name,content,ownership_type,owner_user_id) VALUES($1,'规则','内容','user',$2)", rule, owner)
+	exec(t, s, "INSERT INTO knowledge_bases(id,name,ownership_type,owner_user_id,created_by_user_id) VALUES($1,'知识库','user',$2,$2)", kb, owner)
+	for kind, id := range map[string]string{"rule": rule, "knowledge_base": kb, "expert": "monkeyai-design", "skill": "skill:expert:monkeyai-design:craft-color"} {
+		namedSnapshot(t, s, sid, "snapshot", kind, id, nil, "可用资源")
+		out := request(t, s, "/statistics/session-reporting/resources/panel?kind="+kind, 200)
+		rows := out["items"].([]any)
+		if len(rows) != 1 || out["summary_observed"] != false || out["previous_summary"] != nil || len(out["trend"].([]any)) != 0 {
+			t.Fatalf("%s 可用快照不能证明已使用：%v", kind, out)
+		}
+		row := rows[0].(map[string]any)
+		number(t, row, "available", 1)
+		if row["observed"] != false || row["adopted"] != nil {
+			t.Fatal(row)
+		}
+		for _, key := range []string{"users", "tasks", "uses"} {
+			if v, ok := row[key]; !ok || v != nil || out["summary"].(map[string]any)[key] != nil {
+				t.Fatal(out)
+			}
+		}
 	}
-	row := read()
-	number(t, row, "available", 1)
-	if row["adopted"] != nil {
-		t.Fatal("仅有可用快照不能判断未采用")
-	}
-	exec(t, s, "UPDATE session_turns SET usage_covered_types=ARRAY['rule'] WHERE session_id=$1", sid)
-	number(t, read(), "adopted", 0)
 }
 
 func TestResourcePanelHourlyWindow(t *testing.T) {
@@ -40,7 +48,11 @@ func TestResourcePanelHourlyWindow(t *testing.T) {
 	for i, offset := range []time.Duration{-24*time.Hour - time.Second, -24 * time.Hour, -90 * time.Minute, -80 * time.Minute, -10 * time.Minute, 0} {
 		conversationTurn(t, s, sid, i+1, now.Add(offset), "complete", nil, 0, 0)
 	}
-	exec(t, s, "UPDATE session_turns SET report_hash_version=2 WHERE session_id=$1", sid)
+	expert := resource.ID()
+	exec(t, s, "INSERT INTO experts(id,owner_user_id,created_by_user_id,name,description,prompt) VALUES($1,$2,$2,'专家','','测试')", expert, user)
+	exec(t, s, "UPDATE sessions SET expert_id=$2 WHERE id=$1", sid, expert)
+	namedSnapshot(t, s, sid, "snapshot", "expert", expert, nil, "专家")
+	namedSnapshot(t, s, sid, "snapshot", "expert", "monkeyai-design", nil, "可用但未选择")
 	out := request(t, s, "/statistics/session-reporting/resources/panel?kind=expert&days=1", 200)
 	number(t, out["summary"].(map[string]any), "uses", 4)
 	number(t, out["previous_summary"].(map[string]any), "uses", 1)
@@ -55,151 +67,60 @@ func TestResourcePanelHourlyWindow(t *testing.T) {
 	}
 }
 
-func TestPanelGroupsReportedNullExpertsAsGeneral(t *testing.T) {
+func TestPanelConnectorScopeAndRoot(t *testing.T) {
 	s, user, _ := fixture(t)
-	sid := resource.ID()
+	outside, connector, tool := resource.ID(), resource.ID(), resource.ID()
+	exec(t, s, "INSERT INTO users(id,name,email) VALUES($1,'其他员工','another@invalid')", outside)
+	exec(t, s, "INSERT INTO connectors(id,owner_user_id,name,url,authorization_mode) VALUES($1,$2,'连接器','https://example.com','none')", connector, user)
+	exec(t, s, "INSERT INTO mcp_tools(id,connector_id,name,config_revision) VALUES($1,$2,'工具',1)", tool, connector)
 	at := s.now().Add(-time.Hour)
-	conversationSession(t, s, user, sid, "测试", at)
-	for i := 1; i <= 4; i++ {
-		conversationTurn(t, s, sid, i, at, "complete", nil, 0, 0)
+	root, child, other := resource.ID(), resource.ID(), resource.ID()
+	conversationSession(t, s, user, root, "主会话", at)
+	conversationSession(t, s, user, child, "子会话", at)
+	conversationSession(t, s, outside, other, "不可见会话", at)
+	exec(t, s, "UPDATE sessions SET parent_session_id=$2 WHERE id=$1", child, root)
+	for _, c := range []struct{ sid, owner, status string }{{root, user, "succeeded"}, {child, user, "failed"}, {other, outside, "succeeded"}} {
+		exec(t, s, `INSERT INTO mcp_tool_calls(session_id,user_id,connector_id,tool_id,status,started_at,completed_at)
+			VALUES($1,$2,$3,$4,$5,$6,$6)`, c.sid, c.owner, connector, tool, c.status, at)
 	}
-	conversationTurn(t, s, sid, 5, at.AddDate(0, 0, -30), "complete", nil, 0, 0)
-	exec(t, s, "UPDATE session_turns SET expert_id='00000000-0000-8000-8000-000000000001' WHERE session_id=$1 AND turn_index=4", sid)
-	exec(t, s, "UPDATE session_turns SET report_hash_version=2 WHERE session_id=$1", sid)
-	conversationTurn(t, s, sid, 6, at, "complete", nil, 0, 0)
-	out := request(t, s, "/statistics/session-reporting/resources/panel?kind=expert&resource=general", 200)
-	number(t, out["summary"].(map[string]any), "resources", 2)
-	prior := out["previous_summary"].(map[string]any)
-	number(t, prior, "resources", 1)
-	number(t, prior, "uses", 1)
-	number(t, out["summary"].(map[string]any), "uses", 4)
-	week := request(t, s, "/statistics/session-reporting/resources/panel?kind=expert&days=7", 200)
-	if week["previous_summary"] != nil {
-		t.Fatal("上周无数据，不应构造零基线")
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/statistics/session-reporting/resources/panel?kind=connector&resource="+connector, nil)
+	s.resourcePanel(w, r, memberscope.Managed(user, []string{user}))
+	var out resource.Object
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 {
+		t.Fatal(w.Body.String(), err)
 	}
-	rows := out["items"].([]any)
-	if len(rows) != 2 {
-		t.Fatalf("期望通用助理及一个目录专家，得到 %d 组", len(rows))
-	}
-	general := rows[0].(map[string]any)
-	if general["key"] != "general" {
-		t.Fatal("缺少通用助理分组")
-	}
-	number(t, general, "uses", 3)
-	expert := rows[1].(map[string]any)
-	if expert["name"] != "设计专家" || expert["source"] != "builtin" {
-		t.Fatal("未从内置映射解析专家", expert)
-	}
-	number(t, general, "tasks", 1)
-	number(t, out["trend"].([]any)[0].(map[string]any), "uses", 3)
-	day := out["card_trend"].([]any)[0].(map[string]any)
-	number(t, day, "resources", 2)
-	number(t, day, "users", 1)
-	number(t, day, "tasks", 1)
-	number(t, day, "uses", 4)
-}
-
-func TestGeneralTurnCountsAsUnusedExpert(t *testing.T) {
-	s, user, _ := fixture(t)
-	sid, expert := resource.ID(), resource.ID()
-	at := s.now().Add(-time.Hour)
-	conversationSession(t, s, user, sid, "通用专家", at)
-	conversationTurn(t, s, sid, 1, at, "complete", nil, 0, 0)
-	exec(t, s, "UPDATE session_turns SET snapshot_covered_types=ARRAY['expert'] WHERE session_id=$1", sid)
-	exec(t, s, `INSERT INTO session_resource_snapshot_items(session_id,snapshot_id,resource_id,catalog_resource_id,kind,enabled,available)
-        VALUES($1,'snapshot',$2::uuid::text,$2,'expert',true,true)`, sid, expert)
-	out := request(t, s, "/statistics/session-reporting/resources/panel?kind=expert", 200)
-	rows := out["items"].([]any)
-	if len(rows) != 2 {
-		t.Fatal(rows)
-	}
-	general := rows[0].(map[string]any)
-	unused := rows[1].(map[string]any)
-	if general["key"] != "general" || unused["key"] != expert {
-		t.Fatal(rows)
-	}
-	number(t, general, "uses", 1)
-	number(t, unused, "available", 1)
-	number(t, unused, "adopted", 0)
-}
-
-func TestResourcePanelMixedCoverage(t *testing.T) {
-	s, user, _ := fixture(t)
-	at := s.now().Add(-time.Hour)
-	unknown, zero, used := resource.ID(), resource.ID(), resource.ID()
-	for _, id := range []string{unknown, zero, used} {
-		sid := resource.ID()
-		conversationSession(t, s, user, sid, "知识库采集", at)
-		conversationTurn(t, s, sid, 1, at, "complete", nil, 0, 0)
-		exec(t, s, `INSERT INTO session_resource_snapshot_items(session_id,snapshot_id,resource_id,catalog_resource_id,kind,enabled,available)
-			VALUES($1,'snapshot',$2::uuid::text,$2,'knowledge_base',true,true)`, sid, id)
-		exec(t, s, "UPDATE session_turns SET snapshot_covered_types=ARRAY['knowledge_base'] WHERE session_id=$1", sid)
-		if id == zero {
-			exec(t, s, "UPDATE session_turns SET usage_covered_types=ARRAY['knowledge_base'] WHERE session_id=$1", sid)
-		}
-		if id == used {
-			exec(t, s, "INSERT INTO session_turn_resource_usages(session_id,turn_index,resource_type,resource_id,use_count) VALUES($1,1,'knowledge_base',$2,10)", sid, id)
-		}
-	}
-	out := request(t, s, "/statistics/session-reporting/resources/panel?kind=knowledge_base&block=items", 200)
-	rows := out["items"].([]any)
-	if len(rows) != 3 {
-		t.Fatal(rows)
-	}
-	for i, id := range []string{used, zero, unknown} {
-		r := rows[i].(map[string]any)
-		if r["key"] != id || r["observed"] != (id != unknown) {
-			t.Fatal(r)
-		}
-		for _, key := range []string{"users", "tasks", "uses"} {
-			if id == unknown {
-				if v, ok := r[key]; !ok || v != nil {
-					t.Fatal(r)
-				}
-			} else if id == zero {
-				number(t, r, key, 0)
-			}
-		}
-		if id == used {
-			number(t, r, "uses", 10)
-		}
-	}
+	row := out["items"].([]any)[0].(map[string]any)
+	number(t, row, "uses", 2)
+	number(t, row, "users", 1)
+	number(t, row, "tasks", 1)
+	number(t, row, "failed", 1)
+	number(t, out["tools"].([]any)[0].(map[string]any), "calls", 2)
 }
 
 func TestResourcePanelStrictAdoption(t *testing.T) {
 	s, user, _ := fixture(t)
 	path := "/statistics/session-reporting/resources/panel?kind=skill"
-	if request(t, s, path, 200)["enabled"] != true {
-		t.Fatal("新面板不应依赖历史回填状态")
-	}
 	const skill = "00000000-0000-8000-8001-000000000001"
 	at := s.now().Add(-time.Hour)
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 2; i++ {
 		sid := resource.ID()
 		conversationSession(t, s, user, sid, "合成任务", at)
 		conversationTurn(t, s, sid, 1, at, "complete", nil, 0, 0)
 		conversationTurn(t, s, sid, 2, at.Add(time.Minute), "complete", nil, 0, 0)
-		if i != 2 {
-			exec(t, s, "INSERT INTO session_resource_snapshot_items(session_id,snapshot_id,resource_id,catalog_resource_id,kind,enabled,available) VALUES($1,'snapshot','skill',$2,'skill',true,true)", sid, skill)
-			exec(t, s, "UPDATE session_turns SET snapshot_covered_types=ARRAY['skill'] WHERE session_id=$1 AND turn_index=1", sid)
-		}
-		idx := 2
+		namedSnapshot(t, s, sid, "enabled", "skill", skill, nil, "技能")
+		exec(t, s, "UPDATE session_turns SET resources_snapshot_id='enabled' WHERE session_id=$1 AND turn_index=1", sid)
+		exec(t, s, "INSERT INTO session_skill_events(session_id,turn_index,ordinal,skill_id,trigger,ok) VALUES($1,$2,0,$3,'user',true)", sid, i+1, skill)
+		out := request(t, s, path+"&block=items", 200)
+		row := out["items"].([]any)[0].(map[string]any)
+		number(t, row, "available", float64(i+1))
+		number(t, row, "tasks", float64(i+1))
 		if i == 0 {
-			idx = 1
+			number(t, row, "adopted", 1)
+		} else if row["adopted"] != nil {
+			t.Fatal("不能用另一轮的调用推断同轮采用率", row)
 		}
-		exec(t, s, "INSERT INTO session_turn_resource_usages(session_id,turn_index,resource_type,resource_id,use_count,failed_count) VALUES($1,$2,'skill',$3,2,1)", sid, idx, skill)
 	}
-	out := request(t, s, path, 200)
-	items := out["items"].([]any)
-	if len(items) != 1 {
-		t.Fatal(len(items))
-	}
-	row := items[0].(map[string]any)
-	number(t, row, "available", 2)
-	number(t, row, "adopted", 1)
-	number(t, row, "tasks", 3)
-	number(t, row, "uses", 6)
-	number(t, row, "failed", 3)
 	if len(request(t, s, path+"&user=不存在的成员", 200)["items"].([]any)) != 0 {
 		t.Fatal("成员筛选未生效")
 	}
@@ -253,12 +174,6 @@ func TestResourcePanelWithoutBackfill(t *testing.T) {
 			t.Fatalf("%s 没有采集依据，不应推断为实际使用或零基线：%v", kind, out)
 		}
 	}
-	exec(t, s, "UPDATE session_turns SET usage_covered_types=ARRAY['knowledge_base'] WHERE session_id=$1", sid)
-	out := request(t, s, panel+"knowledge_base", 200)
-	if out["summary_observed"] != true {
-		t.Fatal("已采集但没有使用的知识库应显示零次")
-	}
-	number(t, out["summary"].(map[string]any), "uses", 0)
 }
 
 func TestResourcePanelHistoricalSkillRebinding(t *testing.T) {
@@ -313,8 +228,8 @@ func TestResourcePanelSkillEventsWithoutDoubleCounting(t *testing.T) {
 		($1,1,0,'skill:expert:monkeyai-design:craft-color','model',true),
 		($1,1,1,'skill:expert:00000000-0000-8000-8000-000000000001:craft-color','model',false),
 		($1,2,0,$2,'model',true),($1,3,0,$2,'model',true)`, sid, skill)
-	exec(t, s, `INSERT INTO session_turn_resource_usages(session_id,turn_index,resource_type,resource_id,use_count,failed_count)
-		VALUES($1,2,'skill',$2,1,0)`, sid, skill)
+	exec(t, s, `INSERT INTO session_turn_tools(session_id,turn_index,ordinal,category,resource_id,calls,failed,duration_ms)
+		VALUES($1,2,0,'skill',$2,1,0,1)`, sid, skill)
 	out := request(t, s, panel+"&resource="+skill, 200)
 	items := out["items"].([]any)
 	if len(items) != 1 || items[0].(map[string]any)["key"] != skill {
@@ -331,7 +246,7 @@ func TestResourcePanelSkillEventsWithoutDoubleCounting(t *testing.T) {
 	number(t, out["previous_summary"].(map[string]any), "uses", 1)
 	number(t, out["trend"].([]any)[0].(map[string]any), "uses", 3)
 	var n int
-	if err := s.pool.QueryRow(t.Context(), "SELECT count(*) FROM session_turn_resource_usages WHERE session_id=$1", sid).Scan(&n); err != nil || n != 1 {
+	if err := s.pool.QueryRow(t.Context(), "SELECT count(*) FROM session_skill_events WHERE session_id=$1", sid).Scan(&n); err != nil || n != 4 {
 		t.Fatal("读取面板不应补写历史数据", n, err)
 	}
 }

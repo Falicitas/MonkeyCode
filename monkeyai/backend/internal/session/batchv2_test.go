@@ -131,13 +131,9 @@ func TestOfflineUsageAfterRevocation(t *testing.T) {
 			t.Fatal(accepted, duplicates, err)
 		}
 	}
-	var valid bool
-	err = tx.QueryRow(ctx, `SELECT count(*)=2
-		AND count(*) FILTER(WHERE resource_type='rule' AND resource_id=$2 AND use_count=1)=1
-		AND count(*) FILTER(WHERE resource_type='knowledge_base' AND resource_id=$3 AND use_count=3)=1
-		FROM session_turn_resource_usages WHERE session_id=$1`, sid, rule, kb).Scan(&valid)
-	if err != nil || !valid {
-		t.Fatal("撤权、解绑、停用后应按资源类型和 ID 保留历史用量且不重复计数", err)
+	turn.input.ResourceUsage[1].Count++
+	if _, _, err := s.applyBatch(ctx, tx, sid, sessionRow{OwnerUserID: user}, 1, nil, []preparedTurn{turn}); code(err) != "report_conflict" {
+		t.Fatalf("未单独存储的用量字段也必须参与重试校验：%v", err)
 	}
 }
 
@@ -257,15 +253,9 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 			}
 			var valid bool
 			err := s.pool.QueryRow(t.Context(), `SELECT
-                (SELECT count(*)=$2 AND bool_and(CASE WHEN (turn_index-1)%5=0
-                    THEN expert_id IS NOT DISTINCT FROM '00000000-0000-8000-8000-000000000001'::uuid
-                    ELSE expert_id IS NULL END)
-                    AND count(*) FILTER(WHERE input_text='测试正文')=$2 FROM session_turns WHERE session_id=$1)
-                AND (SELECT count(*) FILTER(WHERE resource_type='rule' AND resource_id=$3 AND use_count=1)=$2
-                    AND count(*) FILTER(WHERE resource_type='knowledge_base' AND resource_id=$5 AND use_count=2)=$2
-                    FROM session_turn_resource_usages WHERE session_id=$1)
-                AND (SELECT title='测试标题' AND device_id=$4 AND expert_id IS NULL FROM sessions WHERE id=$1)
-                AND (SELECT count(*)=1 FROM session_resource_snapshots WHERE session_id=$1)`, sid, int64(size), rule, machine, kb).Scan(&valid)
+                (SELECT count(*)=$2 AND bool_and(input_text='测试正文' AND octet_length(report_hash)=65) FROM session_turns WHERE session_id=$1)
+                AND (SELECT title='测试标题' AND device_id=$3 AND expert_id IS NULL FROM sessions WHERE id=$1)
+                AND (SELECT count(*)=1 FROM session_resource_snapshots WHERE session_id=$1)`, sid, int64(size), machine).Scan(&valid)
 			if err != nil || !valid {
 				t.Fatalf("数据归属、隐私或去重不正确：%v", err)
 			}
@@ -299,21 +289,14 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 			if err != nil || !valid {
 				t.Fatalf("full 批次未正确保存正文：%v", err)
 			}
-			if size > 1 {
-				var expert string
-				err = s.pool.QueryRow(t.Context(), `SELECT expert_id FROM session_turns WHERE session_id=$1 AND turn_index=$2 AND facts_version=1`, sid, size+1).Scan(&expert)
-				if err != nil || expert != "00000000-0000-8000-8000-000000000002" {
-					t.Fatalf("客户端办公专家归属错误 %s: %v", expert, err)
-				}
-			}
 			retry := post + fmt.Sprint(2*size)
 			call("POST", retry, batch, 200)
 			if size == 1 {
-				// 同一个 v1 报文，只有摘要版本为空的历史轮次才能忽略扩展字段。
+				// 同一个 v1 报文，只有原始单摘要的历史轮次才能忽略扩展字段。
 				clientTurn["snapshot_covered_types"] = []string{"skill"}
 				call("POST", retry, batch, 400)
 				// 旧轮次不含扩展字段，它的摘要仍包含正文。
-				turnExec(t, s, "UPDATE session_turns SET report_hash_version=NULL,report_hash=substring(report_hash FROM 1 FOR 32) WHERE session_id=$1 AND turn_index=2", sid)
+				turnExec(t, s, "UPDATE session_turns SET report_hash=substring(report_hash FROM 2 FOR 32) WHERE session_id=$1 AND turn_index=2", sid)
 				call("POST", retry, batch, 200)
 				clientTurn["expert_id"] = 123
 				clientTurn["usage_covered_types"] = []string{"legacy"}
@@ -322,7 +305,7 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 				policy.level = "stats"
 				call("PUT", base, meta, 200)
 				// 旧请求只更新了标题；数据库仍保留上一个序号的标题来源。
-				turnExec(t, s, "UPDATE sessions SET state_hash=substring(state_hash FROM 1 FOR 32),state_hash_version=NULL WHERE id=$1", sid)
+				turnExec(t, s, "UPDATE sessions SET state_hash=substring(state_hash FROM 2 FOR 32) WHERE id=$1", sid)
 				delete(meta, "title")
 				call("PUT", base, meta, 200)
 				meta["title"] = "修改后的标题"
@@ -339,7 +322,7 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 				if result["duplicates"] != float64(1) || result["accepted"] != float64(1) {
 					t.Fatal(result)
 				}
-				err = s.pool.QueryRow(t.Context(), `SELECT s.title='测试标题' AND s.title_source='prompt' AND t.input_text IS NULL AND NOT t.input_text_truncated AND t.title IS NULL AND t.title_source IS NULL AND t.report_hash_version=3
+				err = s.pool.QueryRow(t.Context(), `SELECT s.title='测试标题' AND s.title_source='prompt' AND t.input_text IS NULL AND NOT t.input_text_truncated AND t.title IS NULL AND t.title_source IS NULL AND octet_length(t.report_hash)=33 AND get_byte(t.report_hash,0)=3
 					FROM session_turns t JOIN sessions s ON s.id=t.session_id WHERE t.session_id=$1 AND t.turn_index=3`, sid).Scan(&valid)
 				if err != nil || !valid {
 					t.Fatal("混合批次写入了新正文或改写了历史标题", err)
@@ -364,7 +347,7 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 					clientTurn["input_seq"] = 999
 					call("POST", retry, redacted, 409)
 					clientTurn["input_seq"] = size + 1
-					err := s.pool.QueryRow(t.Context(), `SELECT s.title='测试标题' AND t.input_text='测试正文' AND octet_length(s.state_hash)=64 AND octet_length(t.report_hash)=64
+					err := s.pool.QueryRow(t.Context(), `SELECT s.title='测试标题' AND t.input_text='测试正文' AND octet_length(s.state_hash)=65 AND octet_length(t.report_hash)=65
 						FROM sessions s JOIN session_turns t ON s.id=t.session_id WHERE s.id=$1 AND t.turn_index=$2`, sid, size+1).Scan(&valid)
 					if err != nil || !valid {
 						t.Fatal("降级重试不能覆盖完整内容和双摘要", err)
@@ -376,7 +359,7 @@ func TestVersionedBatchReplayAndPurge(t *testing.T) {
 			}
 			call("DELETE", base, nil, 204)
 			call("POST", after, batch, 410)
-			err = s.pool.QueryRow(t.Context(), "SELECT NOT EXISTS(SELECT FROM session_turns WHERE session_id=$1) AND NOT EXISTS(SELECT FROM session_turn_resource_usages WHERE session_id=$1) AND NOT EXISTS(SELECT FROM session_resource_snapshots WHERE session_id=$1)", sid).Scan(&valid)
+			err = s.pool.QueryRow(t.Context(), "SELECT NOT EXISTS(SELECT FROM session_turns WHERE session_id=$1) AND NOT EXISTS(SELECT FROM session_skill_events WHERE session_id=$1) AND NOT EXISTS(SELECT FROM session_resource_snapshots WHERE session_id=$1)", sid).Scan(&valid)
 			if err != nil || !valid {
 				t.Fatalf("清除后还有明细：%v", err)
 			}

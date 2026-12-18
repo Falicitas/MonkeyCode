@@ -70,7 +70,7 @@ func (s *Service) state(ctx context.Context) (State, error) {
 	}
 	v = State{Mode: row.Mode, Revision: row.Revision, Active: row.ActiveID, Previous: row.PreviousID, Version: row.Version, secret: row.Secret}
 	err = json.Unmarshal(row.Destination, &v.Destination)
-	v.activeKind = s.releaseKind(v.Destination, row.ActiveKind, row.ActiveRoot, row.ActiveID)
+	v.activeKind = s.releaseKind(v.Destination, row.ActiveRoot, row.ActiveID)
 	v.HasSecret = len(v.secret) > 0
 	return v, err
 }
@@ -155,11 +155,8 @@ func (s *Service) instanceRoot() string {
 	return strings.TrimRight(s.public, "/") + publicObjects
 }
 
-// 历史包没有来源标记，只有一个可信根地址完整匹配时才允许同源自动发布。
-func (s *Service) releaseKind(d Destination, kind, root, id string) string {
-	if kind != "" {
-		return kind
-	}
+// 仅在完整下载根地址唯一匹配时允许同源自动发布。
+func (s *Service) releaseKind(d Destination, root, id string) string {
 	instance := s.instanceRoot()
 	matchInstance := validEndpoint(instance, true) && strings.HasSuffix(instance, "/") && root == instance+id+"/"
 	oss, _, err := d.resolve()
@@ -187,7 +184,7 @@ func (s *Service) distribution(ctx context.Context) (resource.Object, error) {
 		return nil, err
 	}
 	for _, r := range releases {
-		r["storage_kind"] = s.releaseKind(d, r.String("storage_kind"), r.String("root_url"), r.String("id"))
+		r["storage_kind"] = s.releaseKind(d, r.String("root_url"), r.String("id"))
 		delete(r, "root_url")
 	}
 	return resource.Object{
@@ -397,9 +394,9 @@ func (s *Service) importer(publish bool) http.HandlerFunc {
 			links := p.Downloads(root)
 			downloads, _ := json.Marshal(links)
 			targets, _ := json.Marshal(m.Dist.Targets)
-			e = sqlc.New(tx).InsertRelease(ctx, sqlc.InsertReleaseParams{ID: id, Publisher: m.Publisher, ReleaseID: m.Release, Digest: m.SHA, Version: m.Dist.Version, RootUrl: root, Downloads: downloads, Targets: targets, ActorID: actor.ID, StorageKind: st.Destination.Kind})
+			e = sqlc.New(tx).InsertRelease(ctx, sqlc.InsertReleaseParams{ID: id, Publisher: m.Publisher, ReleaseID: m.Release, Digest: m.SHA, Version: m.Dist.Version, RootUrl: root, Downloads: downloads, Targets: targets, ActorID: actor.ID})
 			if e == nil {
-				out["active"], e = sqlc.New(tx).PublishRelease(ctx, sqlc.PublishReleaseParams{Release: id, Revision: st.Revision, ActiveKind: st.activeKind})
+				out["active"], e = sqlc.New(tx).PublishRelease(ctx, sqlc.PublishReleaseParams{Release: id, Revision: st.Revision, SameStorage: st.activeKind == st.Destination.Kind})
 				if errors.Is(e, pgx.ErrNoRows) {
 					e = resource.Conflict
 				}

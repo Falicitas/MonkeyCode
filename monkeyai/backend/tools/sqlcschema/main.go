@@ -12,7 +12,6 @@ import (
 
 var ddl = regexp.MustCompile(`(?is)^\s*(CREATE\s+(UNLOGGED\s+)?|ALTER\s+|DROP\s+)(TABLE|VIEW|TYPE|DOMAIN|SEQUENCE)\s`)
 var dollar = regexp.MustCompile(`^\$[a-zA-Z_0-9]*\$`)
-var embeddedDDL = regexp.MustCompile(`(?is)^DO\s+\$\$.*?\$sqlc\$(.*?)\$sqlc\$`)
 
 func main() {
 	check := flag.Bool("check", false, "检查结构文件是否与迁移一致")
@@ -43,8 +42,8 @@ func run(check bool) error {
 			return fmt.Errorf("%s: %w", file, err)
 		}
 		for _, statement := range statements {
-			if stmt := schemaDDL(statement); stmt != "" {
-				schema.WriteString("\n" + stmt + ";\n")
+			if ddl.MatchString(statement) {
+				schema.WriteString("\n" + strings.TrimSpace(statement) + ";\n")
 			}
 		}
 	}
@@ -64,17 +63,6 @@ func run(check bool) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0644)
-}
-
-// DO 块只提取用 $sqlc$ 标记的逻辑表定义，忽略运行时的物理表选择。
-func schemaDDL(statement string) string {
-	if match := embeddedDDL.FindStringSubmatch(statement); match != nil {
-		statement = strings.TrimSpace(match[1])
-	}
-	if ddl.MatchString(statement) {
-		return statement
-	}
-	return ""
 }
 
 // 数据迁移和临时表不参与 sqlc 的结构分析；分号可以出现在字符串和函数体中。
