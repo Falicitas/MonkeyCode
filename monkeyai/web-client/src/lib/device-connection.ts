@@ -36,6 +36,8 @@ export class DeviceConnectionError extends Error {
   }
 }
 
+class ProtocolUpgradeRequired extends DeviceConnectionError {}
+
 export type ConnectionPhase = "connecting" | "connected" | "failed"
 
 class BusyRead extends Error {
@@ -134,6 +136,8 @@ async function connectionTicket(
   }
   if (response.status === 408 || response.status === 429 || response.status >= 500)
     throw new Error("暂时无法获取设备连接票据。")
+  if (response.status === 409 && body?.error?.code === "upgrade_required")
+    throw new ProtocolUpgradeRequired(body.error.message || "设备协议版本不兼容。")
   if (!response.ok)
     throw new DeviceConnectionError(
       body?.error?.message || "无法获取设备连接票据。",
@@ -440,7 +444,8 @@ export function connectWorkspaceDevice(
   const onError = (error: unknown) =>
     fail(
       error instanceof Error ? error.message : "设备连接失败。",
-      error instanceof DeviceConnectionError && error.needsAuthorization
+      error instanceof DeviceConnectionError && error.needsAuthorization,
+      !(error instanceof ProtocolUpgradeRequired)
     )
   const timer = setTimeout(
     () => fail("设备未在规定时间内完成握手，请重试。"),
@@ -1271,11 +1276,11 @@ export function connectWorkspaceDevice(
         socketError = true
         fail("无法打开设备通道，请检查设备状态和访问权限。")
       }
-      ws.onclose = ({ code, reason, wasClean }) => {
+      ws.onclose = ({ code, wasClean }) => {
         if (signal.aborted && !socketError) return
         const now = Date.now()
         console.warn("[ACP] 设备通道关闭", {
-          code, reason, wasClean, socketError, connected,
+          code, wasClean, socketError, connected,
           closedAt: new Date(now).toISOString(),
           lastSentAgoMs: lastSentAt === undefined ? null : now - lastSentAt,
           lastReceivedAgoMs: lastReceivedAt === undefined ? null : now - lastReceivedAt,

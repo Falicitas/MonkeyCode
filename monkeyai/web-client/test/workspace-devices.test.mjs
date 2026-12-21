@@ -213,6 +213,7 @@ async function connectedDevice(t, responses, lifetime = 900, resources = false, 
     const body = JSON.parse(init.body)
     requests.push(body.connection_id)
     const status = responses.shift() ?? 200
+    if (status instanceof Response) return status
     if (!status) throw new TypeError("offline")
     if (status !== 200) return new Response(null, {status})
     return Response.json({ machine_id: machine, connection_id: machine, ticket: "fixture", scopes: body.scopes,
@@ -293,6 +294,18 @@ test("ACP 自动重连：BFCache 恢复只替换一次，忽略旧连接的迟�
   assert.equal(sockets.length, 2)
 })
 
+test("ACP 自动重连：票据要求升级协议时停止，唤醒不再申请票据", async t => {
+  const upgrade = Response.json({ error: { code: "upgrade_required" } }, { status: 409 })
+  const { sockets, requests, advance, states } = await maintained(t, [200, upgrade])
+  sockets[0].onerror()
+  await advance(1000)
+  assert.equal(states.at(-1).retryable, false)
+  assert.equal(states.at(-1).needsAuthorization, false)
+  window.dispatchEvent(new Event("focus"))
+  await advance(60000)
+  assert.equal(requests.length, 2)
+})
+
 test("ACP 自动重连：授权被拒后停止，页面恢复也不重试", async t => {
   const { sockets, requests, advance, states } = await maintained(t, [200, 401])
   sockets[0].onerror()
@@ -311,9 +324,9 @@ test("ACP 断连记录关闭信息及收发间隔，不输出消息正文", asyn
   await advance(1000)
   socket.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", method: "notice", params: { text: "private" } }) })
   await advance(240000)
-  socket.onclose({ code: 1001, reason: "going away", wasClean: true })
+  socket.onclose({ code: 1001, reason: "private close detail", wasClean: true })
   assert.deepEqual(warn.mock.calls.map(call => call.arguments), [["[ACP] 设备通道关闭", {
-    code: 1001, reason: "going away", wasClean: true, socketError: false, connected: true,
+    code: 1001, wasClean: true, socketError: false, connected: true,
     closedAt: new Date(Date.now()).toISOString(), lastSentAgoMs: 241000, lastReceivedAgoMs: 240000,
   }]])
   assert.equal(states.at(-1).detail, "与设备的连接已断开。")
