@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import test from "node:test"
-import { connectWorkspaceDevice } from "../src/lib/device-connection.ts"
+import { connectWorkspaceDevice, maintainDeviceConnection } from "../src/lib/device-connection.ts"
 import { deviceSkillLibrary } from "../src/lib/device-skill-library.ts"
 import { deviceConfigStore, loadDeviceModels } from "../src/lib/device-config-store.ts"
 import { changeConnectorDefault, presentation, readConnectorDefaults } from "../src/lib/workspace-connectors.ts"
@@ -15,6 +15,7 @@ import { checkToggle, submitToggle } from "../src/lib/schedule-toggle.ts"
 import { isSafeClientLaunchURL } from "../src/lib/client-callback.ts"
 import {
   beginDeviceAuthorization,
+  beginWorkspaceLogin,
   clearDeviceGrant,
   completeDeviceAuthorization,
   restoreDeviceGrant,
@@ -163,8 +164,15 @@ test("核验临时失败可恢复，轮换响应丢失后刷新页面也不重�
   assert.equal(posts, 1)
 })
 
-async function connectedDevice(t, responses, lifetime = 900, resources = false, schedules = false, reminders = false, folders, operations) {
+async function connectedDevice(t, responses, lifetime = 900, resources = false, schedules = false, reminders = false, folders, operations, maintain = false) {
   browser(t)
+  if (maintain) {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), window) })
+    const doc = Object.assign(new EventTarget(), { hidden: false })
+    Object.defineProperty(globalThis, "document", { configurable: true, value: doc })
+    Object.defineProperty(navigator, "onLine", { configurable: true, writable: true, value: true })
+    t.after(() => { delete navigator.onLine; delete globalThis.document })
+  }
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 })
   const machine = "12345678-1234-1234-1234-123456789012"
   const grant = { token: "access", canReadSessions: true, expiresAt: Date.now() + 3600000,
@@ -205,22 +213,142 @@ async function connectedDevice(t, responses, lifetime = 900, resources = false, 
     const body = JSON.parse(init.body)
     requests.push(body.connection_id)
     const status = responses.shift() ?? 200
+    if (status instanceof Response) return status
     if (!status) throw new TypeError("offline")
     if (status !== 200) return new Response(null, {status})
     return Response.json({ machine_id: machine, connection_id: machine, ticket: "fixture", scopes: body.scopes,
       protocol: { acp: 1, runtime_api: 1 }, http_base: origin + "/api/v1/endpoints/" + machine + "/proxy/", expires_in: lifetime })
   })
   let channel
-  const stop = connectWorkspaceDevice("alice", machine, grant, (state, ch) => {
+  const update = (state, ch) => {
     states.push(state)
     if (ch) channel = ch
-  })
+  }
+  const stop = maintain ? maintainDeviceConnection("alice", machine, update) : connectWorkspaceDevice("alice", machine, grant, update)
   t.after(stop)
   async function advance(ms) { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
   await advance(0)
   assert.equal(states.at(-1).phase, "connected")
   return { advance, sockets, states, requests, stop, machine, channel }
 }
+
+const maintained = (t, responses) => connectedDevice(t, responses, 900, false, false, false, undefined, undefined, true)
+const cachedPage = type => window.dispatchEvent(Object.assign(new Event(type), { persisted: true }))
+
+test("ACP 自动重连：连续失败退避至 30 秒，成功后重置，不重放在途请求", async t => {
+  const { advance, sockets, requests, channel, states } = await maintained(t, [200, 503, 503, 503, 503, 503, 503, 200])
+  sockets[0].send = () => {}
+  const pending = channel.request("session/prompt", {})
+  sockets[0].onerror()
+  sockets[0].onclose({ code: 1006, reason: "", wasClean: false })
+  await assert.rejects(pending, /中断/)
+  for (const ms of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+    const count = requests.length
+    await advance(ms - 1)
+    assert.equal(requests.length, count)
+    await advance(1)
+    assert.equal(requests.length, count + 1)
+  }
+  assert.equal(states.at(-1).phase, "connected")
+  assert.deepEqual(sockets[1].messages.map(m => m.method), ["initialize"])
+  sockets[1].onerror()
+  await advance(1000)
+  assert.equal(sockets.length, 3)
+})
+
+test("ACP 自动重连：隐藏和离线暂停，前台多个唤醒只连接一次，退出取消重试", async t => {
+  const { sockets, advance, stop } = await maintained(t, [200])
+  sockets[0].onerror()
+  document.hidden = true
+  document.dispatchEvent(new Event("visibilitychange"))
+  await advance(30000)
+  navigator.onLine = false
+  document.hidden = false
+  document.dispatchEvent(new Event("visibilitychange"))
+  await advance(30000)
+  assert.equal(sockets.length, 1)
+  navigator.onLine = true
+  window.dispatchEvent(new Event("online"))
+  window.dispatchEvent(new Event("focus"))
+  await advance(0)
+  assert.equal(sockets.length, 2)
+  sockets[1].onerror()
+  stop()
+  window.dispatchEvent(new Event("focus"))
+  await advance(30000)
+  assert.equal(sockets.length, 2)
+})
+
+test("ACP 自动重连：BFCache 恢复只替换一次，忽略旧连接的迟到关闭", async t => {
+  const { sockets, advance, states } = await maintained(t, [200])
+  cachedPage("pagehide")
+  assert.equal(sockets[0].readyState, 3)
+  window.dispatchEvent(new Event("focus"))
+  await advance(5000)
+  assert.equal(sockets.length, 1)
+  cachedPage("pageshow")
+  await advance(0)
+  sockets[0].onclose({ code: 1006, reason: "", wasClean: false })
+  await advance(30000)
+  assert.equal(states.at(-1).phase, "connected")
+  assert.equal(sockets.length, 2)
+})
+
+test("ACP 自动重连：票据要求升级协议时停止，唤醒不再申请票据", async t => {
+  const upgrade = Response.json({ error: { code: "upgrade_required" } }, { status: 409 })
+  const { sockets, requests, advance, states } = await maintained(t, [200, upgrade])
+  sockets[0].onerror()
+  await advance(1000)
+  assert.equal(states.at(-1).retryable, false)
+  assert.equal(states.at(-1).needsAuthorization, false)
+  window.dispatchEvent(new Event("focus"))
+  await advance(60000)
+  assert.equal(requests.length, 2)
+})
+
+test("ACP 自动重连：授权被拒后停止，页面恢复也不重试", async t => {
+  const { sockets, requests, advance, states } = await maintained(t, [200, 401])
+  sockets[0].onerror()
+  await advance(1000)
+  assert.equal(states.at(-1).needsAuthorization, true)
+  cachedPage("pagehide")
+  cachedPage("pageshow")
+  window.dispatchEvent(new Event("focus"))
+  await advance(60000)
+  assert.equal(requests.length, 2)
+})
+
+test("ACP 断连记录关闭信息及收发间隔，不输出消息正文", async t => {
+  const { advance, sockets: [socket], states } = await connectedDevice(t, [200])
+  const warn = t.mock.method(console, "warn", () => {})
+  await advance(1000)
+  socket.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", method: "notice", params: { text: "private" } }) })
+  await advance(240000)
+  socket.onclose({ code: 1001, reason: "private close detail", wasClean: true })
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [["[ACP] 设备通道关闭", {
+    code: 1001, wasClean: true, socketError: false, connected: true,
+    closedAt: new Date(Date.now()).toISOString(), lastSentAgoMs: 241000, lastReceivedAgoMs: 240000,
+  }]])
+  assert.equal(states.at(-1).detail, "与设备的连接已断开。")
+})
+
+test("ACP error 后仍记录 close，不重复通知失败", async t => {
+  const { sockets: [socket], states } = await connectedDevice(t, [200])
+  const warn = t.mock.method(console, "warn", () => {})
+  socket.onerror()
+  socket.onclose({ code: 1006, reason: "", wasClean: false })
+  assert.equal(warn.mock.calls.length, 1)
+  assert.equal(warn.mock.calls[0].arguments[1].socketError, true)
+  assert.equal(states.filter(s => s.phase === "failed").length, 1)
+})
+
+test("ACP 主动停止不报告断连", async t => {
+  const { sockets: [socket], stop } = await connectedDevice(t, [200])
+  const warn = t.mock.method(console, "warn", () => {})
+  stop()
+  socket.onclose({ code: 1000, reason: "", wasClean: true })
+  assert.equal(warn.mock.calls.length, 0)
+})
 
 for (const [label, support, grant, expected] of [
   ["无授权", {}, {}, [false, false]],
@@ -2112,6 +2240,48 @@ test("返回后从另一设备重新授权，迟到或重复的旧回调既不�
   assert.deepEqual(granted.target, current.target)
   await assert.rejects(completeDeviceAuthorization("alice", current.params))
   assert.equal(requests.mock.callCount(), 2)
+})
+
+test("工作台登录时从 A 换到 B，首次回调即可授权，令牌必须属于当前账号 B", async t => {
+  browser(t)
+  const start = async () => {
+    const entry = new URL(await beginWorkspaceLogin("alice"), origin)
+    return new URLSearchParams({ state: entry.searchParams.get("state"), code: "fixture" })
+  }
+  let owner = "bob"
+  const requests = t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/oauth/token") return Response.json({ access_token: "fixture", token_type: "Bearer", expires_in: 60 })
+    assert.equal(url, "/api/v1/me")
+    assert.equal(init.headers.Authorization, "Bearer fixture")
+    return Response.json({ id: owner })
+  })
+  const params = await start()
+  await assert.rejects(completeDeviceAuthorization("bob", new URLSearchParams({ state: "wrong", code: "fixture" })))
+  assert.equal(requests.mock.callCount(), 0)
+  const grant = await completeDeviceAuthorization("bob", params)
+  assert.equal(grant.target, undefined)
+  assert.equal(grant.cloud, undefined)
+  saveDeviceGrant("bob", grant)
+  assert.equal(restoreDeviceGrant("bob").token, "fixture")
+  assert.equal(restoreDeviceGrant("alice"), null)
+  await assert.rejects(completeDeviceAuthorization("bob", params))
+  assert.equal(requests.mock.callCount(), 2)
+
+  owner = "alice"
+  await assert.rejects(completeDeviceAuthorization("bob", await start()), /授权账号与工作台账号不同/)
+})
+
+test("设置、设备会话和云电脑重新授权仍绑定原账号，回调参数不能放开换号", async t => {
+  const storage = browser(t)
+  const requests = t.mock.method(globalThis, "fetch", assert.fail)
+  const target = { machineId: crypto.randomUUID(), name: "设备", sessionId: "原会话" }
+  for (const args of [[], [target], [undefined, true]]) {
+    const entry = new URL(await beginDeviceAuthorization("alice", ...args), origin)
+    const params = new URLSearchParams({ state: entry.searchParams.get("state"), code: "fixture", workspaceLogin: "true" })
+    await assert.rejects(completeDeviceAuthorization("bob", params), /账号已切换/)
+    assert.equal(storage.size, 0)
+  }
+  assert.equal(requests.mock.callCount(), 0)
 })
 
 test("取消或未完成的定时任务授权只消费原请求一次，拒绝复用、换号和过期，绝不自动补交", async t => {

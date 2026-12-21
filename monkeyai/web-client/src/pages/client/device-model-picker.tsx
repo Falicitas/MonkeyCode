@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react"
+import { createPortal } from "react-dom"
+import { useTranslation } from "react-i18next"
 import { Check, LoaderCircle, Settings, TriangleAlert } from "lucide-react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
@@ -131,6 +133,7 @@ function ModelRow({
 }
 export function DeviceModelPicker({
   channel,
+  modelActionHost,
   catalog,
   session,
   snapshot,
@@ -144,6 +147,7 @@ export function DeviceModelPicker({
   onCompact,
 }: {
   channel: DeviceChannel
+  modelActionHost?: HTMLSpanElement | null
   catalog: ReturnType<typeof useDeviceModelCatalog>
   session: string
   snapshot?: ModelState
@@ -220,12 +224,13 @@ export function DeviceModelPicker({
     }
   }
   return <DeviceModelMenu catalog={catalog} value={session ? state : draft} disabled={disabled} choose={choose}
-    chat={{ session, inherited, snapshot, busy, blocked: blocked || (!channel.canWrite && "readonly"),
+    chat={{ session, modelActionHost, inherited, snapshot, busy, blocked: blocked || (!channel.canWrite && "readonly"),
       writeError, clearError: () => fail(""), onCompact }} />
 }
 
 type ChatMenu = {
   session: string
+  modelActionHost?: HTMLSpanElement | null
   inherited?: boolean
   snapshot?: ModelState
   busy: boolean
@@ -256,6 +261,7 @@ export function DeviceModelMenu({ catalog, value, choose, disabled, chat, plan }
   disabled: boolean
 } & ({ chat: ChatMenu; plan?: never } | { chat?: never; plan: PlanMenu })) {
   const [open, show] = useState(false), [query, search] = useState("")
+  const { t } = useTranslation("schedule")
   const [requestedKind, setKind] = useState<keyof typeof kinds>("text")
   const { branding } = useBranding()
   const { models, preview, loading, reload } = catalog
@@ -349,15 +355,22 @@ export function DeviceModelMenu({ catalog, value, choose, disabled, chat, plan }
     <div className="ms-auto min-w-0 max-w-full">
       <Popover
         open={open}
-        onOpenChange={(v) => {
+        onOpenChange={(v, details) => {
           show(v)
           if (v) {
             setKind(unavailable ?? "text")
-            if (plan && !loading) reload()
+            if (!loading && (plan || chat?.modelActionHost?.contains(details.trigger ?? null))) reload()
           }
           search("")
         }}
       >
+        {/* 在报错处打开同一个选择器，复用会话的写入锁、选中状态和切换回执。 */}
+        {chat?.modelActionHost && createPortal(
+          <PopoverTrigger disabled={disabled} render={<Button type="button" size="xs" variant="outline" className="text-foreground" />}>
+            {t("modelMenu.select")}
+          </PopoverTrigger>,
+          chat.modelActionHost
+        )}
         <PopoverTrigger
           ref={plan?.trigger}
           type="button"

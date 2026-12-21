@@ -44,6 +44,7 @@ import { useAuth } from "@/hooks/use-auth"
 import { useBranding } from "@/hooks/use-branding"
 import {
   beginDeviceAuthorization,
+  beginWorkspaceLogin,
   CALLBACK_PATH,
   clearDeviceGrant,
   CodeExchangeError,
@@ -262,7 +263,7 @@ function Workspace({ user }: { user: string }) {
       .then(async (existing) => {
         if (!active) return
         if (existing) { setGrant(existing); return }
-        initialAuthorization.current ??= beginDeviceAuthorization(user)
+        initialAuthorization.current ??= beginWorkspaceLogin(user)
         const url = await initialAuthorization.current
         if (active) location.replace(url)
       })
@@ -367,7 +368,10 @@ function Workspace({ user }: { user: string }) {
     setBusy(true)
     setError("")
     try {
-      location.assign(await beginDeviceAuthorization(user, target, cloud))
+      const url = !grant && !target && !cloud
+        ? await beginWorkspaceLogin(user)
+        : await beginDeviceAuthorization(user, target, cloud)
+      location.assign(url)
     } catch (e) {
       setBusy(false)
       setError(e instanceof Error ? e.message : "暂时无法发起授权。")

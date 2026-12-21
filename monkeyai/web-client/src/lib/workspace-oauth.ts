@@ -34,13 +34,16 @@ export type DeviceTarget = {
 export function validMachineId(id: string) {
   return typeof id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
 }
-type Pending = {
+type AuthorizationIntent = {
+  user: string
+  workspaceLogin?: true
+  target?: DeviceTarget
   cloud?: boolean
+}
+type Pending = AuthorizationIntent & {
   state: string
   verifier: string
-  user: string
   created: number
-  target?: DeviceTarget
 }
 
 // 只接受兑换接口签发的刷新凭据，不通过公开的 DeviceGrant 传递。
@@ -240,13 +243,21 @@ function base64url(bytes: Uint8Array) {
     .replace(/\//g, "_")
 }
 
-export async function beginDeviceAuthorization(
+export function beginWorkspaceLogin(user: string) {
+  return beginAuthorization({ user, workspaceLogin: true })
+}
+
+export function beginDeviceAuthorization(
   user: string,
   target?: DeviceTarget,
   cloud = false,
   signal?: AbortSignal
 ) {
-  if (target && !validMachineId(target.machineId))
+  return beginAuthorization({ user, target, cloud }, signal)
+}
+
+async function beginAuthorization(intent: AuthorizationIntent, signal?: AbortSignal) {
+  if (intent.target && !validMachineId(intent.target.machineId))
     throw new Error("设备地址无效。")
   const state = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)))
@@ -255,12 +266,10 @@ export async function beginDeviceAuthorization(
     ? new Uint8Array(await crypto.subtle.digest("SHA-256", data))
     : (await import("@noble/hashes/sha2.js")).sha256(data)
   const pending: Pending = {
+    ...intent,
     state,
     verifier,
-    user,
     created: Date.now(),
-    target,
-    cloud,
   }
   signal?.throwIfAborted()
   sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending))
@@ -377,7 +386,13 @@ export async function completeDeviceAuthorization(
   if (!pending || !pending.state || query.getAll("state").length !== 1 || query.get("state") !== pending.state)
     throw new Error("授权请求已失效或账号已切换，请重新授权。")
   sessionStorage.removeItem(PENDING_KEY)
-  if (pending.user !== user || !Number.isFinite(pending.created) || Date.now() - pending.created > MAX_AGE) {
+  // 仅工作台登录允许在确认页换号，设备、会话和云电脑操作仍绑定发起账号。
+  const canSwitchAccount = pending.workspaceLogin === true && !pending.target && !pending.cloud
+  if (
+    (pending.user !== user && !canSwitchAccount) ||
+    !Number.isFinite(pending.created) ||
+    Date.now() - pending.created > MAX_AGE
+  ) {
     throw new Error("授权请求已失效或账号已切换，请重新授权。")
   }
   if (
@@ -408,7 +423,7 @@ export async function completeDeviceAuthorization(
   const token = await response.json().catch(() => null)
   const grant = grantFromToken(token)
   if (!grant) throw codeExchangeError(response, token, secrets)
-  // The approval screen allows switching accounts. Never show that account's devices inside the original user's workspace.
+  // 即使确认页切换了账号，令牌也必须属于回调时的浏览器登录账号。
   const me = await fetch("/api/v1/me", {
     headers: { Authorization: "Bearer " + token.access_token },
     credentials: "omit",

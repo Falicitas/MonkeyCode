@@ -95,6 +95,7 @@ const noSkillVersion = () => 0
 const ignoreActiveSkill = () => {}
 
 export type ComposerTranscript = {
+  modelActionHost?: HTMLSpanElement | null
   connectorRequest?: PendingQuestion
   connectorRecovery?: ConnectorRecovery
   opening?: boolean
@@ -111,6 +112,7 @@ export type ComposerTranscript = {
 }
 
 export function DeviceComposer({
+  modelActionHost,
   focusRequest,
   runContext,
   session,
@@ -1101,6 +1103,7 @@ export function DeviceComposer({
               {controlsChannel && (
                 <DeviceModelPicker
                   channel={controlsChannel}
+                  modelActionHost={modelActionHost}
                   catalog={catalog}
                   session={session}
                   snapshot={turn?.modelState}
