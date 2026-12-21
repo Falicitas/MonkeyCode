@@ -15,6 +15,7 @@ import { checkToggle, submitToggle } from "../src/lib/schedule-toggle.ts"
 import { isSafeClientLaunchURL } from "../src/lib/client-callback.ts"
 import {
   beginDeviceAuthorization,
+  beginWorkspaceLogin,
   clearDeviceGrant,
   completeDeviceAuthorization,
   restoreDeviceGrant,
@@ -2112,6 +2113,48 @@ test("返回后从另一设备重新授权，迟到或重复的旧回调既不�
   assert.deepEqual(granted.target, current.target)
   await assert.rejects(completeDeviceAuthorization("alice", current.params))
   assert.equal(requests.mock.callCount(), 2)
+})
+
+test("工作台登录时从 A 换到 B，首次回调即可授权，令牌必须属于当前账号 B", async t => {
+  browser(t)
+  const start = async () => {
+    const entry = new URL(await beginWorkspaceLogin("alice"), origin)
+    return new URLSearchParams({ state: entry.searchParams.get("state"), code: "fixture" })
+  }
+  let owner = "bob"
+  const requests = t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/oauth/token") return Response.json({ access_token: "fixture", token_type: "Bearer", expires_in: 60 })
+    assert.equal(url, "/api/v1/me")
+    assert.equal(init.headers.Authorization, "Bearer fixture")
+    return Response.json({ id: owner })
+  })
+  const params = await start()
+  await assert.rejects(completeDeviceAuthorization("bob", new URLSearchParams({ state: "wrong", code: "fixture" })))
+  assert.equal(requests.mock.callCount(), 0)
+  const grant = await completeDeviceAuthorization("bob", params)
+  assert.equal(grant.target, undefined)
+  assert.equal(grant.cloud, undefined)
+  saveDeviceGrant("bob", grant)
+  assert.equal(restoreDeviceGrant("bob").token, "fixture")
+  assert.equal(restoreDeviceGrant("alice"), null)
+  await assert.rejects(completeDeviceAuthorization("bob", params))
+  assert.equal(requests.mock.callCount(), 2)
+
+  owner = "alice"
+  await assert.rejects(completeDeviceAuthorization("bob", await start()), /授权账号与工作台账号不同/)
+})
+
+test("设置、设备会话和云电脑重新授权仍绑定原账号，回调参数不能放开换号", async t => {
+  const storage = browser(t)
+  const requests = t.mock.method(globalThis, "fetch", assert.fail)
+  const target = { machineId: crypto.randomUUID(), name: "设备", sessionId: "原会话" }
+  for (const args of [[], [target], [undefined, true]]) {
+    const entry = new URL(await beginDeviceAuthorization("alice", ...args), origin)
+    const params = new URLSearchParams({ state: entry.searchParams.get("state"), code: "fixture", workspaceLogin: "true" })
+    await assert.rejects(completeDeviceAuthorization("bob", params), /账号已切换/)
+    assert.equal(storage.size, 0)
+  }
+  assert.equal(requests.mock.callCount(), 0)
 })
 
 test("取消或未完成的定时任务授权只消费原请求一次，拒绝复用、换号和过期，绝不自动补交", async t => {
