@@ -1,5 +1,5 @@
 ---
-import { iosStoreLink } from '../i18n/landing-content';
+import { appGallery, iosStoreLink } from '../i18n/landing-content';
 import downloads from '../../public/downloads.json';
 import { ClientPlatforms } from './ClientPlatformButton';
 import SectionTitle from './SectionTitle.astro';
@@ -10,7 +10,6 @@ import '../styles/clients.css';
 const { t, copy, isGlobal } = pageCopy(Astro.params.lang);
 const windowsLabel = pageLanguage(Astro.params.lang).code.startsWith('zh-') ? 'Win10/11' : 'Windows 10/11';
 const iosDownload = iosStoreLink(downloads.ios, isGlobal);
-const appGallery = 'https://appgallery.huawei.com/app/detail?id=com.chaitin.monkeyai';
 const linux = (arch: string) => {
   const k = arch === 'x64' ? 'linux_x64' : 'linux_arm64';
   return [{ label: t("AppImage · 免安装"), href: downloads[k], arch }, { label: 'DEB · Debian / Ubuntu', href: downloads[`${k}_deb`], arch }];

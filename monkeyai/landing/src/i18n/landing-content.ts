@@ -6,6 +6,7 @@ const demoAdmin = 'https://admin.demo.work.baizhi.cloud/';
 const consult = 'https://baizhi.cloud/consult';
 
 export const demoServerURL = 'https://demo.work.baizhi.cloud/';
+export const appGallery = 'https://appgallery.huawei.com/app/detail?id=com.chaitin.monkeyai';
 
 export function isGlobalLocale(locale: Locale) {
   return locale !== 'zh-CN' && locale !== 'zh-TW';

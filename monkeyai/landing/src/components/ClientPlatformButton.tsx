@@ -1,6 +1,6 @@
 import androidIcon from '@/assets/platforms/android.svg?url';
 import appleIcon from '@/assets/platforms/apple.svg?url';
-import harmonyIcon from '@/assets/platforms/harmonyos.svg?url';
+import harmonyIcon from '@/assets/platforms/harmonyos.webp?url';
 import linuxIcon from '@/assets/platforms/linux.svg?url';
 import windowsIcon from '@/assets/platforms/windows11.svg?url';
 import { translator, type Messages } from "@/i18n/translate";
@@ -64,7 +64,6 @@ function LinuxMenu({ options, messages }: { options: readonly ClientOption[]; me
   </div>;
 }
 
-// Simple Icons：鸿蒙仅使用 HMOS 字标中的 O 和下划线。
 const platformIcons: Record<string, string> = {
   android: androidIcon,
   harmony: harmonyIcon,
@@ -75,7 +74,7 @@ const platformIcons: Record<string, string> = {
 
 function PlatformMark({ icon }: { icon: string }) {
   return <span className="studio-client-icon" aria-hidden="true">
-    {platformIcons[icon] ? <img src={platformIcons[icon]} alt="" width={32} height={32} />
+    {platformIcons[icon] ? <img className={icon === 'harmony' ? 'rounded-[4px]' : undefined} src={platformIcons[icon]} alt="" width={32} height={32} />
       : icon === "chrome" ? <svg viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="11" fill="#34a853" />
           <path fill="#ea4335" d="M2.47 6.5a11 11 0 0 1 19.06 0H12L7.24 14.75Z" />
