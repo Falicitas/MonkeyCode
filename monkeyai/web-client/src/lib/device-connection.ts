@@ -59,6 +59,7 @@ export type ConnectionStatus = {
   phase: ConnectionPhase
   detail: string
   needsAuthorization?: boolean
+  retryable?: boolean
 }
 
 // 只缓存不具备鉴权能力的连接 ID；刷新时轮换票据，避免反复占用设备连接名额。
@@ -117,28 +118,26 @@ async function connectionTicket(
   let response = await request(
     prior && validMachineId(prior) ? prior : undefined
   )
-  if (
-    prior &&
-    response.status === 401 &&
-    (
-      await response
-        .clone()
-        .json()
-        .catch(() => null)
-    )?.error?.code === "connection_expired"
-  ) {
+  let body = await response.json().catch(() => null)
+  if (prior && response.status === 401 && body?.error?.code === "connection_expired") {
+    console.info("[ACP] 原连接票据过期", { renewing })
     sessionStorage.removeItem(key)
     if (renewing) throw new DeviceConnectionError("设备连接已过期，请重新连接。")
     response = await request()
+    body = await response.json().catch(() => null)
   }
-  const body = await response.json().catch(() => null)
   signal.throwIfAborted()
+  if (!response.ok) {
+    const code = body?.error?.code
+    console.warn("[ACP] 连接票据请求失败", { renewing, status: response.status,
+      code: typeof code === "string" && /^[a-z_]{1,64}$/.test(code) ? code : undefined })
+  }
   if (response.status === 408 || response.status === 429 || response.status >= 500)
     throw new Error("暂时无法获取设备连接票据。")
   if (!response.ok)
     throw new DeviceConnectionError(
       body?.error?.message || "无法获取设备连接票据。",
-      response.status === 401 || body?.error?.code === "permission_denied"
+      response.status === 401 || response.status === 403 || body?.error?.code === "permission_denied"
     )
   if (
     !body ||
@@ -294,6 +293,105 @@ function checkScheduleAck(reply: unknown) {
   if (!isRecord(reply) || Object.keys(reply).length) throw new Error("schedule_unconfirmed")
 }
 
+// 一个页面只持有一个连接和一个重试计时器。恢复时仅重新握手，不重放旧通道请求。
+export function maintainDeviceConnection(
+  user: string, machine: string, update: (status: ConnectionStatus, channel?: DeviceChannel) => void
+) {
+  if (!validMachineId(machine)) {
+    update({ phase: "failed", detail: "设备地址无效，请返回设备列表。" })
+    return () => {}
+  }
+  let stop: (() => void) | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let generation = 0, attempts = 0
+  let waiting = false, frozen = false, blocked = false
+  const available = () => !frozen && !document.hidden && navigator.onLine
+  function cancelTimer() {
+    clearTimeout(timer)
+    timer = undefined
+  }
+  function receive(status: ConnectionStatus, channel?: DeviceChannel) {
+    update(status, channel)
+    if (status.phase === "connected") {
+      if (attempts) console.info("[ACP] 已恢复连接", { attempts })
+      attempts = 0
+      return
+    }
+    if (status.needsAuthorization || status.retryable === false) {
+      blocked = true
+      console.warn("[ACP] 停止自动重连", { attempts, needsAuthorization: !!status.needsAuthorization })
+      return
+    }
+    waiting = true
+    if (!available()) return pause()
+    const delayMs = Math.min(30_000, 1000 * 2 ** attempts)
+    console.info("[ACP] 等待重连", { attempt: attempts + 1, delayMs })
+    timer = setTimeout(() => resume("退避结束"), delayMs)
+  }
+  async function open() {
+    const id = ++generation
+    try {
+      const grant = await usableDeviceGrant(user)
+      if (generation !== id) return
+      if (!grant?.canReadSessions) {
+        receive({ phase: "failed", detail: "请授权工作台连接设备并访问会话。", needsAuthorization: true })
+        return
+      }
+      stop = connectWorkspaceDevice(user, machine, grant, (s, ch) => {
+        if (generation === id) receive(s, ch)
+      })
+    } catch {
+      if (generation === id) receive({ phase: "failed", detail: "暂时无法恢复设备连接，请重试。" })
+    }
+  }
+  function pause() {
+    if (!waiting) return
+    cancelTimer()
+    console.info("[ACP] 暂停重连", { hidden: document.hidden, online: navigator.onLine, frozen })
+  }
+  function resume(trigger: string) {
+    if (!waiting || !available()) return
+    waiting = false
+    cancelTimer()
+    stop?.()
+    stop = undefined
+    console.info("[ACP] 开始重连", { attempt: ++attempts, trigger })
+    update({ phase: "connecting", detail: "正在重新连接…" })
+    void open()
+  }
+  function wake(event: Event) { resume(event.type) }
+  function visibility(event: Event) { if (document.hidden) pause(); else wake(event) }
+  function hide(event: PageTransitionEvent) {
+    if (!event.persisted || blocked) return
+    frozen = waiting = true
+    generation++
+    pause()
+    stop?.()
+    stop = undefined
+    update({ phase: "connecting", detail: "等待页面恢复…" })
+  }
+  function show(event: PageTransitionEvent) {
+    if (!event.persisted) return
+    frozen = false
+    resume("BFCache")
+  }
+  const events = new AbortController()
+  const options = { signal: events.signal }
+  window.addEventListener("focus", wake, options)
+  window.addEventListener("online", wake, options)
+  window.addEventListener("offline", pause, options)
+  window.addEventListener("pagehide", hide, options)
+  window.addEventListener("pageshow", show, options)
+  document.addEventListener("visibilitychange", visibility, options)
+  void open()
+  return () => {
+    generation++
+    events.abort()
+    cancelTimer()
+    stop?.()
+  }
+}
+
 export function connectWorkspaceDevice(
   user: string,
   machine: string,
@@ -304,6 +402,7 @@ export function connectWorkspaceDevice(
   const { signal } = controller
   let socket: WebSocket | undefined
   let configHTTP = false
+  let lastSentAt: number | undefined, lastReceivedAt: number | undefined
   let connected = false,
     seq = 0,
     ticket = ""
@@ -332,11 +431,11 @@ export function connectWorkspaceDevice(
     pending.clear()
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close()
   }
-  const fail = (detail: string, needsAuthorization = false) => {
+  const fail = (detail: string, needsAuthorization = false, retryable = true) => {
     if (signal.aborted) return
     if (needsAuthorization) channel.configCache?.remove()
     stop()
-    update({ phase: "failed", detail, needsAuthorization })
+    update({ phase: "failed", detail, needsAuthorization, ...(!retryable && { retryable }) })
   }
   const onError = (error: unknown) =>
     fail(
@@ -381,6 +480,7 @@ export function connectWorkspaceDevice(
       readSignal?.addEventListener("abort", cancelRead, { once: true })
       try {
         peer.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }))
+        if (peer === socket) lastSentAt = Date.now()
       } catch {
         pending.get(id)?.reject(new Error("请求未能送达设备。"))
         pending.delete(id)
@@ -559,6 +659,7 @@ export function connectWorkspaceDevice(
     reply(id, result) {
       if (signal.aborted || socket?.readyState !== WebSocket.OPEN) throw new Error("设备连接已中断。")
       socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }))
+      lastSentAt = Date.now()
     },
   })
   const channel: DeviceChannel = {
@@ -839,11 +940,12 @@ export function connectWorkspaceDevice(
       socket = ws
       ws.onmessage = ({ data }) => {
         if (signal.aborted) return
+        lastReceivedAt = Date.now()
         let msg
         try {
           msg = JSON.parse(data)
         } catch {
-          return fail("设备返回了无效的数据。")
+          return fail("设备返回了无效的数据。", false, false)
         }
         if (msg?.jsonrpc !== "2.0") return
         if (typeof msg.method === "string") {
@@ -857,6 +959,7 @@ export function connectWorkspaceDevice(
                 error: { code: -32601, message: "Method not supported" },
               })
             )
+            lastSentAt = Date.now()
           } else {
             if (msg.method === "_monkeyai/capabilities/changed") channel.design?.update(msg.params)
             if (channel.skillConfig) {
@@ -895,7 +998,7 @@ export function connectWorkspaceDevice(
       }
       ws.onopen = () => {
         if (ws.protocol !== "monkeyai.v1")
-          return fail("设备未协商受支持的连接协议。")
+          return fail("设备未协商受支持的连接协议。", false, false)
         void request("initialize", {
           protocolVersion: 1,
           clientCapabilities: {
@@ -920,7 +1023,7 @@ export function connectWorkspaceDevice(
               !("protocolVersion" in result) ||
               result.protocolVersion !== 1
             )
-              return fail("设备协议版本不兼容。")
+              return fail("设备协议版本不兼容。", false, false)
             const folders = folderSupport(result)
             channel.canBrowseFolders =
               channel.canWrite &&
@@ -1161,11 +1264,26 @@ export function connectWorkspaceDevice(
           })
           .catch(onError)
       }
-      ws.onerror = () => fail("无法打开设备通道，请检查设备状态和访问权限。")
-      ws.onclose = () =>
+      // error 先触发时 fail 会主动清理连接，仍需保留随后 close 的诊断信息。
+      let socketError = false
+      ws.onerror = () => {
+        if (signal.aborted) return
+        socketError = true
+        fail("无法打开设备通道，请检查设备状态和访问权限。")
+      }
+      ws.onclose = ({ code, reason, wasClean }) => {
+        if (signal.aborted && !socketError) return
+        const now = Date.now()
+        console.warn("[ACP] 设备通道关闭", {
+          code, reason, wasClean, socketError, connected,
+          closedAt: new Date(now).toISOString(),
+          lastSentAgoMs: lastSentAt === undefined ? null : now - lastSentAt,
+          lastReceivedAgoMs: lastReceivedAt === undefined ? null : now - lastReceivedAt,
+        })
         fail(
           connected ? "与设备的连接已断开。" : "设备在握手完成前关闭了连接。"
         )
+      }
     })
     .catch(onError)
   return stop
