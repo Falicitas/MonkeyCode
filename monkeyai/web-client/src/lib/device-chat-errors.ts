@@ -23,7 +23,16 @@ const reasons = new Map<string, string>([
   ["Session is no longer accepting steer messages", "本轮已经结束，这条消息会作为新一轮接着发出。"],
 ])
 
+// 执行端将模型 401、403 都归为 upstream_unauthorized。只认原因码或旧版完整报错，不匹配日志正文。
+export function isModelAuthError(reason: string) {
+  const value = reason.trim().replace(/^(?:CodedError|Error): /, "")
+  return /^upstream_unauthorized(?::|$)/.test(value) ||
+    /^API error (?:401|403)\b/.test(value) ||
+    value === "模型服务拒绝了这次请求（鉴权失败），请检查模型配置里的密钥。"
+}
+
 export function friendlyError(reason: string) {
+  if (isModelAuthError(reason)) return i18n.t("schedule:upstream_unauthorized")
   // 只识别错误开头的目标码，不能把日志正文中提到的 stale_goal 当成本轮原因。
   const code = reason.trim().replace(/^(?:CodedError|Error): /, "").split(":", 1)[0]
   if (/^(stale_goal|goal_mode_unavailable|goal_exists|invalid_limits|owner_changed|invalid_transition|confirmation_required|goal_not_found|session_busy)$/.test(code)) return i18n.t("goal:errors." + code)

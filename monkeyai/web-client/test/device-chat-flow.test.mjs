@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import i18n from "i18next"
+import schedule from "../src/i18n/schedule.json" with { type: "json" }
+import { errorSummary, friendlyError, isModelAuthError } from "../src/lib/device-chat-errors.ts"
 import {
   readHistory,
   currentHistoryResult,
@@ -259,6 +262,29 @@ test("执行行不把普通文件参数当作脚本，也不覆盖自定义标�
   assert.deepEqual(traceToolSummary({ name: "Skill", title: "Skill", input: { skill: "design" } }), {
     action: "使用技能", target: "design",
   })
+})
+
+test("模型鉴权错误复用已有状态，保留原始详情，不把连接器或日志中的 401 当成模型错误", async () => {
+  const zh = schedule["zh-CN"]
+  await i18n.init({ lng: "zh-CN", resources: { "zh-CN": { schedule: zh } } })
+  for (const reason of ["upstream_unauthorized", "CodedError: upstream_unauthorized: forbidden",
+    "API error 401: Unauthorized", "API error 403: Forbidden",
+    "模型服务拒绝了这次请求（鉴权失败），请检查模型配置里的密钥。"]) {
+    assert.equal(isModelAuthError(reason), true)
+    assert.equal(friendlyError(reason), zh.upstream_unauthorized)
+    assert.equal(errorSummary(reason), zh.upstream_unauthorized)
+  }
+  for (const reason of ["mcp_upstream_unauthorized", "unauthorized", "日志: API error 401", "API error 429", "upstream_unauthorized_other"]) {
+    assert.equal(isModelAuthError(reason), false)
+    assert.equal(friendlyError(reason), reason)
+  }
+  const rawError = 'API error 403: {"error":{"message":"Forbidden"}}'
+  const page = await readHistory({ history: async () => ({
+    session: { id: "s", status: "error", lastError: "upstream_unauthorized", lastErrorInTranscript: true },
+    messages: [{ id: "m", role: "assistant", parts: [{ type: "error", reason: "upstream_unauthorized", rawError }] }],
+  }) }, "s")
+  assert.equal(page.sessionError, "")
+  assert.equal(page.messages[0].parts[0].raw, rawError)
 })
 
 test("运行提示只使用末条未结束的助手消息；快照标记正文已有错误时不重复展示", async () => {

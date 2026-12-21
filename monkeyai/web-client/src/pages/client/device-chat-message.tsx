@@ -28,7 +28,7 @@ import {
   parseUserMarkdown,
   type UserMarkdownInline,
 } from "@/lib/device-user-markdown"
-import { errorSummary, friendlyError } from "@/lib/device-chat-errors"
+import { errorSummary, friendlyError, isModelAuthError } from "@/lib/device-chat-errors"
 import { parseChatMarkdown, writeMarkdownClipboard, type MarkdownBlock } from "@/lib/device-chat-markdown"
 import { typesetChatMath } from "@/lib/device-chat-math"
 import "katex/dist/katex.min.css"
@@ -445,7 +445,7 @@ function upstreamErrorMessage(raw: string): string | undefined {
   return message
 }
 
-function ErrorNotice({ text, raw }: { text: string; raw?: string }) {
+function ErrorNotice({ text, raw, modelAction }: { text: string; raw?: string; modelAction?: ReactNode }) {
   const [open, setOpen] = useState(false)
   const id = useId()
   const message = open && raw ? upstreamErrorMessage(raw) : undefined
@@ -454,6 +454,7 @@ function ErrorNotice({ text, raw }: { text: string; raw?: string }) {
       <div className="dc-error-line" data-stopped={text === "engine_cancelled" || undefined}>
         <HugeiconsIcon icon={Alert02Icon} size={12} strokeWidth={1.7} aria-hidden="true" />
         <span>{raw?.trim() ? errorSummary(text) : friendlyError(text)}</span>
+        {modelAction && isModelAuthError(text) && modelAction}
         {!!raw?.trim() && <button type="button" className="dc-error-toggle" aria-expanded={open} aria-controls={id} aria-label={open ? "收起错误详情" : "查看错误详情"} onClick={() => setOpen(!open)}>
           详情<HugeiconsIcon icon={ArrowRight01Icon} size={12} strokeWidth={1.7} aria-hidden="true" />
         </button>}
@@ -672,7 +673,6 @@ function Block({
       </Row>
     )
   }
-  if (part.type === "error") return <ErrorNotice text={part.text} raw={part.raw} />
   if (part.type === "thought")
     return (
       <details className="dc-record">
@@ -831,6 +831,7 @@ function SteerMetadata({ message, onResend }: { message: Message; onResend?: (me
 
 export function ChatMessage({
   message,
+  modelAction,
   pending,
   extras,
   fileActions,
@@ -844,6 +845,7 @@ export function ChatMessage({
   onViewSchedule,
 }: {
   message: Message
+  modelAction?: ReactNode
   pending?: { preview: boolean; footer: ReactNode }
   extras?: ReactNode
   fileActions?: ChatFileActions
@@ -875,6 +877,11 @@ export function ChatMessage({
       start = i,
       embedded = inHistory(i),
       target = embedded ? history : visible
+    if (part.type === "error") {
+      visible.push(<ErrorNotice key={start} text={part.text} raw={part.raw}
+        modelAction={i === m.parts.length - 1 ? modelAction : undefined} />)
+      continue
+    }
     if (part.type === "text") {
       target.push(user ? (
         <UserBubble key={"text:" + userTextIndex++} text={part.text} />

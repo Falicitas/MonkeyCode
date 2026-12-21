@@ -15,7 +15,7 @@ import { steerWaitReason } from "@/lib/device-steer"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Alert02Icon, ArrowDown02Icon } from "@hugeicons/core-free-icons"
-import { friendlyError } from "@/lib/device-chat-errors"
+import { friendlyError, isModelAuthError } from "@/lib/device-chat-errors"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { DeviceReplyActivity } from "./device-reply-activity"
@@ -173,6 +173,7 @@ export function DeviceConversation({
   const onQueueRead = useCallback(() => setQueueChannel(channel), [channel])
   const [activityExecutionId, setActivityExecutionId] = useState<string>()
   const [sessionError, setSessionError] = useState("")
+  const [modelActionHost, setModelActionHost] = useState<HTMLSpanElement | null>(null)
   const [updatedAt, setUpdatedAt] = useState("")
   const [reachedEnd, setReachedEnd] = useState(false)
   const lastScrollInput = useRef(-Infinity)
@@ -266,6 +267,8 @@ export function DeviceConversation({
     directId: arrivals.findLast(a => a.optimistic && a.receiptSeq === undefined)?.id,
     messages, older, timeline, bottom, setAway, remember })
   const detached = !!located.view?.detached
+  const modelAction = live && channel?.canWrite && !detached && !composerPending && !error && !awaiting &&
+    (status === "idle" || status === "error") && <span ref={setModelActionHost} className="inline-flex shrink-0 empty:hidden" />
   const visibleMessages = located.view?.messages ?? messages
   useLayoutEffect(() => {
     if (live) transcripts.remember(session, received)
@@ -680,6 +683,7 @@ export function DeviceConversation({
                 )}
                 <ChatMessage
                   message={m}
+                  modelAction={!sessionError && m.role === "assistant" && i === rows.length - 1 && modelAction}
                   pending={isPending ? { preview: !!preview, footer: preview?.pendingSteer ? (
                     i === lastSteer && <SteerWait reason={steerWaitReason(messages, awaiting, compacting, i18n.language, subjects)} reveal={revealInteraction} />
                   ) : pendingLabel && (
@@ -734,7 +738,10 @@ export function DeviceConversation({
           {!detached && sessionError && (
             <Alert variant="destructive" className="mr-12 w-auto">
               <HugeiconsIcon icon={Alert02Icon} size={16} aria-hidden="true" />
-              <AlertDescription className="break-all">{friendlyError(sessionError)}</AlertDescription>
+              <AlertDescription className="flex flex-wrap items-center gap-2 break-all">
+                {friendlyError(sessionError)}
+                {isModelAuthError(sessionError) && modelAction}
+              </AlertDescription>
             </Alert>
           )}
         </div>
@@ -780,6 +787,7 @@ export function DeviceConversation({
       >
         {renderComposer({
           opening: composerPending,
+          modelActionHost,
           queueSource,
           followUpRunning,
           onQueueRead: queueRead ? undefined : onQueueRead,
