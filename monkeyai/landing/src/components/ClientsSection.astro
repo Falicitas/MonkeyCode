@@ -3,11 +3,12 @@ import { iosStoreLink } from '../i18n/landing-content';
 import downloads from '../../public/downloads.json';
 import { ClientPlatforms } from './ClientPlatformButton';
 import SectionTitle from './SectionTitle.astro';
-import { CircleHelp } from 'lucide-react';
 import { pageCopy } from '../i18n/page';
+import { pageLanguage } from '../i18n/languages';
 import '../styles/clients.css';
 
-const { t, copy, links, isGlobal } = pageCopy(Astro.params.lang);
+const { t, copy, isGlobal } = pageCopy(Astro.params.lang);
+const windowsLabel = pageLanguage(Astro.params.lang).code.startsWith('zh-') ? 'Win10/11' : 'Windows 10/11';
 const iosDownload = iosStoreLink(downloads.ios, isGlobal);
 const appGallery = 'https://appgallery.huawei.com/app/detail?id=com.chaitin.monkeyai';
 const linux = (arch: string) => {
@@ -15,11 +16,10 @@ const linux = (arch: string) => {
   return [{ label: t("AppImage · 免安装"), href: downloads[k], arch }, { label: 'DEB · Debian / Ubuntu', href: downloads[`${k}_deb`], arch }];
 };
 const desktop = [
-  { deviceLabel: 'Windows', label: 'Windows', icon: 'win', downloadOptions: [{ label: t('Win10/11'), href: downloads.windows }, { label: t('Win7 兼容版'), href: downloads.windows7 }] },
+  { deviceLabel: 'Windows', label: 'Windows', icon: 'win', downloadOptions: [{ label: windowsLabel, href: downloads.windows }, { label: t('Win7 兼容版'), href: downloads.windows7 }] },
   { deviceLabel: 'macOS', label: 'macOS', icon: 'mac', downloadOptions: [{ label: t('Apple 芯片'), href: downloads.macos_arm64 }, { label: 'Intel', href: downloads.macos_x64 }] },
   { deviceLabel: 'Linux', label: 'Linux', icon: 'linux', downloadOptions: [...linux('x64'), ...linux('arm64')] },
-  ...(isGlobal ? [{ deviceLabel: 'Web', label: t('网页门户'), icon: 'web', description: t("浏览器中打开"), href: links.webPortal }]
-    : [{ deviceLabel: '鸿蒙桌面', label: t('鸿蒙桌面'), icon: 'harmony', description: t('华为应用市场'), href: appGallery }]),
+  ...(isGlobal ? [] : [{ deviceLabel: '鸿蒙桌面', label: t('鸿蒙桌面'), icon: 'harmony', description: t('华为应用市场'), href: appGallery }]),
 ];
 const mobile = [
   { deviceLabel: 'Android', label: 'Android', icon: 'android', description: t('APK 安装包'), href: downloads.android },
@@ -43,13 +43,6 @@ const groups = [
       <p>{t("不必为了协作更换设备。电脑、手机或浏览器，都能连接同一个团队。")}</p>
     </div>
 
-    <div class="studio-client-header">
-      <h3>{t('全部平台')}</h3>
-      <details data-version-help>
-        <summary><CircleHelp size={16} aria-hidden="true" />{t('如何选择版本？')}</summary>
-        <p>{t('Windows 按系统版本选择；Mac 在“关于本机”中查看芯片；Linux 运行 uname -m，x86_64 选 x64，aarch64 选 arm64。')}</p>
-      </details>
-    </div>
     <ClientPlatforms messages={copy('clients')} client:load groups={groups} />
 
     <div class="studio-client-benefits">
@@ -59,18 +52,3 @@ const groups = [
     </div>
   </section>
 </div>
-
-<script>
-  const help = document.querySelector<HTMLDetailsElement>('[data-version-help]');
-  if (help) {
-    help.addEventListener('pointerenter', event => {
-      if (event.pointerType === 'mouse') help.open = true;
-    });
-    help.addEventListener('pointerleave', event => {
-      if (event.pointerType === 'mouse') help.open = false;
-    });
-    help.addEventListener('keydown', event => {
-      if (event.key === 'Escape') help.open = false;
-    });
-  }
-</script>

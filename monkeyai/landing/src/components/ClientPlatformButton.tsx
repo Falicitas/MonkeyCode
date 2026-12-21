@@ -1,7 +1,12 @@
+import androidIcon from '@/assets/platforms/android.svg?url';
+import appleIcon from '@/assets/platforms/apple.svg?url';
+import harmonyIcon from '@/assets/platforms/harmonyos.svg?url';
+import linuxIcon from '@/assets/platforms/linux.svg?url';
+import windowsIcon from '@/assets/platforms/windows11.svg?url';
 import { translator, type Messages } from "@/i18n/translate";
 import { useEffect, useRef, useState } from "react";
 import { detectDevicePlatform } from "@/lib/device-platform";
-import { ArrowRight, ArrowUpRight, ChevronDown, Info, Monitor, PanelsTopLeft, Smartphone } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Info, Monitor, PanelsTopLeft, Smartphone } from 'lucide-react';
 
 export type ClientOption = { label: string; href: string; arch?: string };
 type Client = {
@@ -59,26 +64,30 @@ function LinuxMenu({ options, messages }: { options: readonly ClientOption[]; me
   </div>;
 }
 
+// Simple Icons：鸿蒙仅使用 HMOS 字标中的 O 和下划线。
+const platformIcons: Record<string, string> = {
+  android: androidIcon,
+  harmony: harmonyIcon,
+  linux: linuxIcon,
+  mac: appleIcon,
+  win: windowsIcon,
+};
+
 function PlatformMark({ icon }: { icon: string }) {
   return <span className="studio-client-icon" aria-hidden="true">
-    {icon === "harmony" ? <svg viewBox="0 0 24 24"><circle cx="12" cy="10" r="6.75" fill="none" stroke="currentColor" strokeWidth="2.3"/><path d="M6 21h12" stroke="#147ae4" strokeWidth="2.3" strokeLinecap="butt"/></svg>
+    {platformIcons[icon] ? <img src={platformIcons[icon]} alt="" width={32} height={32} />
       : icon === "chrome" ? <svg viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="11" fill="#34a853" />
           <path fill="#ea4335" d="M2.47 6.5a11 11 0 0 1 19.06 0H12L7.24 14.75Z" />
           <path fill="#fbbc04" d="M21.53 6.5A11 11 0 0 1 12 23l4.76-8.25L12 6.5Z" />
           <circle cx="12" cy="12" r="4.85" fill="#4285f4" stroke="white" strokeWidth="1.3" />
         </svg>
-      : icon === "web" ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.3" ry="9.5"/><path d="M3 12h18"/></svg>
-      : icon === "win" ? <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path fill="#087bc4" d="M2 2h9.3v9.3H2zm10.7 0H22v9.3h-9.3zM2 12.7h9.3V22H2zm10.7 0H22V22h-9.3z"/></svg>
-      : icon === "mac" ? <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path fill="#182926" d="M17.1 1c.1 2.6-2 5.1-4.6 5 .02-2.45 2.23-4.9 4.6-5ZM20.9 8.1c-3.6 2.2-3.3 7.05.6 8.6-.7 2-2.9 6.2-5.1 6-1.48 0-2.2-1-4.1-1-1.8 0-2.9 1.1-4.14 1.1-2.44 0-5.7-5.7-5.7-10.25 0-4.45 3.4-7.1 6.8-6.16 1.4.32 2.2.94 3.17.94 2 0 5-3.2 8.47.77Z"/></svg>
-      : icon === "android" ? <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><path fill="none" stroke="#259954" strokeWidth="1.2" strokeLinecap="round" d="m5 4 2.6 4M19 4l-2.6 4"/><path fill="#31b965" d="M1 17a11 11 0 0 1 22 0z"/><path fill="none" stroke="white" strokeWidth="2" d="M7 13h.1m9.8 0h.1"/></svg>
-      : <svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true"><g><path fill="#1d2e2c" d="M7 8C7-1 17-1 17 8c0 4 6 8 4 11-2 3-16 3-18 0-2-3 4-7 4-11Z"/><ellipse cx="12" cy="15.3" rx="5.4" ry="5.8" fill="white"/><ellipse cx="10.3" cy="7" rx="1.4" ry="2" fill="white"/><ellipse cx="13.7" cy="7" rx="1.4" ry="2" fill="white"/><circle cx="10.6" cy="7.3" r=".75"/><circle cx="13.5" cy="7.3" r=".75"/><path fill="#f0a820" d="M8.9 9Q12 6 15 9l-3 2zm-7 11 3-4 5 5q-1 2-8-1zm20.2 0-3-4-5 5q1 2 8-1z"/></g></svg>}
+      : null}
   </span>
 }
 
 export function ClientPlatformButton({ label, icon, href, description, downloadOptions, messages, current }: Client & { messages: Messages; current?: boolean }) {
   const t = translator(messages);
-  const ActionIcon = icon === 'web' ? ArrowRight : ArrowUpRight;
   return <li className="studio-client" data-current-device={current || undefined}>
     <PlatformMark icon={icon} />
     <div>
@@ -90,7 +99,7 @@ export function ClientPlatformButton({ label, icon, href, description, downloadO
         <div className="studio-client-downloads">
           {downloadOptions?.map(option => <a key={option.href} href={option.href} target="_blank" rel="noopener noreferrer">{option.label}</a>)}
           {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label + ' · ' + description}>
-            {description}{icon !== 'android' && <ActionIcon size={14} aria-hidden="true" />}
+            {description}{icon !== 'android' && <ArrowUpRight size={14} aria-hidden="true" />}
           </a>}
         </div>}
     </div>
