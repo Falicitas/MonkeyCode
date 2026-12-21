@@ -1,27 +1,21 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import hugeicons from '@iconify-json/hugeicons/icons.json';
 import downloads from '../../../public/downloads.json';
 
 import { pageCopy } from '../../i18n/page';
 import { homePath, pageLanguage } from '../../i18n/languages';
-import { iosStoreLink } from '../../i18n/landing-content';
+import { appGallery, iosStoreLink } from '../../i18n/landing-content';
 const { t, isGlobal } = pageCopy(Astro.params.lang);
 const clients = homePath(import.meta.env.BASE_URL, pageLanguage(Astro.params.lang)) + '#clients';
-const title = t('百智办公移动应用');
+const title = t('百智办公 APP');
 const description = t('下载或在手机 App 中打开百智办公。');
 
 const downloadLinks = {
   android: downloads.android || clients,
   ios: iosStoreLink(downloads.ios, isGlobal) || clients,
-  harmony: downloads.harmony || clients,
+  harmony: appGallery,
 };
 
-const platformIcons = {
-  android: hugeicons.icons['android'].body,
-  ios: hugeicons.icons['apple-01'].body,
-  harmony: hugeicons.icons['computer-terminal-01'].body,
-};
 ---
 
 <BaseLayout
@@ -40,15 +34,12 @@ const platformIcons = {
 
       <div class="app-link-downloads" aria-label={t('下载百智办公 App')}>
         <a class="app-link-download" data-app-link-platform="android" href={downloadLinks.android} hidden>
-          <svg class="app-link-download-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor" set:html={platformIcons.android} />
           <span>{t('下载 Android APK')}</span>
         </a>
         <a class="app-link-download" data-app-link-platform="ios" href={downloadLinks.ios} hidden>
-          <svg class="app-link-download-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor" set:html={platformIcons.ios} />
           <span>{t('从 App Store 安装')}</span>
         </a>
         <a class="app-link-download" data-app-link-platform="harmony" href={downloadLinks.harmony} hidden>
-          <svg class="app-link-download-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor" set:html={platformIcons.harmony} />
           <span>{t('从华为应用市场安装')}</span>
         </a>
       </div>
@@ -137,8 +128,8 @@ const platformIcons = {
     padding: 0 20px;
     border: 1px solid var(--green);
     border-radius: 999px;
-    background: var(--green);
-    color: #fff;
+    background: #fff;
+    color: var(--green);
     font-size: var(--type-body);
     font-weight: var(--weight-heading);
     text-decoration: none;
@@ -147,15 +138,32 @@ const platformIcons = {
 
   .app-link-download:hover {
     border-color: color-mix(in srgb, var(--green) 85%, #000);
-    background: color-mix(in srgb, var(--green) 85%, #000);
+    background: color-mix(in srgb, var(--green) 5%, #fff);
   }
 
   .app-link-download[hidden] {
     display: none;
   }
 
-  .app-link-download-icon {
+  .app-link-download::before {
+    content: '';
     flex: none;
+    width: 20px;
+    height: 20px;
+    background: currentColor;
+    mask: var(--platform-icon) center / contain no-repeat;
+  }
+
+  [data-app-link-platform='android'] {
+    --platform-icon: url('../../assets/platforms/android.svg');
+  }
+
+  [data-app-link-platform='ios'] {
+    --platform-icon: url('../../assets/platforms/apple.svg');
+  }
+
+  [data-app-link-platform='harmony'] {
+    --platform-icon: url('../../assets/platforms/huawei.svg');
   }
 
   .app-link-divider {

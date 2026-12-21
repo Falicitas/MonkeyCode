@@ -1,4 +1,10 @@
 {
+  "Web 端": "Web",
+  "网页客户端": "Web client",
+  "点击体验": "Try it now",
+  "全部平台": "All platforms",
+  "如何选择版本？": "Which version should I choose?",
+  "Windows 按系统版本选择；Mac 在“关于本机”中查看芯片；Linux 运行 uname -m，x86_64 选 x64，aarch64 选 arm64。": "Match your Windows version. On Mac, check the chip in About This Mac. On Linux, run uname -m: choose x64 for x86_64 or arm64 for aarch64.",
   "博客": "Blog",
   "返回博客列表": "Back to the blog",
   "团队使用 AI 的实战经验与产品比较。": "Practical guides and product comparisons for teams working with AI.",
@@ -16,7 +22,7 @@
   "用 AI 办公": "Work with AI",
   "用 AI 编程": "Code with AI",
   "用 AI 创作": "Create with AI",
-  "百智办公移动应用": "MonkeyAI mobile app",
+  "百智办公 APP": "MonkeyAI mobile app",
   "下载或在手机 App 中打开百智办公。": "Download MonkeyAI or open it on your phone.",
   "下载并登录后，即可用手机远程接管电脑上的任务。": "Download the app and sign in to take over tasks running on your computer from your phone.",
   "下载百智办公 App": "Download the MonkeyAI app",
@@ -279,5 +285,13 @@
   "登录或下载": "Sign in / downloads",
   "轻量部署规格：{spec}。": "For a lightweight deployment, you can start with {spec}.",
   "Discord 服务器邀请二维码": "Discord server invite QR code",
-  "扫码加入 Discord。": "Scan to join our Discord."
+  "扫码加入 Discord。": "Scan to join our Discord.",
+  "Apple 芯片": "Apple Silicon",
+  "Win10/11": "Windows 10 / 11",
+  "APK 安装包": "APK installer",
+  "华为应用市场": "Huawei AppGallery",
+  "当前设备": "This device",
+  "桌面端": "Desktop",
+  "手机端": "Mobile",
+  "银河麒麟、统信 UOS 已上架官方应用商店，可在商店中搜索下载，也可以从上面的 Linux 链接下载 DEB 安装包 或 AppImage 独立版本。": "On Kylin and UnionTech UOS, search for the app in the official app store to download it. You can also download the DEB package or standalone AppImage using the Linux links above."
 }
