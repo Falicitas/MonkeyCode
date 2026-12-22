@@ -855,10 +855,10 @@ export function DeviceConnectionPage({
   useEffect(() => {
     if (!channel) return
     const listing = refreshedRead(
-      async () => {
+      async signal => {
         const started = notices.turns.version
         const reportsAt = channel.interactions.revision
-        return { started, reportsAt, value: await directory(channel) }
+        return { started, reportsAt, value: await directory(channel, signal) }
       },
       ({ value: snapshot, started, reportsAt }) => {
         // 目录读取开始后可能已收到其他端删除聊天的广播，旧页不再恢复侧栏入口和缓存。
@@ -885,7 +885,8 @@ export function DeviceConnectionPage({
         setListResult({ channel, revision, error: "" })
       },
       (e) => setListResult({ channel, revision, error: reason(e) || "无法读取项目或会话列表。" }),
-      1500
+      1500,
+      document
     )
     const off = channel.listen((method, id, params) => {
       if (method === "_monkeyai/session/deleted" && current.current === channel) {

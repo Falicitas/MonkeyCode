@@ -183,6 +183,157 @@ test("输入框与不同设置面板共享首读，重新打开同步取得偏�
   assert.equal(deviceSkillLibrary({ ...ch, connectionSignal: new AbortController().signal }).settingsSnapshot(), undefined)
 })
 
+test("普通聊天的同步状态广播仅使目录失效；会话修订只补当前会话，打开菜单才读一次全量", async t => {
+  const idle = idleQueue(t)
+  let reads = 0, sessions = 0
+  const ch = { canWrite: true, skillConfig: async () => settingsView(++reads),
+    request: async () => state("s", ++sessions) }
+  const lib = deviceSkillLibrary(ch)
+  const close = lib.watch("s", 1, true)
+  idle(); await flushed()
+  assert.deepEqual([reads, sessions], [1, 1])
+  const guard = lib.draftResourcesGuard()
+  for (let n = 0; n < 4; n++) {
+    receiveDeviceSkills(ch, "_monkeyai/config/changed", {})
+    await flushed()
+  }
+  assert.equal(guard(), false)
+  close()
+  t.after(lib.watch("s", 2, true))
+  await flushed()
+  assert.deepEqual([reads, sessions], [1, 2])
+  t.after(lib.watch("s", 2))
+  lib.loadForMenu(); await flushed()
+  assert.deepEqual([reads, sessions], [2, 2])
+  receiveDeviceSkills(ch, "_monkeyai/config/changed", {})
+  await flushed()
+  assert.equal(reads, 3)
+})
+
+test("空闲时的在途通知不追加全量；发送前重新核对，不能用已撤回的命令", async t => {
+  const idle = idleQueue(t), first = Promise.withResolvers()
+  let reads = 0
+  const ch = { canWrite: true, skillConfig: async () => ++reads === 1 ? first.promise : {
+    ...directory("撤回", 2), server: { skills: [] } } }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("", undefined, true))
+  idle(); await flushed()
+  receiveDeviceSkills(ch, "_monkeyai/config/changed", {})
+  first.resolve(directory()); await flushed()
+  assert.equal(reads, 1)
+  await assert.rejects(bindComposerSkill(ch, "", "", { id: key, command: "weekly" }, "/weekly", {}, () => true, lib), /不支持|冲突|重新选择/)
+  assert.equal(reads, 2)
+})
+
+test("自动重连后普通聊天先恢复只读预览，不重复下载全量或索取 ACP 资源；主动使用立即读取", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 })
+  let reads = 0, sessions = 0
+  const ch = { canWrite: true, configWarmupAt: 31000,
+    configCache: { read: async () => ({ counts: { skills: 2 }, budget: 123 }), save() {} },
+    skillConfig: async () => settingsView(++reads), request: async () => state("s", ++sessions) }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("s", 1, true))
+  await flushed()
+  assert.equal(lib.settingsSnapshot()?.cached, true)
+  receiveDeviceSkills(ch, "_monkeyai/config/changed", {})
+  t.mock.timers.tick(31000); await flushed()
+  assert.deepEqual([reads, sessions], [0, 0])
+  assert.equal(lib.view("s", "").catalog, undefined)
+  t.after(lib.watch("s", 1))
+  await flushed()
+  assert.deepEqual([reads, sessions], [1, 1])
+  assert.equal(lib.settingsSnapshot().budget, 100)
+})
+
+test("自动重连无预览时稳定后再预取，菜单不等待，离开后取消，未确认的选库立即核对", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 })
+  const reads = [], sessions = []
+  function start(id) {
+    const ch = { canWrite: true, configWarmupAt: 31000, skillConfig: async () => { reads.push(id); return settingsView(1) },
+      request: async () => { sessions.push(id); return state(id) } }
+    return deviceSkillLibrary(ch)
+  }
+  const ordinary = start("idle"), active = start("menu"), closed = start("closed"), review = start("review")
+  t.after(ordinary.watch("idle", 1, true))
+  t.after(active.watch("menu", 1, true))
+  closed.watch("closed", 1, true)()
+  review.resumeKnowledgeReviews(new Set(["review"]))
+  t.after(review.watch("review", 1, true))
+  await flushed()
+  assert.deepEqual(sessions, ["review"])
+  active.loadForMenu(); await flushed()
+  t.mock.timers.tick(29999); await flushed()
+  assert.deepEqual(reads, ["menu"])
+  t.mock.timers.tick(1); await flushed()
+  assert.deepEqual(reads, ["menu", "idle", "review"])
+  assert.deepEqual(sessions, ["review", "menu", "idle"])
+})
+
+test("空闲失效后打开设置：旧值只可预览，重验完成前不允许发出默认写入", async t => {
+  const idle = idleQueue(t), fresh = Promise.withResolvers()
+  let reads = 0, writes = 0
+  const ch = { canWrite: true, skillConfig: async () => ++reads === 1 ? settingsView(1) : fresh.promise,
+    request: async () => { writes++; return settingsView(3) } }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("", undefined, true))
+  idle(); await flushed()
+  receiveDeviceSkills(ch, "_monkeyai/config/changed", {})
+  assert.equal(lib.settingsSnapshot().cached, true)
+  assert.equal(lib.settingsSnapshot().budget, 100)
+  assert.equal(lib.settingsSnapshot().connectors.bindings.size, 0)
+  assert.equal(lib.settingsSnapshot(), lib.settingsSnapshot())
+  t.after(lib.watch(""))
+  await flushed()
+  assert.equal(lib.settingsSnapshot().cached, true)
+  await assert.rejects(lib.changeSkillDefault("weekly", false), /不允许|核对/)
+  assert.equal(writes, 0)
+  fresh.resolve(settingsView(2, 200)); await flushed()
+  assert.equal(lib.settingsSnapshot().budget, 200)
+  assert.equal(lib.settingsSnapshot().cached, undefined)
+  assert.equal(lib.settingsSnapshot().connectors.bindings.get("calendar"), "work")
+  assert.equal(reads, 2)
+})
+
+test("独立专家菜单与普通聊天并存：菜单打开跟随撤回，关闭后通知不再拉取全量", async t => {
+  const idle = idleQueue(t)
+  let reads = 0
+  const ch = { canWrite: true, request: async () => state("s"), skillConfig: async () => {
+    const experts = reads === 0 ? [{ id: "writer", name: "写作" }] : []
+    return { ...directory("weekly", ++reads), server: { skills: [], experts }, expertSummaries: experts }
+  } }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("s", 1, true))
+  idle(); await flushed()
+  const close = lib.watch("s", 1)
+  await flushed()
+  assert.equal(reads, 1)
+  assert.ok(lib.experts("s", "").roles.some(row => row.id === "writer"))
+  receiveDeviceSkills(ch, "_monkeyai/config/changed", {})
+  await flushed()
+  assert.equal(lib.experts("s", "").roles.some(row => row.id === "writer"), false)
+  close()
+  receiveDeviceSkills(ch, "_monkeyai/config/changed", {})
+  await flushed()
+  assert.equal(reads, 2)
+})
+
+test("空闲首读期间的失效通知不能被旧回包覆盖，设置面板要等最新目录", async t => {
+  const idle = idleQueue(t), first = Promise.withResolvers(), second = Promise.withResolvers()
+  let reads = 0
+  const ch = { canWrite: true, skillConfig: async () => ++reads === 1 ? first.promise : second.promise }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("", undefined, true))
+  idle(); await flushed()
+  receiveDeviceSkills(ch, "_monkeyai/config/changed", {})
+  t.after(lib.watch("")); await flushed()
+  first.resolve(settingsView(1)); await flushed()
+  assert.equal(lib.settingsSnapshot()?.cached, true)
+  second.resolve(settingsView(2)); await flushed()
+  assert.equal(lib.settingsSnapshot().cached, undefined)
+  assert.equal(lib.settingsSnapshot().viewRevision, 2)
+  assert.equal(reads, 2)
+})
+
 test("变更通知合并刷新，保留上次展示值；失败可重试，较旧的响应不能覆盖新设置", async t => {
   const next = Promise.withResolvers()
   let value = settingsView(1), reads = 0

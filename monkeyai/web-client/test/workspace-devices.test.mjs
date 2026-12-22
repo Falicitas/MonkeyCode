@@ -192,6 +192,7 @@ async function connectedDevice(t, responses, lifetime = 900, resources = false, 
       const { id, params } = JSON.parse(data)
       this.messages.push(JSON.parse(data))
       const meta = {
+        ...(folders?.sessionQueries && { sessionQueries: folders.sessionQueries }),
         ...(folders && { directories: folders.support }),
         ...(resources && { configReads: { version: 1, ...(typeof resources === "object" && { resources: resources.version }) } }),
         ...((schedules || reminders || typeof resources === "object") && { sessionReads: { version: 1, maxBytes: 1024, ...(typeof resources === "object" && { state: resources.state }) } }),
@@ -229,13 +230,179 @@ async function connectedDevice(t, responses, lifetime = 900, resources = false, 
   async function advance(ms) { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
   await advance(0)
   assert.equal(states.at(-1).phase, "connected")
-  return { advance, sockets, states, requests, stop, machine, channel }
+  return { advance, sockets, states, requests, stop, machine, channel, get latestChannel() { return channel } }
 }
 
 const maintained = (t, responses) => connectedDevice(t, responses, 900, false, false, false, undefined, undefined, true)
 const cachedPage = type => window.dispatchEvent(Object.assign(new Event(type), { persisted: true }))
 
-test("ACP 自动重连：连续失败退避至 30 秒，成功后重置，不重放在途请求", async t => {
+test("ACP 心跳：前台连续空闲 60 秒才读能力摘要，收发活跃时不打扰，不发 HTTP", async t => {
+  const { advance, requests, sockets: [socket] } = await maintained(t, [200])
+  const info = t.mock.method(console, "info", () => {})
+  await advance(59000)
+  socket.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", method: "notice", params: {} }) })
+  await advance(59999)
+  assert.equal(socket.messages.length, 1)
+  await advance(1)
+  assert.deepEqual(socket.messages[1], { jsonrpc: "2.0", id: 2, method: "_monkeyai/capabilities/list", params: {} })
+  assert.deepEqual(info.mock.calls.map(c => c.arguments[0]), ["[ACP] 发送心跳", "[ACP] 心跳响应"])
+  await advance(60000)
+  assert.equal(socket.messages.length, 3)
+  assert.equal(requests.length, 1)
+})
+
+test("ACP 心跳：后台、离线和已停止的连接不发送，回前台不重复探测", async t => {
+  const { advance, sockets: [socket], stop } = await maintained(t, [200])
+  document.hidden = true
+  document.dispatchEvent(new Event("visibilitychange"))
+  await advance(180000)
+  assert.equal(socket.messages.length, 1)
+  navigator.onLine = false
+  window.dispatchEvent(new Event("offline"))
+  document.hidden = false
+  document.dispatchEvent(new Event("visibilitychange"))
+  await advance(60000)
+  assert.equal(socket.messages.length, 1)
+  navigator.onLine = true
+  window.dispatchEvent(new Event("online"))
+  window.dispatchEvent(new Event("focus"))
+  await advance(0)
+  assert.equal(socket.messages.length, 2)
+  stop()
+  window.dispatchEvent(new Event("online"))
+  await advance(120000)
+  assert.equal(socket.messages.length, 2)
+})
+
+test("ACP 心跳：连续两次无回包才交给原重连，同一时刻只保留一个探测，迟到回包不影响新连接", async t => {
+  const { advance, sockets, states, requests } = await maintained(t, [200])
+  const warn = t.mock.method(console, "warn", () => {})
+  const old = sockets[0]
+  old.send = data => old.messages.push(JSON.parse(data))
+  await advance(60000)
+  window.dispatchEvent(new Event("online"))
+  assert.equal(old.messages.length, 2)
+  await advance(15000)
+  assert.equal(states.at(-1).phase, "connected")
+  await advance(45000)
+  assert.equal(old.messages.length, 3)
+  await advance(15000)
+  assert.equal(states.at(-1).phase, "failed")
+  assert.equal(old.readyState, 3)
+  assert.deepEqual(warn.mock.calls.map(c => c.arguments[0]), ["[ACP] 心跳超时", "[ACP] 心跳超时"])
+  await advance(1000)
+  old.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", id: 3, result: {} }) })
+  old.onclose({ code: 1006, wasClean: false })
+  await advance(60000)
+  assert.equal(sockets.length, 2)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(sockets[1].messages.map(m => m.method), ["initialize", "_monkeyai/capabilities/list"])
+  assert.equal(states.at(-1).phase, "connected")
+})
+
+test("ACP 心跳：探测期间有业务回包或页面隐藏，不将健康连接判为断线", async t => {
+  const { advance, sockets, states } = await maintained(t, [200])
+  const warn = t.mock.method(console, "warn", () => {})
+  const socket = sockets[0]
+  socket.send = data => socket.messages.push(JSON.parse(data))
+  await advance(60000)
+  await advance(15000)
+  await advance(45000)
+  await advance(2000)
+  socket.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", method: "notice", params: {} }) })
+  await advance(13000)
+  assert.equal(states.at(-1).phase, "connected")
+  await advance(47000)
+  assert.equal(socket.messages.length, 4)
+  document.hidden = true
+  document.dispatchEvent(new Event("visibilitychange"))
+  await advance(120000)
+  assert.equal(warn.mock.calls.length, 1)
+  assert.equal(states.at(-1).phase, "connected")
+  assert.equal(sockets.length, 1)
+})
+
+test("ACP 心跳：有请求在途或积压字节时不探测，发送异常不会立即循环重试", async t => {
+  const { channel, advance, sockets: [socket], states } = await maintained(t, [200])
+  const sent = []
+  socket.send = raw => {
+    sent.push(JSON.parse(raw))
+    if (sent.length === 2) throw new Error("private")
+  }
+  const call = channel.request("session/list")
+  await advance(60000)
+  assert.equal(sent.length, 1)
+  socket.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", id: sent[0].id, result: { sessions: [] } }) })
+  await call
+  socket.bufferedAmount = 128
+  await advance(60000)
+  assert.equal(sent.length, 1)
+  socket.bufferedAmount = 0
+  await advance(60000)
+  assert.equal(sent.length, 2)
+  assert.equal(states.at(-1).phase, "connected")
+  await advance(60000)
+  assert.equal(sent.length, 3)
+})
+
+test("ACP 心跳：内部暂态错误不是协议拒绝，下一轮仍能探测", async t => {
+  const { advance, sockets: [socket], states } = await maintained(t, [200])
+  const send = socket.send.bind(socket)
+  socket.send = raw => {
+    const req = JSON.parse(raw)
+    socket.messages.push(req)
+    socket.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32603 } }) })
+    socket.send = send
+  }
+  await advance(60000)
+  await advance(60000)
+  assert.equal(socket.messages.length, 3)
+  assert.equal(states.at(-1).phase, "connected")
+})
+
+test("ACP 心跳：探测中出现业务请求，不能沿用更早一轮的超时直接断线", async t => {
+  const { channel, advance, sockets: [socket], states } = await maintained(t, [200])
+  socket.send = data => socket.messages.push(JSON.parse(data))
+  await advance(60000)
+  await advance(15000)
+  await advance(45000)
+  const cancel = new AbortController()
+  const pending = assert.rejects(channel.request("session/list", {}, cancel.signal), { name: "AbortError" })
+  await advance(15000)
+  cancel.abort()
+  await pending
+  await advance(45000)
+  await advance(15000)
+  assert.equal(states.at(-1).phase, "connected")
+})
+
+test("ACP 心跳：设备明确不支持时停用探测，不输出对端文本，不断开聊天", async t => {
+  const { advance, sockets: [socket], states } = await maintained(t, [200])
+  const warn = t.mock.method(console, "warn", () => {})
+  socket.send = data => {
+    const req = JSON.parse(data)
+    socket.messages.push(req)
+    socket.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32601, message: "private" } }) })
+  }
+  await advance(60000)
+  await advance(60000)
+  await advance(60000)
+  assert.equal(socket.messages.length, 2)
+  assert.equal(warn.mock.calls.length, 1)
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls[0].arguments), /private/)
+  assert.equal(states.at(-1).phase, "connected")
+})
+
+test("ACP 会话分页仅采用已协商的 v1 上限，单帧最多请求 30 项", async t => {
+  for (const [version, maxPageSize, expected] of [[1, 100, 30], [1, 8, 8], [2, 100, undefined], [1, -1, undefined]]) {
+    await t.test(String(version) + ":" + maxPageSize, async t => {
+      const { channel } = await connectedDevice(t, [200], 900, false, false, false, { sessionQueries: { version, maxPageSize } })
+      assert.equal(channel.sessionPageLimit, expected)
+    })
+  }
+})
+
+test("ACP 自动重连：连续失败退避至 30 秒，稳定后重置，不重放在途请求", async t => {
   const { advance, sockets, requests, channel, states } = await maintained(t, [200, 503, 503, 503, 503, 503, 503, 200])
   sockets[0].send = () => {}
   const pending = channel.request("session/prompt", {})
@@ -251,9 +418,25 @@ test("ACP 自动重连：连续失败退避至 30 秒，成功后重置，不重
   }
   assert.equal(states.at(-1).phase, "connected")
   assert.deepEqual(sockets[1].messages.map(m => m.method), ["initialize"])
+  await advance(30000)
   sockets[1].onerror()
   await advance(1000)
   assert.equal(sockets.length, 3)
+})
+
+test("ACP 自动重连：反复握手成功又断开仍递增退避，只按当前连接的稳定时长清零", async t => {
+  const fixture = await maintained(t, [200])
+  const { advance, sockets, requests } = fixture
+  assert.equal(fixture.latestChannel.configWarmupAt, undefined)
+  for (const [index, delay] of [1000, 2000, 4000, 8000, 16000, 30000, 30000, 1000].entries()) {
+    await advance(index === 7 ? 30000 : index === 6 ? 29999 : 6000)
+    sockets[index].onerror()
+    await advance(delay - 1)
+    assert.equal(requests.length, index + 1)
+    await advance(1)
+    assert.equal(sockets.length, index + 2)
+    assert.equal(fixture.latestChannel.configWarmupAt, Date.now() + 30000)
+  }
 })
 
 test("ACP 自动重连：隐藏和离线暂停，前台多个唤醒只连接一次，退出取消重试", async t => {
@@ -327,6 +510,7 @@ test("ACP 断连记录关闭信息及收发间隔，不输出消息正文", asyn
   socket.onclose({ code: 1001, reason: "private close detail", wasClean: true })
   assert.deepEqual(warn.mock.calls.map(call => call.arguments), [["[ACP] 设备通道关闭", {
     code: 1001, wasClean: true, socketError: false, connected: true,
+    pendingReads: { sessions: false, resources: false, config: false },
     closedAt: new Date(Date.now()).toISOString(), lastSentAgoMs: 241000, lastReceivedAgoMs: 240000,
   }]])
   assert.equal(states.at(-1).detail, "与设备的连接已断开。")
@@ -340,6 +524,25 @@ test("ACP error 后仍记录 close，不重复通知失败", async t => {
   assert.equal(warn.mock.calls.length, 1)
   assert.equal(warn.mock.calls[0].arguments[1].socketError, true)
   assert.equal(states.filter(s => s.phase === "failed").length, 1)
+})
+
+test("ACP 先 error 再 close 只保留在途读取类别，不输出参数、业务方法或对端文本", async t => {
+  const { sockets: [socket], channel } = await connectedDevice(t, [200], 900, true)
+  const warn = t.mock.method(console, "warn", () => {})
+  socket.send = () => {}
+  t.mock.method(globalThis, "fetch", (_, init) => new Promise((_, reject) => {
+    init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true })
+  }))
+  const pending = Promise.allSettled([
+    channel.request("session/list"), channel.request("_monkeyai/session/resources", { sessionId: "private-id" }),
+    channel.request("private-method", { value: "private" }), channel.skillConfig(),
+  ])
+  socket.onerror()
+  socket.onclose({ code: 1006, reason: "private reason", wasClean: false })
+  await pending
+  const log = warn.mock.calls[0].arguments[1]
+  assert.deepEqual(log.pendingReads, { sessions: true, resources: true, config: true })
+  assert.doesNotMatch(JSON.stringify(log), /private|fixture/)
 })
 
 test("ACP 主动停止不报告断连", async t => {

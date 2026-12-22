@@ -149,7 +149,7 @@ function displayFields(settings: DeviceSettings, config?: SkillDirectory): Devic
 
 // 仅在设置页边界派生 Set/Map，Redux 状态与 action 保持可序列化。
 const cachedSettings = createSelector(
-  [(state: DeviceConfigState) => state.source === "cache" ? state.config : undefined,
+  [(state: DeviceConfigState, _failed?: boolean, stale?: boolean) => state.source === "cache" || stale ? state.config : undefined,
     (_state: DeviceConfigState, failed?: boolean) => failed],
   (data, failed): DeviceSettings | undefined => data && ({
     cached: true, failed, viewRevision: 0, budget: data.budget, display: data.display,
@@ -201,6 +201,9 @@ class DeviceSkillLibrary {
   private sync = false
   private pending?: Promise<void>
   private queued = false
+  private directoryQueued = false
+  private foreground = 0
+  private staleSettings = false
   private version = 0
   private imported = getSkillCatalogRevision()
   private unsubscribeImport?: () => void
@@ -262,6 +265,7 @@ class DeviceSkillLibrary {
   // 只有设置页叠加待确认的修改；回执校验和会话资源始终读取设备的真实状态。
   settingsSnapshot = () => {
     const base = this.settings
+    if (this.staleSettings && !base?.failed) return cachedSettings(this.store.getState(), undefined, true)
     if (!base || base.failed) return cachedSettings(this.store.getState(), base?.failed) ?? base
     const { edits } = this.store.getState()
     if (!edits.length) return base
@@ -367,7 +371,7 @@ class DeviceSkillLibrary {
     if (current && current.status !== "failed") return
     ch.connectionSignal?.throwIfAborted()
     const rule = resource.startsWith("rule/")
-    if (!ch.canWrite || !ch.skillConfig || !this.settings || this.settings.failed ||
+    if (!ch.canWrite || !ch.skillConfig || !this.settings || this.settings.failed || this.staleSettings ||
       !(rule ? this.config?.rules : row ? this.settings.connectors : this.settings.skills))
       throw new Error("当前设备不允许修改默认设置。")
     const change: DefaultChange = { kind: "resource", id: resource, enabled }
@@ -474,6 +478,17 @@ class DeviceSkillLibrary {
     this.store.dispatch(configActions.refreshed())
   }
   refreshSettings = () => { this.wanted++; this.schedule() }
+  private invalidateCatalog() {
+    // 定时同步状态与目录变化共用空通知。普通聊天只记失效，设置页、菜单和显式草稿及时刷新。
+    if (!this.foreground) {
+      this.catalogDirty = true
+      // 旧的默认值仅供预览。请求开始时会消费失效标记，直到最新回包才允许修改。
+      if (!this.staleSettings) { this.staleSettings = true; this.emit() }
+      return
+    }
+    this.wanted++
+    this.schedule()
+  }
   loadForMenu() { if (!this.read || this.catalogDirty) this.schedule() }
   async readSettings(minimum = 0) {
     const ch = this.ch
@@ -484,7 +499,7 @@ class DeviceSkillLibrary {
       const joining = !!this.pending
       await this.loadDirectory()
       ch.connectionSignal?.throwIfAborted()
-      if (this.read !== this.wanted) continue
+      if (this.catalogDirty || this.read !== this.wanted) continue
       if (!this.settings || this.settings.failed) break
       if (this.settings.viewRevision >= minimum) return this.settings
       if (!joining) break
@@ -531,13 +546,17 @@ class DeviceSkillLibrary {
     if (!item) { item = { id, wanted: 1, read: 0 }; this.sessions.set(id, item) }
     return item
   }
-  private schedule() {
-    if (this.queued || !this.active.size || this.ch.connectionSignal?.aborted) return
+  private schedule(directory = true) {
+    if (!this.active.size || this.ch.connectionSignal?.aborted) return
+    this.directoryQueued ||= directory
+    if (this.queued) return
     this.queued = true
     queueMicrotask(() => {
       this.queued = false
+      const load = this.directoryQueued
+      this.directoryQueued = false
       if (!this.active.size || this.ch.connectionSignal?.aborted) return
-      void this.loadDirectory()
+      if (load) void this.loadDirectory()
       for (const id of this.active.keys()) if (id) void this.loadSession(id)
     })
   }
@@ -571,7 +590,7 @@ class DeviceSkillLibrary {
     this.emit()
   }
   private loadDirectory() {
-    if (this.catalogDirty && !this.pending) { this.catalogDirty = false; this.wanted++ }
+    if (this.catalogDirty) { this.catalogDirty = false; this.wanted++ }
     if (this.pending || this.read === this.wanted) return this.pending
     const version = this.wanted, sync = this.sync
     let received = false
@@ -594,6 +613,7 @@ class DeviceSkillLibrary {
       }
       this.config = undefined; this.configError = message(err)
     }).finally(() => {
+      if (this.wanted === version && !this.catalogDirty) this.staleSettings = false
       this.pending = undefined; this.read = version; this.emit()
       if (this.wanted !== version) this.schedule()
     })
@@ -609,6 +629,7 @@ class DeviceSkillLibrary {
     this.store.dispatch(configActions.denied())
     this.rememberModels()
     this.bindings.clear(); this.patches.clear(); this.preparing.clear(); this.defaultNotices = 0; this.catalogDirty = false
+    this.staleSettings = false
     this.preview = undefined
     this.config = undefined; this.draftConfig = undefined; this.draftExpert = undefined; this.confirmedExperts = undefined
     this.configError = message(err)
@@ -663,7 +684,7 @@ class DeviceSkillLibrary {
       }
     }).finally(() => {
       entry.pending = undefined; entry.read = version; this.emit()
-      if (entry.wanted !== version) this.schedule()
+      if (entry.wanted !== version) this.schedule(false)
     })
     this.emit()
     return entry.pending
@@ -684,22 +705,34 @@ class DeviceSkillLibrary {
       }
     }
     this.active.set(id, (this.active.get(id) ?? 0) + 1)
+    if (!background) this.foreground++
     this.unsubscribeImport ??= subscribeSkillCatalog(this.checkImport)
     this.checkImport()
-    // 普通首页让首屏先绘制；打开菜单、设置或需要核对草稿时直接加入同一次读取。
+    // 重连先让出带宽给历史和交互；缓存只能显示，不能确认命令、选库或偏好写入。
     let cancel: (() => void) | undefined
-    if (background && !id && !this.read && !this.pending) {
-      const start = () => { cancel = undefined; this.schedule() }
-      if (typeof requestIdleCallback === "function" && typeof cancelIdleCallback === "function") {
+    if (background && !this.read && !this.pending) {
+      if (id && this.sessions.get(id)?.knowledgeReview) this.schedule(false)
+      const start = () => {
+        cancel = undefined
+        if (this.read || this.pending) return
+        if (id && this.ch.configWarmupAt && this.store.getState().source === "cache") return
+        this.schedule()
+      }
+      const delay = (this.ch.configWarmupAt ?? 0) - Date.now()
+      if (delay > 0) {
+        const handle = setTimeout(start, delay)
+        cancel = () => clearTimeout(handle)
+      } else if (typeof requestIdleCallback === "function" && typeof cancelIdleCallback === "function") {
         const handle = requestIdleCallback(start, { timeout: 800 })
         cancel = () => cancelIdleCallback(handle)
       } else {
         const handle = setTimeout(start, 32)
         cancel = () => clearTimeout(handle)
       }
-    } else this.schedule()
+    } else this.schedule(!background)
     return () => {
       cancel?.()
+      if (!background) this.foreground--
       const n = this.active.get(id) ?? 0
       if (n <= 1) this.active.delete(id); else this.active.set(id, n - 1)
       if (!this.active.size) { this.unsubscribeImport?.(); this.unsubscribeImport = undefined }
@@ -893,6 +926,7 @@ class DeviceSkillLibrary {
       this.configError ||
       this.ruleError ||
       this.ruleDefault ||
+      this.catalogDirty ||
       this.read !== this.wanted
     )
       throw new Error("未能确认草稿规则，请刷新核对。")
@@ -1389,7 +1423,7 @@ class DeviceSkillLibrary {
       if (this.ch.connectionSignal?.aborted || !this.ch.skillConfig || !this.ch.canWrite) break
       await this.loadDirectory()
       const view = this.knowledge("", expert, choices)
-      if (!view.loading) return view.scope
+      if (!view.loading && !this.catalogDirty) return view.scope
     }
   }
   refreshKnowledge(id: string) {
@@ -1443,7 +1477,7 @@ class DeviceSkillLibrary {
       if (this.ch.connectionSignal?.aborted) break
       const result = this.view(id, expert, choices, replaceDefaults)
       if (result.error) throw new Error(result.error)
-      if (result.catalog && this.read === this.wanted && (!entry || entry.read === entry.wanted)) return result.catalog
+      if (result.catalog && !this.catalogDirty && this.read === this.wanted && (!entry || entry.read === entry.wanted)) return result.catalog
     }
     throw new Error("设备技能或会话选择已变化，请核对后再发送。")
   }
@@ -1520,7 +1554,7 @@ class DeviceSkillLibrary {
         this.catalogDirty = true
         return
       }
-      this.wanted++; this.schedule(); return
+      this.invalidateCatalog(); return
     }
     if (method === "_monkeyai/resources/skills/packages/changed") {
       if (this.ch.defaultViews && this.settings?.skills && this.config && Array.isArray(params.items)) {
@@ -1542,7 +1576,7 @@ class DeviceSkillLibrary {
         return
       }
       // 进度字节变化不会改变命令名；只有包的最终状态才需要重新取目录。
-      if (Array.isArray(params.items) && params.items.some(p => object(p) && (p.status === "ready" || p.status === "failed"))) { this.wanted++; this.schedule() }
+      if (Array.isArray(params.items) && params.items.some(p => object(p) && (p.status === "ready" || p.status === "failed"))) this.invalidateCatalog()
       return
     }
     const id = params.sessionId
@@ -1566,12 +1600,12 @@ class DeviceSkillLibrary {
       entry.observed = revision
       entry.wanted++
       this.emit()
-      if (this.active.has(id)) this.schedule()
+      if (this.active.has(id)) this.schedule(false)
       return
     }
     if (method === "_monkeyai/session/resources/changed" && entry) {
       try { this.accept(entry, skillState(params, id)); this.emit() }
-      catch { entry.wanted++; this.schedule() }
+      catch { entry.wanted++; this.schedule(false) }
     }
   }
 }

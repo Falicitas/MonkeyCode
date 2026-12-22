@@ -291,19 +291,56 @@ export function pendingInteractionNotice(reported: Session["pendingInteraction"]
   return reported === "permission" ? text.approvalUnavailable : text.questionUnavailable
 }
 
-export async function directory(ch: DeviceChannel) {
-  const [p, s] = await Promise.all([
-    ch.request("_monkeyai/projects/list"),
-    ch.request("session/list"),
+// 单次刷新设上限，防止异常设备不断换游标；不能把截断的目录当成完整列表。
+const maxSessionPages = 1000
+function sessionPage(ch: DeviceChannel, signal?: AbortSignal, cursor?: string) {
+  signal?.throwIfAborted()
+  const limit = ch.sessionPageLimit
+  return ch.request("session/list", limit ? {
+    ...(cursor && { cursor }), _meta: { sessionPage: { limit } },
+  } : undefined, signal)
+}
+
+// 首页与项目并发；两者均通过检查后，才逐页读取剩余摘要。
+async function sessionDirectory(ch: DeviceChannel, first: unknown, signal?: AbortSignal) {
+  const limit = ch.sessionPageLimit
+  const sessions = new Map<string, Record<string, unknown>>()
+  const cursors = new Set<string>()
+  let page = first
+  for (;;) {
+    signal?.throwIfAborted()
+    if (!record(page) || !Array.isArray(page.sessions) || (limit && page.sessions.length > limit))
+      throw new Error("设备返回的会话分页无效。")
+    for (const row of page.sessions) {
+      if (!record(row) || !str(row.sessionId)) throw new Error("设备会话信息不完整。")
+      // 置顶、取消置顶会改变游标排序。再次出现时以后一页的状态和位置为准。
+      const id = str(row.sessionId)
+      sessions.delete(id)
+      sessions.set(id, row)
+    }
+    const next = page.nextCursor
+    if (!limit || next == null) return [...sessions.values()]
+    if (typeof next !== "string" || !next || next.length > 1024 || cursors.has(next) || cursors.size >= maxSessionPages - 1)
+      throw new Error("设备返回的会话分页游标无效。")
+    cursors.add(next)
+    page = await sessionPage(ch, signal, next)
+  }
+}
+
+export async function directory(ch: DeviceChannel, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const [p, first] = await Promise.all([
+    ch.request("_monkeyai/projects/list", undefined, signal),
+    sessionPage(ch, signal),
   ])
-  if (!Array.isArray(p) || !record(s) || !Array.isArray(s.sessions))
+  if (!Array.isArray(p) || !record(first) || !Array.isArray(first.sessions))
     throw new Error("设备返回的项目或会话列表无效。")
   const projects = p.map(readProject)
   // 任务按项目编号保存，文件引用按目录搜索。编号歧义时不能借用第一条路径。
   if (new Set(projects.map(project => project.id)).size !== projects.length)
     throw new Error("设备返回的项目编号重复。")
-  const sessions: Session[] = s.sessions.flatMap((x) => {
-    if (!record(x) || !str(x.sessionId)) throw new Error("设备会话信息不完整。")
+  const rows = await sessionDirectory(ch, first, signal)
+  const sessions: Session[] = rows.flatMap((x) => {
     const meta = record(x._meta) ? x._meta : {}
     const title = str(x.title) || (meta.isDefaultWorkspace !== true && str(x.cwd).split(/[\\/]/).filter(Boolean).at(-1))
     return meta.parent
@@ -1190,43 +1227,63 @@ export function revisionReader<T extends { eventSeq?: number }>(
 
 // 一批连续通知只触发一次读取；读取中又有变化时，完成后再取最新快照。
 export function refreshedRead<T>(
-  read: () => Promise<T>,
+  read: (signal: AbortSignal) => Promise<T>,
   apply: (value: T) => void,
   error: (e: unknown) => void,
-  delay = 300
+  delay = 300,
+  visibility?: Document
 ) {
   let active = true,
-    loading = false,
+    running: AbortController | undefined,
     dirty = false,
     timer: ReturnType<typeof setTimeout> | undefined
   async function run() {
-    if (!active || loading) return
+    if (!active || running) return
+    if (visibility?.hidden) { dirty = true; return }
     dirty = false
-    loading = true
+    const controller = new AbortController()
+    running = controller
     try {
-      const value = await read()
-      if (active) apply(value)
+      const value = await read(controller.signal)
+      if (!controller.signal.aborted) apply(value)
     } catch (e) {
-      if (active) error(e)
+      if (!controller.signal.aborted) error(e)
     } finally {
-      loading = false
-      if (active && dirty) schedule()
+      // Promise.all 的一路失败不会取消另一路；不要让失效的读继续占用主通道。
+      const interrupted = controller.signal.aborted
+      controller.abort()
+      running = undefined
+      if (active && dirty && !visibility?.hidden) {
+        if (interrupted) void run()
+        else schedule()
+      }
     }
   }
   function schedule() {
     dirty = true
-    if (active && !loading && !timer)
+    if (active && !running && !timer && !visibility?.hidden)
       timer = setTimeout(() => {
         timer = undefined
         void run()
       }, delay)
   }
+  // 只有侧栏传入页面可见性。收消息、交互卡片和队列同步不受影响。
+  function visibilityChanged() {
+    if (visibility?.hidden) {
+      clearTimeout(timer)
+      timer = undefined
+      if (running) { dirty = true; running.abort() }
+    } else if (dirty) void run()
+  }
+  visibility?.addEventListener("visibilitychange", visibilityChanged)
   return {
     run,
     schedule,
     stop() {
       active = false
       clearTimeout(timer)
+      running?.abort()
+      visibility?.removeEventListener("visibilitychange", visibilityChanged)
     },
   }
 }

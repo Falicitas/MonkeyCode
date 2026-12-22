@@ -196,6 +196,7 @@ export interface DeviceChannel {
   models(caller?: AbortSignal, directory?: (rows: ModelEntry[]) => void): Promise<ChatModel[]>
   readonly connectionSignal?: AbortSignal
   readonly configCache?: DeviceConfigCache
+  configWarmupAt?: number
   defaultViews?: DefaultViews
   skillConfig?(sync?: boolean, readSignal?: AbortSignal, kind?: "skill" | "expert" | "rule" | "connector" | "model"): Promise<unknown>
   deferConfigNotifications?(): () => void
@@ -225,6 +226,7 @@ export interface DeviceChannel {
   stateDetails(sessionId: string, signal: AbortSignal): Promise<{ eventSeq: number; state: Record<string, unknown> }>
   canBrowseFolders: boolean
   folderPageLimit?: number
+  sessionPageLimit?: number
   download?(sessionId: string, path: string, maxBytes?: number, caller?: AbortSignal): Promise<Blob>
   canCreateFolders: boolean
   request(method: string, params?: Record<string, unknown>, readSignal?: AbortSignal): Promise<unknown>
@@ -297,6 +299,10 @@ function checkScheduleAck(reply: unknown) {
   if (!isRecord(reply) || Object.keys(reply).length) throw new Error("schedule_unconfirmed")
 }
 
+const stableConnectionMs = 30_000
+const heartbeatIdleMs = 60_000
+const heartbeatTimeoutMs = 15_000
+
 // 一个页面只持有一个连接和一个重试计时器。恢复时仅重新握手，不重放旧通道请求。
 export function maintainDeviceConnection(
   user: string, machine: string, update: (status: ConnectionStatus, channel?: DeviceChannel) => void
@@ -308,6 +314,7 @@ export function maintainDeviceConnection(
   let stop: (() => void) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let generation = 0, attempts = 0
+  let connectedAt: number | undefined
   let waiting = false, frozen = false, blocked = false
   const available = () => !frozen && !document.hidden && navigator.onLine
   function cancelTimer() {
@@ -315,12 +322,17 @@ export function maintainDeviceConnection(
     timer = undefined
   }
   function receive(status: ConnectionStatus, channel?: DeviceChannel) {
+    if (channel && attempts) channel.configWarmupAt = Date.now() + stableConnectionMs
     update(status, channel)
     if (status.phase === "connected") {
       if (attempts) console.info("[ACP] 已恢复连接", { attempts })
-      attempts = 0
+      connectedAt = Date.now()
       return
     }
+    // 握手成功不等于通道稳定；几秒内又断开时继续退避，避免反复初始化。
+    const connectedMs = connectedAt === undefined ? null : Date.now() - connectedAt
+    connectedAt = undefined
+    if (connectedMs !== null && connectedMs >= stableConnectionMs) attempts = 0
     if (status.needsAuthorization || status.retryable === false) {
       blocked = true
       console.warn("[ACP] 停止自动重连", { attempts, needsAuthorization: !!status.needsAuthorization })
@@ -329,7 +341,7 @@ export function maintainDeviceConnection(
     waiting = true
     if (!available()) return pause()
     const delayMs = Math.min(30_000, 1000 * 2 ** attempts)
-    console.info("[ACP] 等待重连", { attempt: attempts + 1, delayMs })
+    console.info("[ACP] 等待重连", { attempt: attempts + 1, delayMs, connectedMs })
     timer = setTimeout(() => resume("退避结束"), delayMs)
   }
   async function open() {
@@ -368,6 +380,8 @@ export function maintainDeviceConnection(
   function hide(event: PageTransitionEvent) {
     if (!event.persisted || blocked) return
     frozen = waiting = true
+    connectedAt = undefined
+    attempts = 0
     generation++
     pause()
     stop?.()
@@ -413,7 +427,7 @@ export function connectWorkspaceDevice(
   let renewal: ReturnType<typeof setTimeout> | undefined
   const pending = new Map<
     number,
-    { peer: WebSocket; resolve(value: unknown): void; reject(error: Error): void }
+    { peer: WebSocket; read?: "sessions" | "resources"; resolve(value: unknown): void; reject(error: Error): void }
   >()
   const listeners = new Set<SessionListener>()
   const scheduleListeners = new Set<(sessionListChanged: boolean, fromWriter: boolean) => void>()
@@ -453,6 +467,78 @@ export function connectWorkspaceDevice(
   )
   const request: DeviceChannel["request"] = (method, params = {}, readSignal) =>
     rpc(socket, method, params, readSignal)
+
+  // 浏览器不能发送 WebSocket Ping。只在主通道空闲时读设备的能力摘要，不更新业务视图。
+  function startHeartbeat(ws: WebSocket) {
+    if (typeof document === "undefined") return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let probe: AbortController | undefined
+    let lastAttempt = 0
+    let missedSince: number | undefined
+    let disabled = false
+    const available = () => !disabled && !signal.aborted && !document.hidden && navigator.onLine && ws.readyState === WebSocket.OPEN
+    const busy = () => ws.bufferedAmount > 0 || Array.from(pending.values()).some(p => p.peer === ws)
+    function check() {
+      clearTimeout(timer)
+      if (!available()) {
+        missedSince = undefined
+        probe?.abort()
+        return
+      }
+      if (probe) return
+      // send 同步失败时不会更新 lastSentAt，也必须等到下一轮再试。
+      const idleMs = Math.max(0, Date.now() - Math.max(lastSentAt ?? 0, lastReceivedAt ?? 0, lastAttempt))
+      const waiting = busy()
+      if (waiting) missedSince = undefined
+      if (idleMs < heartbeatIdleMs || waiting) {
+        timer = setTimeout(check, idleMs < heartbeatIdleMs ? heartbeatIdleMs - idleMs : heartbeatIdleMs)
+        return
+      }
+      void ping()
+    }
+    async function ping() {
+      const started = Date.now(), received = lastReceivedAt
+      const caller = new AbortController()
+      lastAttempt = started
+      probe = caller
+      let timedOut = false
+      const timeout = setTimeout(() => { timedOut = true; caller.abort() }, heartbeatTimeoutMs)
+      console.info("[ACP] 发送心跳")
+      try {
+        await request("_monkeyai/capabilities/list", {}, caller.signal)
+        if (available()) console.info("[ACP] 心跳响应", { rttMs: Date.now() - started })
+        missedSince = undefined
+      } catch (error) {
+        if (!available()) return
+        if (isRecord(error) && error.rejected === true &&
+          (error.configAccessDenied || error.code === -32600 || error.code === -32601 || error.code === -32602)) {
+          // 方法、参数或权限不兼容才停用；临时内部错误仍说明通道可达。
+          disabled = true
+          console.warn("[ACP] 设备拒绝心跳，已停止探测")
+          return
+        }
+        if (!timedOut || lastReceivedAt !== received || busy()) {
+          missedSince = undefined
+          return
+        }
+        // 两轮都没有任何回包才判定失联，不能因为单次弱网延迟打断正常聊天。
+        const reconnect = missedSince !== undefined && missedSince === received
+        console.warn("[ACP] 心跳超时", { timeoutMs: heartbeatTimeoutMs, reconnect })
+        missedSince = received
+        if (reconnect) fail("与设备的连接已断开。")
+      } finally {
+        clearTimeout(timeout)
+        probe = undefined
+        check()
+      }
+    }
+    signal.addEventListener("abort", check, { once: true })
+    document.addEventListener("visibilitychange", check, { signal })
+    window.addEventListener("offline", check, { signal })
+    window.addEventListener("online", check, { signal })
+    check()
+  }
+
   function rpc(peer: WebSocket | undefined, method: string, params: Record<string, unknown>, readSignal?: AbortSignal) {
     return new Promise<unknown>((resolve, reject) => {
       if (readSignal?.aborted) return reject(new DOMException("已取消读取。", "AbortError"))
@@ -473,6 +559,7 @@ export function connectWorkspaceDevice(
       }
       pending.set(id, {
         peer,
+        read: method === "session/list" ? "sessions" : method === "_monkeyai/session/resources" ? "resources" : undefined,
         resolve: (value) => {
           cleanup()
           resolve(value)
@@ -584,6 +671,12 @@ export function connectWorkspaceDevice(
   }
   // 同一连接只合并进行中的配置读取。通知到达后，后续读取不能接到变更前的请求上。
   let configRead: { promise: Promise<unknown>; controller: AbortController; readers: number } | undefined
+  let fullConfigReads = 0
+  async function readFullConfig(caller: AbortSignal) {
+    fullConfigReads++
+    try { return await readDevice("config", "_monkeyai/config/get", {}, caller) }
+    finally { fullConfigReads-- }
+  }
   let deferred = 0, changed = false
   function configChanged(params?: unknown) {
     configRead = undefined
@@ -602,7 +695,7 @@ export function connectWorkspaceDevice(
       const controller = new AbortController()
       const disconnect = () => controller.abort()
       signal.addEventListener("abort", disconnect, { once: true })
-      const promise = readDevice("config", "_monkeyai/config/get", {}, controller.signal).finally(() => {
+      const promise = readFullConfig(controller.signal).finally(() => {
         signal.removeEventListener("abort", disconnect)
         if (configRead?.controller === controller) configRead = undefined
       })
@@ -690,7 +783,7 @@ export function connectWorkspaceDevice(
       async skillConfig(sync = false, readSignal = signal, kind: "skill" | "expert" | "rule" | "connector" | "model" = "skill") {
         const readView = async (minimum: number) => {
           const view = minimum || sync
-            ? await readDevice("config", "_monkeyai/config/get", {}, readSignal)
+            ? await readFullConfig(readSignal)
             : await currentConfig(readSignal)
           if (!isRecord(view) || typeof view.viewRevision !== "number" || !Number.isSafeInteger(view.viewRevision) || view.viewRevision < minimum)
             throw new Error("设备技能目录仍在更新，请刷新后重试。")
@@ -1095,6 +1188,10 @@ export function connectWorkspaceDevice(
             }
             channel.uploads = uploadLimits(result)
             const meta = isRecord(caps) && caps._meta
+            const queries = isRecord(meta) && meta.sessionQueries
+            if (isRecord(queries) && queries.version === 1 && typeof queries.maxPageSize === "number" &&
+              Number.isSafeInteger(queries.maxPageSize) && queries.maxPageSize > 0)
+              channel.sessionPageLimit = Math.min(30, queries.maxPageSize)
             if (configHTTP && isRecord(meta) && isRecord(meta.sessionReads) && meta.sessionReads.version === 1 && meta.sessionReads.state === 1) {
               channel.defaultViews = {
                 connect: defaultWriter(signal, open, rpc, reply, disconnectPeer),
@@ -1265,22 +1362,28 @@ export function connectWorkspaceDevice(
             }
             connected = true
             clearTimeout(timer)
+            startHeartbeat(ws)
             update({ phase: "connected", detail: "已连接" }, channel)
           })
           .catch(onError)
       }
       // error 先触发时 fail 会主动清理连接，仍需保留随后 close 的诊断信息。
-      let socketError = false
+      const pendingReads = () => {
+        const reads = { sessions: false, resources: false, config: fullConfigReads > 0 }
+        for (const p of pending.values()) if (p.peer === ws && p.read) reads[p.read] = true
+        return reads
+      }
+      let errorReads: ReturnType<typeof pendingReads> | undefined
       ws.onerror = () => {
         if (signal.aborted) return
-        socketError = true
+        errorReads = pendingReads()
         fail("无法打开设备通道，请检查设备状态和访问权限。")
       }
       ws.onclose = ({ code, wasClean }) => {
-        if (signal.aborted && !socketError) return
+        if (signal.aborted && !errorReads) return
         const now = Date.now()
         console.warn("[ACP] 设备通道关闭", {
-          code, wasClean, socketError, connected,
+          code, wasClean, socketError: !!errorReads, connected, pendingReads: errorReads ?? pendingReads(),
           closedAt: new Date(now).toISOString(),
           lastSentAgoMs: lastSentAt === undefined ? null : now - lastSentAt,
           lastReceivedAgoMs: lastReceivedAt === undefined ? null : now - lastReceivedAt,

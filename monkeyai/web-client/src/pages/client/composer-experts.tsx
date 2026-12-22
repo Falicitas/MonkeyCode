@@ -156,7 +156,7 @@ export type PickerProps = {
   disabled: boolean
   updating: boolean
   onRecover?: () => void
-  onOpen?: () => void
+  watchOpen?: () => (() => void) | undefined
   onRefresh?: () => void
   onManage: () => void
   onSelect: (id: string) => void
@@ -325,6 +325,10 @@ export function ExpertChip(props: PickerProps) {
   useEffect(() => {
     if (disabled) set(false)
   }, [disabled])
+  // 独立专家菜单不经过“更多操作”，打开期间也要订阅目录变化；关闭或切换会话时释放。
+  useEffect(() => {
+    if (open && !disabled && !props.onRecover) return props.watchOpen?.()
+  }, [open, disabled, props.onRecover, props.watchOpen])
   if (props.onRecover) return (
     <Button type="button" size="xs" variant="outline" className="dc-chip dc-role" onClick={props.onRecover}>
       <HugeiconsIcon icon={RefreshIcon} size={14} aria-hidden="true" />重新确认专家
@@ -335,7 +339,7 @@ export function ExpertChip(props: PickerProps) {
       modal={false}
       open={open}
       onOpenChange={(v) => {
-        if (v) { handoff.current = false; props.onOpen?.() }
+        if (v) handoff.current = false
         set(v)
       }}
     >

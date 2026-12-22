@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -312,8 +313,11 @@ export function DeviceComposer({
   const skillOpen = query !== null || manage
   const plainHome = home && !choice?.expertId && !hasDraftRules && !connectorChoices?.length &&
     !Object.keys(skillChoices ?? {}).length && knowledge.choices === undefined
-  const deferConfig = plainHome && !actionsOpen && !skillOpen
+  // 浏览已有聊天不等于打开资源菜单。草稿选择、命令和授权处理仍需当前设备的确定视图。
+  const deferConfig = (plainHome || !!session) && !actionsOpen && !skillOpen && !settings && !leadingCommand(draft) &&
+    !connectorRequest && !connectorRecovery && !expertSwitchPending
   useEffect(() => library?.watch(session, choice?.revision, deferConfig), [library, session, choice?.revision, deferConfig])
+  const watchExpertMenu = useCallback(() => library?.watch(session, choice?.revision), [library, session, choice?.revision])
   const counts = useDeviceSelector(state => plainHome && library ? state.config?.counts : undefined)
   const cached = useDeviceSelector(state => plainHome && library && state.source === "cache" ? state.config : undefined)
   const summaries = useDeviceSelector(state => state.config?.display?.tool_use_summaries)
@@ -1055,7 +1059,7 @@ export function DeviceComposer({
               /> : undefined}
               expertPicker={{
                 id: choice ? experts.view.id : undefined, view: experts.view, client: experts.client, loading: experts.loading,
-                onOpen: () => library?.loadForMenu(),
+                watchOpen: watchExpertMenu,
                 updating, onRecover: expertSwitchPending && !sendBusy && !sending && controlsChannel?.canWrite ? onRecoverExpert : undefined,
                 disabled: optionsDisabled || modelBusy || configuring || displayRunning || running || inputBlocked || compacting || !!edit || pending !== undefined,
                 onRefresh: library ? experts.refresh : undefined,
