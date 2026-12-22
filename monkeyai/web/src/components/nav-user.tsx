@@ -23,9 +23,11 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
+import { CLIENT_ENTRY_URL } from "@/lib/routes"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   CheckmarkBadgeIcon,
+  LaptopIcon,
   LogoutIcon,
   UnfoldMoreIcon,
 } from "@hugeicons/core-free-icons"
@@ -87,6 +89,18 @@ export function NavUser({
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
+                <DropdownMenuItem
+                  render={
+                    <a
+                      href={CLIENT_ENTRY_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    />
+                  }
+                >
+                  <HugeiconsIcon icon={LaptopIcon} strokeWidth={2} />
+                  {t("app.workspaceTitle")}
+                </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
                   <HugeiconsIcon icon={CheckmarkBadgeIcon} strokeWidth={2} />
                   {t("navigation.accountSettings")}
