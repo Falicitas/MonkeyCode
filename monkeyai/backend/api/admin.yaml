@@ -1856,6 +1856,7 @@ paths:
         使用同一只读数据库快照和 generated_at 返回成员基本信息、当前分组、近 30 个北京时间自然日（含当天）的任务数、对话数、积分净消耗、本人创建的资源数量、近一年每日对话次数及最近 10 条任务。
         任务和对话沿用任务历史、对话历史口径：只统计已上报、非占位、未删除且未清理的根会话；对话按轮次开始时间，包含空正文及失败轮次，不包含子会话。近 30 天任务数按创建时间统计。积分取同一时间范围用户所有类别的 charge/refund 净额（扣费减退款），以十进制字符串返回，不计额度发放或手动调整，可为负数。
         创建资源统计全部历史未删除资源，包含停用资源及系统/个人资源，不统计仅获授权的资源，资源包导入不视为本人创作。专家和知识库按 created_by_user_id，其余资源按作为作者持久化的 owner_user_id；大模型包含文本、图片、视频类型。
+        token_usage 与模型总览口径一致，按调用成员和调用完成时间统计近 90 个北京时间自然日（含今天），仅累计用量明确的已结束调用，输入含缓存输入。不依赖会话上报。日期升序、无用量补零，今天统计到 generated_at（不含）。
         activity 从一年前的次日到今天（含首尾，365 或 366 天），按北京时间补零并升序排列；当天仅统计至 generated_at。最近任务按创建时间、ID 倒序，最多 10 条；未核验的对话数量为 null。
       parameters:
         - name: id
@@ -8760,7 +8761,7 @@ components:
               active_members: {type: integer, minimum: 0, description: 当日有上报轮次的去重未删除成员数。}
     StatisticsMemberAnalysis:
       type: object
-      required: [timezone, generated_at, member, summary, created_resources, activity, recent_tasks]
+      required: [timezone, generated_at, member, summary, created_resources, token_usage, activity, recent_tasks]
       properties:
         timezone: {type: string, const: Asia/Shanghai}
         generated_at: {type: string, format: date-time}
@@ -8800,6 +8801,23 @@ components:
             experts: {type: integer, minimum: 0}
             connectors: {type: integer, minimum: 0}
             rules: {type: integer, minimum: 0}
+        token_usage:
+          type: object
+          required: [from, until, days]
+          properties:
+            from: {type: string, format: date, description: 起始日期，包含。}
+            until: {type: string, format: date, description: 截止日期，包含。}
+            days:
+              type: array
+              minItems: 90
+              maxItems: 90
+              items:
+                type: object
+                required: [date, input_tokens, output_tokens]
+                properties:
+                  date: {type: string, format: date}
+                  input_tokens: {type: integer, minimum: 0, description: 输入 Token 数，含缓存输入。}
+                  output_tokens: {type: integer, minimum: 0, description: 输出 Token 数。}
         activity:
           type: object
           required: [from, until, days]

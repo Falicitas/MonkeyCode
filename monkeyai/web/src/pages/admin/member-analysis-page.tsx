@@ -19,7 +19,10 @@ import {
   MemberUsageDepthChart,
   MemberMessageRanking,
 } from "@/components/member-usage-depth-examples"
-import { StatisticsTrendCard } from "@/components/statistics-trend-card"
+import {
+  StatisticsTrendCard,
+  TokenTrendCards,
+} from "@/components/statistics-trend-card"
 import { StatisticsPeriodComparison } from "@/components/statistics-period-comparison"
 import { UserSearch } from "@/components/user-search"
 import { UserAvatar } from "@/components/user-avatar"
@@ -230,6 +233,7 @@ function MemberUsageDetails({ userID }: { userID: string }) {
     member,
     summary,
     created_resources: createdResources,
+    token_usage: tokenUsage,
     recent_tasks: recent,
     activity,
   } = request.data
@@ -335,6 +339,9 @@ function MemberUsageDetails({ userID }: { userID: string }) {
           </div>
         </CardContent>
       </Card>
+      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+        <TokenTrendCards days={tokenUsage?.days} loading={false} />
+      </div>
       <MemberActivityHeatmap
         userID={member.id}
         days={activity.days}
@@ -342,7 +349,10 @@ function MemberUsageDetails({ userID }: { userID: string }) {
       />
       {summary.tasks === 0 &&
         summary.conversations === 0 &&
-        Number(summary.credits) === 0 && (
+        Number(summary.credits) === 0 &&
+        !tokenUsage?.days
+          .slice(-30)
+          .some((day) => day.input_tokens > 0 || day.output_tokens > 0) && (
           <div className="flex min-h-60 flex-col items-center justify-center gap-2 text-center">
             <HugeiconsIcon
               icon={Activity01Icon}

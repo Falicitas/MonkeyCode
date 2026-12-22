@@ -390,9 +390,11 @@ SELECT jsonb_build_object(
 -- name: ReportingMemberAnalysis :one
 WITH bounds AS (
     SELECT sqlc.arg(at)::timestamptz AS now_at,
+           date_trunc('hour', sqlc.arg(at)::timestamptz, 'UTC') AS hour_at,
            (sqlc.arg(at)::timestamptz AT TIME ZONE 'Asia/Shanghai')::date AS today
 ), dates AS (
     SELECT *, (today - interval '1 year' + interval '1 day')::date AS first_day,
+           today - 89 AS token_from,
            ((today - 29)::timestamp AT TIME ZONE 'Asia/Shanghai') AS summary_from
     FROM bounds
 ), member AS (
@@ -415,6 +417,20 @@ WITH bounds AS (
 ), days AS (
     SELECT d.day::date AS day FROM dates b CROSS JOIN LATERAL
         generate_series(b.first_day::timestamp, b.today::timestamp, interval '1 day') d(day)
+), token_samples AS (
+    -- Match ReportingModelsOverview: full hours from the projection, the current hour from completed calls only.
+    SELECT h.hour_start AS token_at, h.input_tokens, h.output_tokens
+    FROM stats_model_hourly h JOIN member m ON m.id = h.user_id CROSS JOIN dates b
+    WHERE h.hour_start >= (b.token_from::timestamp AT TIME ZONE 'Asia/Shanghai') AND h.hour_start < b.hour_at
+    UNION ALL
+    SELECT c.completed_at, c.input_tokens, c.output_tokens
+    FROM model_calls c JOIN member m ON m.id = c.user_id CROSS JOIN dates b
+    WHERE c.completed_at >= b.hour_at AND c.completed_at < b.now_at
+      AND c.status <> 'running' AND c.usage_known
+), tokens_by_day AS (
+    SELECT (token_at AT TIME ZONE 'Asia/Shanghai')::date AS day,
+           sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens
+    FROM token_samples GROUP BY 1
 ), recent AS (
     SELECT * FROM roots ORDER BY started_at DESC, id DESC LIMIT 10
 )
@@ -444,6 +460,10 @@ SELECT jsonb_build_object(
         'experts', (SELECT count(*) FROM experts WHERE created_by_user_id = m.id AND origin = 'local' AND deleted_at IS NULL),
         'connectors', (SELECT count(*) FROM connectors WHERE owner_user_id = m.id AND origin = 'local' AND deleted_at IS NULL),
         'rules', (SELECT count(*) FROM rules WHERE owner_user_id = m.id AND origin = 'local' AND deleted_at IS NULL)),
+    'token_usage', jsonb_build_object('from', b.token_from::text, 'until', b.today::text,
+        'days', (SELECT jsonb_agg(jsonb_build_object('date', d.day::text,
+            'input_tokens', coalesce(t.input_tokens, 0), 'output_tokens', coalesce(t.output_tokens, 0)) ORDER BY d.day)
+            FROM days d LEFT JOIN tokens_by_day t ON t.day = d.day WHERE d.day >= b.token_from)),
     'activity', jsonb_build_object('from', b.first_day::text, 'until', b.today::text,
         'days', (SELECT jsonb_agg(jsonb_build_object('date', d.day::text, 'conversations', coalesce(a.conversations, 0)) ORDER BY d.day)
             FROM days d LEFT JOIN activity a ON a.day = d.day)),

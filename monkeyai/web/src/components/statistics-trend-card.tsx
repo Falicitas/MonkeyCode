@@ -1,4 +1,8 @@
-import { Loading03Icon } from "@hugeicons/core-free-icons"
+import {
+  AiChat02Icon,
+  Loading03Icon,
+  TokenCircleIcon,
+} from "@hugeicons/core-free-icons"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
 import { Bar, BarChart, XAxis, YAxis } from "recharts"
@@ -10,8 +14,53 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart"
+import { createTokenFormatter, type TokenUsageDay } from "@/lib/statistics"
 
 export type StatisticsTrendPoint = { date: string; count: number }
+
+export function TokenTrendCards({
+  days,
+  loading,
+}: {
+  days?: TokenUsageDay[]
+  loading: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const formatValue = createTokenFormatter(
+    i18n.resolvedLanguage ?? i18n.language
+  )
+  const periodLabel = t("pages.realtimeStatus.period90d")
+  return (
+    <>
+      <StatisticsTrendCard
+        icon={TokenCircleIcon}
+        title={t("pages.realtimeStatus.metrics.inputTokens")}
+        periodLabel={periodLabel}
+        points={days?.map((day) => ({
+          date: day.date,
+          count: day.input_tokens,
+        }))}
+        loading={loading}
+        formatValue={formatValue}
+        color="var(--color-emerald-400)"
+        barClassName="fill-emerald-400"
+      />
+      <StatisticsTrendCard
+        icon={AiChat02Icon}
+        title={t("pages.realtimeStatus.metrics.outputTokens")}
+        periodLabel={periodLabel}
+        points={days?.map((day) => ({
+          date: day.date,
+          count: day.output_tokens,
+        }))}
+        loading={loading}
+        formatValue={formatValue}
+        color="var(--color-emerald-600)"
+        barClassName="fill-emerald-600"
+      />
+    </>
+  )
+}
 
 export function StatisticsTrendCard({
   icon,

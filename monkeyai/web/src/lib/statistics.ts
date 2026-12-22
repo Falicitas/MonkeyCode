@@ -102,6 +102,11 @@ export type MemberOverview = {
   days: { date: string; new_members: number; active_members: number }[]
 }
 
+export type TokenUsageDay = Pick<
+  ModelOverview["days"][number],
+  "date" | "input_tokens" | "output_tokens"
+>
+
 export type MemberAnalysis = {
   timezone: "Asia/Shanghai"
   generated_at: string
@@ -128,6 +133,11 @@ export type MemberAnalysis = {
     connectors: number
     rules: number
   }
+  token_usage: {
+    from: string
+    until: string
+    days: TokenUsageDay[]
+  }
   activity: {
     from: string
     until: string
@@ -140,6 +150,32 @@ export type MemberAnalysis = {
     started_at: string
     last_active_at: string
   }[]
+}
+
+export function formatCompactAmount(
+  value: number,
+  formatter: Intl.NumberFormat
+) {
+  const absolute = Math.abs(value)
+  const precision =
+    10 ** -(formatter.resolvedOptions().maximumFractionDigits ?? 0)
+  const fits = (scale: number) =>
+    value < 0
+      ? absolute < 1_000 * scale
+      : absolute <= (1_000 - precision) * scale
+  if (fits(1)) return formatter.format(value)
+  if (fits(1_000)) return `${formatter.format(value / 1_000)}K`
+  if (fits(1_000_000)) return `${formatter.format(value / 1_000_000)}M`
+  return `${formatter.format(value / 1_000_000_000)}B`
+}
+
+export function createTokenFormatter(locale: string) {
+  const formatter = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+    roundingMode: "ceil",
+  })
+  return (value: number) => formatCompactAmount(value, formatter)
 }
 
 export function periodChange(

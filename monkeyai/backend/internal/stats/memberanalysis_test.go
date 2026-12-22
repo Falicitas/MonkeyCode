@@ -42,6 +42,15 @@ func TestMemberAnalysisEmptyAndMissing(t *testing.T) {
 	resources := out["created_resources"].(map[string]any)
 	number(t, resources, "models", 1)
 	number(t, resources, "knowledge_bases", 0)
+	tokens := out["token_usage"].(map[string]any)["days"].([]any)
+	if len(tokens) != 90 {
+		t.Fatalf("Token 日期数量: %d", len(tokens))
+	}
+	for _, raw := range tokens {
+		day := raw.(map[string]any)
+		number(t, day, "input_tokens", 0)
+		number(t, day, "output_tokens", 0)
+	}
 	days := out["activity"].(map[string]any)["days"].([]any)
 	if len(days) != 365 {
 		t.Fatalf("日期数量: %d", len(days))
@@ -152,6 +161,53 @@ func TestMemberAnalysisHistoryScopeAndWindows(t *testing.T) {
 		if raw.(map[string]any)["id"] != history[index].(map[string]any)["id"] {
 			t.Fatal(recent, history)
 		}
+	}
+}
+
+func TestMemberAnalysisTokenUsage(t *testing.T) {
+	s, user, model := fixture(t)
+	// The projection deliberately has no user_id before its migration cutoff.
+	var cutoff time.Time
+	if err := s.pool.QueryRow(t.Context(), "SELECT from_hour FROM stats_model_user_backfill").Scan(&cutoff); err != nil {
+		t.Fatal(err)
+	}
+	first := cutoff.In(time.FixedZone("Asia/Shanghai", 8*60*60)).AddDate(0, 0, 1)
+	today := first.AddDate(0, 0, 89)
+	hour := today.Add(time.Hour)
+	now := hour.Add(30 * time.Minute)
+	s.now = func() time.Time { return now }
+	other := resource.ID()
+	exec(t, s, `INSERT INTO users(id,name,email) VALUES($1,'其他成员','other-tokens@example.test')`, other)
+	add := func(uid string, at time.Time, input, cached, output int64) {
+		t.Helper()
+		call(t, s, uid, model, "succeeded", at.Add(-time.Minute), at, input, cached, output, nil)
+	}
+	add(user, first.Add(-time.Second), 999, 0, 999)
+	add(user, first, 10, 2, 3)
+	add(user, today.Add(-time.Second), 20, 0, 4)
+	add(user, today, 100, 40, 12)
+	add(user, hour, 200, 60, 30)
+	call(t, s, user, model, "failed", hour, now.Add(-time.Second), 5, 0, 1, nil)
+	add(user, now, 999, 0, 999)
+	for _, at := range []time.Time{today.Add(time.Minute), hour.Add(time.Minute)} {
+		add(other, at, 999, 0, 999)
+		exec(t, s, `INSERT INTO model_calls(user_id,model_id,status,started_at,completed_at,input_tokens,output_tokens,error_code)
+			VALUES($1,$2,'failed',$3,$3,999,999,'usage_missing')`, user, model, at)
+	}
+	out := request(t, s, memberAnalysisPath+user, 200)
+	usage := out["token_usage"].(map[string]any)
+	days := usage["days"].([]any)
+	if usage["from"] != first.Format(time.DateOnly) || usage["until"] != today.Format(time.DateOnly) || len(days) != 90 {
+		t.Fatalf("Token 窗口不正确: %v 至 %v，%d 天", usage["from"], usage["until"], len(days))
+	}
+	want := map[int][2]float64{0: {10, 3}, 88: {20, 4}, 89: {305, 43}}
+	for i, raw := range days {
+		day := raw.(map[string]any)
+		if day["date"] != first.AddDate(0, 0, i).Format(time.DateOnly) {
+			t.Fatalf("第 %d 个日期错误: %v", i, day["date"])
+		}
+		number(t, day, "input_tokens", want[i][0])
+		number(t, day, "output_tokens", want[i][1])
 	}
 }
 

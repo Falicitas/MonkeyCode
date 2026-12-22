@@ -84,6 +84,15 @@ const overview = {
     active_members: index % 45,
   })),
 }
+const tokenUsage = (input, output) => ({
+  from: days.at(-90).date,
+  until: days.at(-1).date,
+  days: days.slice(-90).map(({ date }) => ({
+    date,
+    input_tokens: input,
+    output_tokens: output,
+  })),
+})
 const detail = (user) => ({
   member: {
     ...user,
@@ -113,6 +122,7 @@ const detail = (user) => ({
     connectors: 4,
     rules: 5,
   },
+  token_usage: tokenUsage(1_200_000, 34_000),
   activity: { from: days[0].date, until: days.at(-1).date, days },
   recent_tasks: Array.from({ length: 10 }, (_, index) => ({
     id: `10000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
@@ -130,6 +140,7 @@ const detail = (user) => ({
 })
 const emptyDetail = {
   ...detail(users[1]),
+  token_usage: tokenUsage(0, 0),
   summary: {
     ...detail(users[1]).summary,
     tasks: 0,
@@ -452,6 +463,20 @@ try {
         value
       )
     }
+    const checkTokenChart = async (name, value) => {
+      const figure = root.getByRole("figure", { name, exact: true })
+      await figure.getByText("近 90 天", { exact: true }).waitFor()
+      const bars = figure.locator(".recharts-bar-rectangle")
+      await bars.nth(89).waitFor()
+      assert.equal(await bars.count(), 90)
+      // Keyboard focus selects the first date even when bars are only a pixel wide.
+      await figure.getByRole("application").focus()
+      const tooltip = figure.locator(".recharts-tooltip-wrapper")
+      await tooltip.getByText(value, { exact: true }).waitFor()
+      await tooltip.getByText(days.at(-90).date, { exact: true }).waitFor()
+    }
+    await checkTokenChart("输入 Token", "1.2M")
+    await checkTokenChart("输出 Token", "34.0K")
     const heatmap = root.getByRole("region", {
       name: /^近一年共 [\d,]+ 条消息$/,
     })
@@ -614,6 +639,8 @@ try {
     }
     await choose("许宁", "许宁")
     await root.getByText("xuning@example.com", { exact: true }).waitFor()
+    await checkTokenChart("输入 Token", "0.0")
+    await checkTokenChart("输出 Token", "0.0")
     assert.equal(
       await resources
         .getByRole("group", { name: "知识库", exact: true })

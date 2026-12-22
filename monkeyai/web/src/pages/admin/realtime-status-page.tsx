@@ -14,11 +14,18 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
 import { useTranslation } from "react-i18next"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { StatisticsTrendCard as TrendCard } from "@/components/statistics-trend-card"
+import {
+  StatisticsTrendCard as TrendCard,
+  TokenTrendCards,
+} from "@/components/statistics-trend-card"
 import { ModelMessageDistributionCard } from "@/components/model-message-distribution-card"
 import { StatisticsPeriodComparison as MetricComparison } from "@/components/statistics-period-comparison"
 import { useStatistics } from "@/hooks/use-statistics"
-import type { ModelOverview } from "@/lib/statistics"
+import {
+  createTokenFormatter,
+  formatCompactAmount,
+  type ModelOverview,
+} from "@/lib/statistics"
 import { cn } from "@/lib/utils"
 
 const metricColors = {
@@ -43,20 +50,6 @@ function durationColor(
   if (value <= goodThroughMs) return metricColors.good
   if (value <= warningThroughMs) return metricColors.warning
   return metricColors.bad
-}
-
-function formatCompactAmount(value: number, formatter: Intl.NumberFormat) {
-  const absolute = Math.abs(value)
-  const precision =
-    10 ** -(formatter.resolvedOptions().maximumFractionDigits ?? 0)
-  const fits = (scale: number) =>
-    value < 0
-      ? absolute < 1_000 * scale
-      : absolute <= (1_000 - precision) * scale
-  if (fits(1)) return formatter.format(value)
-  if (fits(1_000)) return `${formatter.format(value / 1_000)}K`
-  if (fits(1_000_000)) return `${formatter.format(value / 1_000_000)}M`
-  return `${formatter.format(value / 1_000_000_000)}B`
 }
 
 const METRICS = [
@@ -198,13 +191,7 @@ export function RealtimeStatusPage({
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   })
-  const tokenFormatter = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-    roundingMode: "ceil",
-  })
-  const formatTrendAmount = (value: number) =>
-    formatCompactAmount(value, tokenFormatter)
+  const formatTokens = createTokenFormatter(locale)
   const creditsFormatter = new Intl.NumberFormat(locale, {
     maximumFractionDigits: 0,
     roundingMode: "ceil",
@@ -245,14 +232,6 @@ export function RealtimeStatusPage({
     date: day.date,
     count: day.model_calls,
   }))
-  const modelInputTrend = modelDays?.map((day) => ({
-    date: day.date,
-    count: day.input_tokens,
-  }))
-  const modelOutputTrend = modelDays?.map((day) => ({
-    date: day.date,
-    count: day.output_tokens,
-  }))
   const valueLabels: Partial<Record<MetricKey, string>> = {
     ...(summary
       ? {
@@ -263,19 +242,16 @@ export function RealtimeStatusPage({
           input_tokens:
             summary.input_tokens == null
               ? "—"
-              : formatCompactAmount(summary.input_tokens, tokenFormatter),
+              : formatTokens(summary.input_tokens),
           output_tokens:
             summary.output_tokens == null
               ? "—"
-              : formatCompactAmount(summary.output_tokens, tokenFormatter),
+              : formatTokens(summary.output_tokens),
         }
       : {}),
     ...(quality
       ? {
-          tpm:
-            quality.tpm == null
-              ? "—"
-              : formatCompactAmount(quality.tpm, tokenFormatter),
+          tpm: quality.tpm == null ? "—" : formatTokens(quality.tpm),
           rpm:
             quality.rpm == null
               ? "—"
@@ -401,26 +377,7 @@ export function RealtimeStatusPage({
                 />
               </>
             )}
-            <TrendCard
-              icon={TokenCircleIcon}
-              title={t("pages.realtimeStatus.metrics.inputTokens")}
-              periodLabel={t("pages.realtimeStatus.period90d")}
-              points={modelInputTrend}
-              loading={modelRequest.loading}
-              formatValue={formatTrendAmount}
-              color="var(--color-emerald-400)"
-              barClassName="fill-emerald-400"
-            />
-            <TrendCard
-              icon={AiChat02Icon}
-              title={t("pages.realtimeStatus.metrics.outputTokens")}
-              periodLabel={t("pages.realtimeStatus.period90d")}
-              points={modelOutputTrend}
-              loading={modelRequest.loading}
-              formatValue={formatTrendAmount}
-              color="var(--color-emerald-600)"
-              barClassName="fill-emerald-600"
-            />
+            <TokenTrendCards days={modelDays} loading={modelRequest.loading} />
           </div>
         </div>
       </div>

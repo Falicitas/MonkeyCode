@@ -152,6 +152,15 @@ try {
                 connectors: 0,
                 rules: 0,
               },
+              token_usage: {
+                from: "2026-07-04",
+                until: "2026-10-01",
+                days: Array.from({ length: 90 }, (_, i) => ({
+                  date: new Date(Date.UTC(2026, 6, 4 + i)).toISOString().slice(0, 10),
+                  input_tokens: 0,
+                  output_tokens: 0,
+                })),
+              },
               activity: { from: "2025-10-02", until: "2026-10-01", days: [] },
               recent_tasks: [],
               timezone: "Asia/Shanghai",
