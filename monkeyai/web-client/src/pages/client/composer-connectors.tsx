@@ -289,32 +289,30 @@ export function ComposerConnectors({
   const input = (sub: boolean) => {
     const title = text(sub ? "connectorPicker.searchTools" : "connectorPicker.search")
     return (
-      <div className="dc-connector-search">
-        <Input
-          ref={sub ? undefined : searchInput}
-          type="search"
-          className="h-full min-h-0 min-w-0 border-0 bg-transparent px-0 py-0 text-xs shadow-none focus-visible:border-transparent focus-visible:ring-0"
-          aria-label={title}
-          placeholder={title}
-          value={sub ? toolQuery : query}
-          onChange={(e) => {
-            ;(sub ? filter : search)(e.currentTarget.value)
-            if (list.current) list.current.scrollTop = 0
-          }}
-          onKeyDown={(e) => {
-            if (plan && e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault()
-            if (!e.nativeEvent.isComposing && e.key === "ArrowDown") {
-              e.preventDefault()
-              const target = list.current?.querySelector<HTMLElement>(sub
-                ? '[role="menuitemcheckbox"]:not([aria-disabled="true"])'
-                : '[data-service]:not([aria-disabled="true"])')
-                ?? list.current?.nextElementSibling?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')
-              target?.focus()
-            }
-            if (e.nativeEvent.isComposing || !["Tab", "Escape"].includes(e.key)) e.stopPropagation()
-          }}
-        />
-      </div>
+      <Input
+        ref={sub ? undefined : searchInput}
+        type="search"
+        className="dc-expert-search"
+        aria-label={title}
+        placeholder={title}
+        value={sub ? toolQuery : query}
+        onChange={(e) => {
+          ;(sub ? filter : search)(e.currentTarget.value)
+          if (list.current) list.current.scrollTop = 0
+        }}
+        onKeyDown={(e) => {
+          if (plan && e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault()
+          if (!e.nativeEvent.isComposing && e.key === "ArrowDown") {
+            e.preventDefault()
+            const target = list.current?.querySelector<HTMLElement>(sub
+              ? '[role="menuitemcheckbox"]:not([aria-disabled="true"])'
+              : '[data-service]:not([aria-disabled="true"])')
+              ?? list.current?.nextElementSibling?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')
+            target?.focus()
+          }
+          if (e.nativeEvent.isComposing || !["Tab", "Escape"].includes(e.key)) e.stopPropagation()
+        }}
+      />
     )
   }
   const message = problem || (plan && (view?.error || unconfirmed) ? text("connectorPicker.failed") : view?.error)

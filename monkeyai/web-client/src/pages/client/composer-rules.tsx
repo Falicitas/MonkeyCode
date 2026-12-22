@@ -93,35 +93,33 @@ export function ComposerRules({
           </Button>
         </div>
       )}
-      <div className="dc-expert-search flex items-center">
-        <Input
-          ref={search}
-          type="search"
-          className="h-full min-h-0 min-w-0 rounded-none border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0 md:text-xs dark:bg-transparent"
-          placeholder={searchLabel}
-          aria-label={searchLabel}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.currentTarget.value)
-            if (list.current) list.current.scrollTop = 0
-          }}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) {
-              e.stopPropagation()
-              return
-            }
-            if (plan && e.key === "Enter") e.preventDefault()
-            if (e.key === "ArrowDown") {
-              e.preventDefault()
-              ;(
-                list.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])') ??
-                footer.current?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')
-              )?.focus()
-            }
-            if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation()
-          }}
-        />
-      </div>
+      <Input
+        ref={search}
+        type="search"
+        className="dc-expert-search"
+        placeholder={searchLabel}
+        aria-label={searchLabel}
+        value={query}
+        onChange={(e) => {
+          setQuery(e.currentTarget.value)
+          if (list.current) list.current.scrollTop = 0
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) {
+            e.stopPropagation()
+            return
+          }
+          if (plan && e.key === "Enter") e.preventDefault()
+          if (e.key === "ArrowDown") {
+            e.preventDefault()
+            ;(
+              list.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])') ??
+              footer.current?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')
+            )?.focus()
+          }
+          if (e.key !== "Escape" && e.key !== "Tab") e.stopPropagation()
+        }}
+      />
       <div className="dc-expert-list" ref={list} aria-busy={pending} aria-description={hint}>
         {rows.map((item) =>
           item.required ? (

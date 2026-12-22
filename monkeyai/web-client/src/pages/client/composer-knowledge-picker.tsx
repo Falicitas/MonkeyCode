@@ -100,7 +100,8 @@ export function ComposerKnowledgeMenu({ open, onOpenChange: setOpen, selection, 
   const title = plan ? t("knowledgePicker.label") : "知识库"
   return <DropdownMenuSub open={open} onOpenChange={setOpen}>
     <DropdownMenuSubTrigger ref={trigger} label={title} aria-label={label ? title + " · " + label : title}
-      aria-description={props.readOnlyHint} openOnHover delay={140} closeDelay={120} onClick={() => setOpen(true)}>
+      disabled={!!props.readOnlyHint} aria-description={props.readOnlyHint} openOnHover delay={140} closeDelay={120}
+      onClick={() => { if (!props.readOnlyHint) setOpen(true) }}>
       <HugeiconsIcon icon={LibraryIcon} size={16} aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate">{title}</span>
       {badge && <bdi dir="ltr" aria-hidden="true" className="shrink-0 text-xs tabular-nums text-muted-foreground">{badge}</bdi>}
@@ -110,7 +111,7 @@ export function ComposerKnowledgeMenu({ open, onOpenChange: setOpen, selection, 
       {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setOpen(false); trigger.current?.focus() }}>
         <HugeiconsIcon icon={ArrowLeft01Icon} size={14} className="rtl:rotate-180" aria-hidden="true" />{plan ? t("connectorPicker.backToActions") : "返回更多操作"}
       </DropdownMenuItem>}
-      {open && <KnowledgePanel {...props} selection={selection} />}
+      <KnowledgePanel {...props} selection={selection} />
     </DropdownMenuSubContent>
   </DropdownMenuSub>
 }
@@ -227,33 +228,22 @@ function KnowledgePanel({ knowledge, session, choice, library, selection, updati
     } finally { saving.current = false; setPending(undefined) }
   }
   return <>
-    <div className="dc-knowledge-search flex shrink-0 items-center gap-1">
-      <Input ref={searchBox} type="search" value={search} placeholder={searchLabel} aria-label={searchLabel}
-        className="dc-expert-search min-w-0 flex-1 shadow-none" autoComplete="off"
-        onBlur={() => { enterResults.current = false }}
-        onCompositionStart={() => { enterResults.current = false; setComposing(true) }} onCompositionEnd={() => setComposing(false)}
-        onChange={event => { enterResults.current = false; setSearch(event.target.value) }} onKeyDown={event => {
-          enterResults.current = false
-          if (event.key === "Escape" || event.key === "Tab") return
-          event.stopPropagation()
-          if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return
-          if (event.key === "Enter") event.preventDefault()
-          if (event.key === "ArrowDown") {
-            event.preventDefault()
-            if (waitingForRows) enterResults.current = true
-            else enterList()
-          }
-        }} />
-      {scope && !unsupported && <Button type="button" variant={onlySelected ? "secondary" : "ghost"} size="xs"
-        className="min-w-16 shrink-0 tabular-nums" aria-pressed={onlySelected} disabled={busy || !ids.length} data-pending={busy}
-        onClick={() => showSelected(!onlySelected)}>{plan ? onlySelected ? t("knowledgePicker.all")
-          : t("knowledgePicker.selected", { value: badge || (ids.length ? "–" : "0") })
-          : onlySelected ? "查看全部" : "已选 " + (badge || (ids.length ? "–" : "0"))}</Button>}
-      <Button type="button" size="icon-xs" variant="ghost" className="dc-refresh" aria-label={plan ? t("refresh") : "刷新知识库"} onClick={refresh}
-        disabled={waitingForRows} data-pending={waitingForRows} aria-busy={waitingForRows && !busy && !updating}>
-        <HugeiconsIcon icon={RefreshIcon} size={14} aria-hidden="true" />
-      </Button>
-    </div>
+    <Input ref={searchBox} type="search" value={search} placeholder={searchLabel} aria-label={searchLabel}
+      className="dc-expert-search" autoComplete="off"
+      onBlur={() => { enterResults.current = false }}
+      onCompositionStart={() => { enterResults.current = false; setComposing(true) }} onCompositionEnd={() => setComposing(false)}
+      onChange={event => { enterResults.current = false; setSearch(event.target.value) }} onKeyDown={event => {
+        enterResults.current = false
+        if (event.key === "Escape" || event.key === "Tab") return
+        event.stopPropagation()
+        if (composing || event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.key === "Enter") event.preventDefault()
+        if (event.key === "ArrowDown") {
+          event.preventDefault()
+          if (waitingForRows) enterResults.current = true
+          else enterList()
+        }
+      }} />
     <div className="shrink-0 space-y-1 px-2 py-[3px] text-xs leading-[17px] text-muted-foreground empty:hidden">
       {plan ? <>
         {scope?.missing && <p role="status">{t("expertPicker.missingKnowledge")}</p>}
@@ -344,6 +334,17 @@ function KnowledgePanel({ knowledge, session, choice, library, selection, updati
     </div>}
     </div>
     <div ref={footer} className="flex shrink-0 flex-col gap-1.5 border-t pt-1.5 empty:hidden">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+        {scope && !unsupported && <Button type="button" variant={onlySelected ? "secondary" : "ghost"} size="xs"
+          className="min-w-16 shrink-0 tabular-nums" aria-pressed={onlySelected} disabled={busy || !ids.length} data-pending={busy}
+          onClick={() => showSelected(!onlySelected)}>{plan ? onlySelected ? t("knowledgePicker.all")
+            : t("knowledgePicker.selected", { value: badge || (ids.length ? "–" : "0") })
+            : onlySelected ? "查看全部" : "已选 " + (badge || (ids.length ? "–" : "0"))}</Button>}
+        <Button type="button" size="icon-xs" variant="ghost" className="dc-refresh" aria-label={plan ? t("refresh") : "刷新知识库"} onClick={refresh}
+          disabled={waitingForRows} data-pending={waitingForRows} aria-busy={waitingForRows && !busy && !updating}>
+          <HugeiconsIcon icon={RefreshIcon} size={14} aria-hidden="true" />
+        </Button>
+      </div>
       {overlaps.length > 0 && <DropdownMenuItem closeOnClick={false} disabled={locked || auth || check.loading || !!failure}
         onClick={() => void choose({ releasePersonal: overlaps })}>{plan ? t("knowledgePicker.release", { value: number(overlaps.length) }) : "仅保留专家绑定"}</DropdownMenuItem>}
       {cleaned && <DropdownMenuItem closeOnClick={false} disabled={locked || auth || check.loading || !!failure || view?.review}

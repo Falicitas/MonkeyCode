@@ -318,10 +318,13 @@ export function DeviceComposer({
     !connectorRequest && !connectorRecovery && !expertSwitchPending
   useEffect(() => library?.watch(session, choice?.revision, deferConfig), [library, session, choice?.revision, deferConfig])
   const watchExpertMenu = useCallback(() => library?.watch(session, choice?.revision), [library, session, choice?.revision])
-  const counts = useDeviceSelector(state => plainHome && library ? state.config?.counts : undefined)
+  const homeCounts = useDeviceSelector(state => plainHome && library ? state.config?.counts : undefined)
+  const sessionCounts = session ? library?.resourceCounts(session, choice?.revision) : undefined
+  const counts = session && deferConfig ? sessionCounts : homeCounts
+  const skillCount = session ? sessionCounts?.selectableSkills : homeCounts?.skills
   const cached = useDeviceSelector(state => plainHome && library && state.source === "cache" ? state.config : undefined)
   const summaries = useDeviceSelector(state => state.config?.display?.tool_use_summaries)
-  const needSkills = !deferConfig || counts?.skills === undefined
+  const needSkills = !deferConfig || skillCount === undefined
   const skills = useMemo(() => needSkills ? library?.view(session, choice?.expertId ?? "", skillChoices) : undefined,
     [needSkills, library, session, choice?.expertId, skillChoices, skillVersion])
   const menuSkills = preview?.skills ? { catalog: preview.skills, loading: true, error: "" } : skills
@@ -465,6 +468,7 @@ export function DeviceComposer({
   const skillReadOnlyHint = displayRunning ? "本轮回复结束或停止后，可修改设置。"
     : configuring || modelBusy ? "正在应用设置，完成后可修改。"
     : !skillsAllowed || compacting || queueState?.editingBusy ? "当前操作完成后，可修改设置。" : undefined
+  const canSelectResources = !skillReadOnlyHint && !running && !syncing
   const recallEnabled = !!(
     queueChannel?.canWrite &&
     inputHistory?.length &&
@@ -1048,18 +1052,17 @@ export function DeviceComposer({
               onActionsOpen={setActionsOpen}
               designControls={designControls}
               connectorCount={menuConnectors && !menuConnectors.error ? counts?.connectors ?? menuConnectors.connections.filter(c=>c.selected).length : undefined}
-              connectorPanel={canBrowseSkills ? close => <ComposerConnectors
+              connectorPanel={canSelectResources ? close => <ComposerConnectors
                 cached={cached}
                 key={JSON.stringify([session,project,choice?.expertId])} view={menuConnectors} library={library} session={session} api={connectorApi} updating={updating}
-                hint={skillReadOnlyHint || (running || syncing ? "当前操作完成后，可修改设置。" : undefined)}
                 onChange={onConnector} onConfigure={item=>{close();access.configure(item)}}
                 onClear={!session && connectorChoices?.length ? onClearConnectors : undefined}
                 onAuthorize={()=>{close();onAuthorizeSkills()}} onManage={()=>{close();setSettings("connectors")}}/> : undefined}
               ruleCount={menuRules && !menuRules.error ? counts?.rules ?? menuRules.items.filter(item => item.selected).length : undefined}
-              rulePanel={canBrowseSkills ? close => <ComposerRules
+              rulePanel={canSelectResources ? close => <ComposerRules
                 key={JSON.stringify([session, project, choice?.expertId])}
                 library={library} session={session} updating={updating}
-                view={menuRules} hint={skillReadOnlyHint || (running || syncing ? "当前操作完成后，可修改设置。" : undefined)}
+                view={menuRules}
                 onRefresh={refreshRules} onChange={(ruleId, enabled) => onOption({ruleId, enabled})}
                 onClear={hasDraftRules ? onClearRules : undefined}
                 onManage={() => { close(); setManageSkills(false); setDismissed(true); setSettings("rules") }}
@@ -1085,7 +1088,7 @@ export function DeviceComposer({
           onSelectSkills={() => { setDismissed(true); setManageSkills(true) }}
           onActive={ignoreActiveSkill} onAuthorize={onAuthorizeSkills} onDismiss={close}
           onChoose={chooseSkill} onCompact={() => positionEditor(insertSkill(draft, "compact"), 9)} />) : undefined}
-              skillCount={menuSkills?.catalog?.catalog.filter(s => !s.fixed && s.enabled).length ?? counts?.skills}
+              skillCount={menuSkills?.catalog?.catalog.filter(s => !s.fixed && s.enabled).length ?? skillCount}
               knowledgeMenu={close => ({
                 scopeKey: JSON.stringify([knowledge.user, session, project, choice?.expertId]),
                 knowledge, library, session, choice, preview: preview?.knowledge, updating,

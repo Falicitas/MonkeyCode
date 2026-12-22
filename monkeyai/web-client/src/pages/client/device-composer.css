@@ -422,15 +422,22 @@ button.dc-plus:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   overflow: hidden auto;
   overscroll-behavior: contain;
 }
-.dc-expert-search {
+html:root .dc-menu input.dc-expert-search[data-slot="input"] {
   flex: none;
+  min-width: 0;
   height: 28px;
   width: 100%;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--background);
+  background: transparent;
+  box-shadow: none;
   font-size: 12px;
+}
+html:root .dc-menu input.dc-expert-search[data-slot="input"]:focus {
+  border-color: var(--ring);
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
 }
 .dc-expert-list {
   height: 280px;

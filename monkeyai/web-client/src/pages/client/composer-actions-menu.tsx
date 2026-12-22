@@ -149,7 +149,7 @@ export function ComposerActionsMenu({
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent aria-label={ruleLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu dc-rule-menu">
             {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); ruleTrigger.current?.focus() }}>{planEditor ? t("schedule:connectorPicker.backToActions") : "返回更多操作"}</DropdownMenuItem>}
-            {rules && rulePanel?.(close)}
+            {rulePanel?.(close)}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub open={experts} onOpenChange={v => toggle("experts",v)}>
@@ -158,7 +158,7 @@ export function ComposerActionsMenu({
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent aria-label={expertLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu">
             {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); expertTrigger.current?.focus() }}>{planEditor ? t("schedule:connectorPicker.backToActions") : "返回更多操作"}</DropdownMenuItem>}
-            {experts && expertPanel?.(close)}
+            {expertPanel?.(close)}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub open={skills} onOpenChange={v => toggle("skills",v)}>
@@ -167,7 +167,7 @@ export function ComposerActionsMenu({
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent aria-label={skillLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu rounded-2xl">
           {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); trigger.current?.focus() }}>{planEditor ? t("schedule:connectorPicker.backToActions") : "返回更多操作"}</DropdownMenuItem>}
-          {skills && skillPanel?.(close)}
+          {skillPanel?.(close)}
         </DropdownMenuSubContent></DropdownMenuSub>
         <ComposerKnowledgeMenu key={scopeKey} {...knowledge} selection={selection}
           open={panel === "knowledge"} onOpenChange={v => toggle("knowledge", v)} />
@@ -177,7 +177,7 @@ export function ComposerActionsMenu({
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent aria-label={connectorLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu dc-connector-menu">
             {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); connectorTrigger.current?.focus() }}>{t("schedule:connectorPicker.backToActions")}</DropdownMenuItem>}
-            {panel === "connectors" && connectorPanel?.(close)}
+            {connectorPanel?.(close)}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSeparator />

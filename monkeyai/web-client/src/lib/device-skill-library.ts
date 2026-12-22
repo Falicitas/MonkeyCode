@@ -6,6 +6,7 @@ import { previewLimit, type DeviceConfigPreview, type DisplayPreferences } from 
 import { configActions, deviceConfigStore, type DefaultEdit, type DeviceConfigState } from "./device-config-store.ts"
 import { checkedDefault, defaultCheck, defaultReceipt, selectedDefaults, type DefaultChange, type DefaultWriter } from "./device-defaults.ts"
 import { expertView } from "./device-experts.ts"
+import { resourceObserver, resourceSummary, type ResourceSummary } from "./device-resource-view.ts"
 import { draftRuleChanges, projectRules, type RuleChoices } from "./device-rules.ts"
 import { catalogFields, changeSessionSkills, homeSkills, projectSkills, readResourceConfig, readSkillDirectory, readSkillSession, skillState, type ComposerSkill, type SkillCatalog, type SkillChoices, type SkillDirectory, type SkillDisplay, type SkillState } from "./device-skills.ts"
 import { changeKey, confirmedConnector, connectorDependencies, connectorTarget, connectorTools, loadedConnector, needsScheduleConnector, projectConnectors, replaceConnectorChange, type ConnectorChange, type ConnectorView, type Dependencies } from "./device-connectors.ts"
@@ -28,6 +29,8 @@ function coversVersion(state: ResourceVersion, floor: ResourceVersion) {
 
 type SessionEntry = {
   id: string
+  summary?: ResourceSummary & { pushed: boolean }
+  editors?: number
   schedule?: { target: ScheduleConnectorTarget; controller?: AbortController; menu?: ScheduleConnector | null; failed?: boolean }
   state?: SkillState; pending?: Promise<void>; error?: string; wanted: number; read: number; observed?: number
   ruleWriting?: string; ruleUnknown?: boolean; connectorUnknown?: boolean
@@ -212,8 +215,10 @@ class DeviceSkillLibrary {
   private interruptedKnowledge?: Set<string>
   private listeners = new Set<() => void>()
   private readonly ch: DeviceChannel
+  private readonly observe: ReturnType<typeof resourceObserver>
   constructor(ch: DeviceChannel) {
     this.ch = ch
+    this.observe = resourceObserver(ch, (id, value) => this.receiveSummary(id, value))
     this.store = deviceConfigStore(ch)
     ch.connectionSignal?.addEventListener("abort", () => {
       this.configReads.abort()
@@ -557,7 +562,11 @@ class DeviceSkillLibrary {
       this.directoryQueued = false
       if (!this.active.size || this.ch.connectionSignal?.aborted) return
       if (load) void this.loadDirectory()
-      for (const id of this.active.keys()) if (id) void this.loadSession(id)
+      for (const id of this.active.keys()) if (id) {
+        const entry = this.entry(id)
+        if (!this.ch.resourceViews || entry.editors || entry.knowledgeReview || entry.ruleUnknown || entry.connectorUnknown)
+          void this.loadSession(id)
+      }
     })
   }
   private setKnowledgeDirectory(value: ReturnType<typeof knowledgeDirectory>) {
@@ -638,6 +647,7 @@ class DeviceSkillLibrary {
   }
   private accept(entry: SessionEntry, next: SkillState) {
     if (next.revision < (entry.observed ?? 0)) return
+    if (entry.summary && next.instance < entry.summary.instance) return
     if (entry.invalidated && !coversVersion(next, entry.invalidated)) return
     const previous = entry.state ?? entry.knowledgeReview?.prior
     if (previous && (next.instance < previous.instance || next.revision < previous.revision)) return
@@ -666,11 +676,22 @@ class DeviceSkillLibrary {
   private loadSession(id: string) {
     const entry = this.entry(id)
     if (entry.pending || entry.read === entry.wanted) return entry.pending
-    const version = entry.wanted, prior = entry.state
+    const version = entry.wanted, prior = entry.state, summary = entry.summary
     const checking = entry.knowledgeReview?.manual ? entry.knowledgeReview : undefined
     if (checking) checking.manual = false
     entry.error = undefined
-    entry.pending = readSkillSession(this.ch, id).then(next => {
+    entry.pending = readSkillSession(this.ch, id).then(async next => {
+      // 工具是否可用会单独推进 summarySeq，详情却不携带它。跨通道发生变化时
+      // 不能拿在途回包确认新状态；合并为一次补读，仅首次同版订阅回执除外。
+      const latest = entry.summary
+      if (latest && latest !== summary && (summary || latest.pushed ||
+        next.instance < latest.instance || next.revision < latest.revision)) {
+        if (this.sessions.get(id) !== entry || this.ch.connectionSignal?.aborted) return
+        next = await readSkillSession(this.ch, id)
+      }
+      if (entry.summary && (entry.summary !== latest || next.instance < entry.summary.instance || next.revision < entry.summary.revision)) {
+        throw new Error("会话资源已更新，请重新核对。")
+      }
       if (entry.state === prior || next.revision > (entry.state?.revision ?? -1)) this.accept(entry, next)
       // 主动核对以实际读回为准。若中途收到推送，读回仍须与最新选择一致。
       if (checking && checking === entry.knowledgeReview && !entry.invalidated && next.knowledge && entry.state &&
@@ -693,6 +714,31 @@ class DeviceSkillLibrary {
     const revision = getSkillCatalogRevision()
     if (revision !== this.imported) { this.imported = revision; this.wanted++; this.schedule() }
   }
+  private receiveSummary(id: string, value: unknown, pushed = false) {
+    const entry = this.sessions.get(id)
+    if (!entry || !this.active.has(id) || this.ch.connectionSignal?.aborted) return
+    const next = resourceSummary(value, id), previous = entry.summary
+    if (!next || next.revision < Math.max(entry.observed ?? 0, entry.state?.revision ?? 0) ||
+      next.instance < (entry.state?.instance ?? 0) || (previous && (next.instance < previous.instance ||
+        (next.instance === previous.instance && next.seq <= previous.seq)))) return
+    entry.summary = { ...next, pushed }
+    entry.observed = next.revision
+    // 摘要不携带完整选择。需要编辑时按最新版本核对，空闲推送不产生新的大回包。
+    if (!entry.pending && (entry.state || entry.error)) {
+      entry.wanted++
+      if (entry.editors || entry.knowledgeReview) this.schedule(false)
+    }
+    if (entry.state && next.instance > entry.state.instance) {
+      entry.schedule?.controller?.abort()
+      entry.schedule = undefined
+      entry.state = undefined
+    }
+    this.emit()
+  }
+  resourceCounts(id: string, revision = 0) {
+    const entry = this.sessions.get(id), summary = entry?.summary
+    if (summary && summary.revision >= Math.max(revision, entry?.state?.revision ?? 0, entry?.observed ?? 0)) return summary.counts
+  }
   watch(id: string, revision?: number, background = false) {
     if (!this.ch.skillConfig || this.ch.connectionSignal?.aborted) return () => {}
     this.restorePreview()
@@ -704,13 +750,21 @@ class DeviceSkillLibrary {
         if (entry.state || entry.pending || entry.error) entry.wanted++
       }
     }
+    const compact = !!id && this.ch.resourceViews
+    if (compact) {
+      const entry = this.entry(id)
+      if (!this.active.has(id)) this.observe(id, true)
+      if (!background) entry.editors = (entry.editors ?? 0) + 1
+    }
     this.active.set(id, (this.active.get(id) ?? 0) + 1)
     if (!background) this.foreground++
     this.unsubscribeImport ??= subscribeSkillCatalog(this.checkImport)
     this.checkImport()
     // 重连先让出带宽给历史和交互；缓存只能显示，不能确认命令、选库或偏好写入。
     let cancel: (() => void) | undefined
-    if (background && !this.read && !this.pending) {
+    if (compact && background) {
+      if (this.sessions.get(id)?.knowledgeReview) this.schedule(false)
+    } else if (background && !this.read && !this.pending) {
       if (id && this.sessions.get(id)?.knowledgeReview) this.schedule(false)
       const start = () => {
         cancel = undefined
@@ -735,15 +789,24 @@ class DeviceSkillLibrary {
       if (!background) this.foreground--
       const n = this.active.get(id) ?? 0
       if (n <= 1) this.active.delete(id); else this.active.set(id, n - 1)
+      if (compact) {
+        const entry = this.sessions.get(id)
+        if (!background && entry?.editors) entry.editors--
+        if (n === 1) this.observe(id, false)
+      }
       if (!this.active.size) { this.unsubscribeImport?.(); this.unsubscribeImport = undefined }
     }
   }
   expertIdentity(session: string, id: string, revision = 0) {
-    const state = session ? this.sessions.get(session)?.state : undefined
+    const entry = session ? this.sessions.get(session) : undefined
+    const state = entry?.state, summary = entry?.summary
     const current = state && state.revision >= revision ? state : undefined
-    const activeId = current?.role?.id ?? id
-    const view = expertView(this.config?.roles, activeId, current?.role, current?.missingExpertKnowledge, this.ch.design?.available())
-    if (!this.config && !current?.role && activeId) view.name = this.store.getState().config?.experts?.find(row => row.id === activeId)?.name ?? view.name
+    const useSummary = summary && summary.revision >= Math.max(revision, entry?.observed ?? 0) &&
+      (!current || summary.revision > current.revision || summary.instance > current.instance)
+    const role = useSummary ? summary.role : current?.role
+    const activeId = role?.id ?? (useSummary ? "" : id)
+    const view = expertView(this.config?.roles, activeId, role, !useSummary && current?.missingExpertKnowledge, this.ch.design?.available())
+    if (!this.config && !role && activeId) view.name = this.store.getState().config?.experts?.find(row => row.id === activeId)?.name ?? view.name
     return view
   }
   experts(session: string, id: string, revision = 0) {
@@ -753,7 +816,10 @@ class DeviceSkillLibrary {
       view.deleted = !this.confirmedExperts.has(activeId)
     }
     const error = this.configError ? "设备目录加载失败" : this.expertError || view.error
-    return { ...view, error, refreshing: !!this.expertRefresh, loading: !!this.pending || !!this.expertRefresh || (!this.config && !error) }
+    // 已有聊天只订阅摘要时不会预取目录，不能让设计偏好一直等待一个未发出的请求。
+    const needsDirectory = !session || !this.ch.resourceViews || !!this.sessions.get(session)?.editors
+    const loading = !!this.pending || !!this.expertRefresh || (needsDirectory && !this.config && !error)
+    return { ...view, error, refreshing: !!this.expertRefresh, loading }
   }
   async refreshExperts() {
     const ch = this.ch
@@ -1367,6 +1433,7 @@ class DeviceSkillLibrary {
       return (
         current() &&
         !this.ch.connectionSignal?.aborted &&
+        !!entry && !entry.pending && entry.read === entry.wanted &&
         !view.error &&
         !!state &&
         !!item &&
@@ -1604,6 +1671,7 @@ class DeviceSkillLibrary {
       return
     }
     if (method === "_monkeyai/session/resources/changed" && entry) {
+      if (this.ch.resourceViews) return this.receiveSummary(id, params, true)
       try { this.accept(entry, skillState(params, id)); this.emit() }
       catch { entry.wanted++; this.schedule(false) }
     }

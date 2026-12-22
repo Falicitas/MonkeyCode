@@ -250,6 +250,65 @@ const designMeta = {
   operations: { version: 1, methods: ["_monkeyai/capabilities/invoke"] },
   capabilities: { design: designStatus },
 }
+test("直达已有设计会话不等待未请求的专家目录，首页和打开的菜单仍等完整目录", async t => {
+  const pending = Promise.withResolvers()
+  let reads = 0
+  const ch = { canWrite: true, resourceViews: true, design: { available: () => true },
+    skillConfig: async () => { reads++; return pending.promise },
+    request: async method => method === "_monkeyai/session/subscribe"
+      ? { sessionId: "s", instance: 1, configurationRevision: 5, summarySeq: 1, status: "ready", expert: { id: designId, name: "设计专家" } }
+      : { ...state("s"), expert: { id: designId, name: "设计专家" } } }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("s", 5, true))
+  await tick()
+  const view = () => lib.experts("s", designId, 5)
+  assert.equal(view().id, designId)
+  assert.equal(view().loading, false)
+  assert.equal(lib.experts("", designId).loading, true)
+  assert.equal(reads, 0)
+  t.after(lib.watch("s", 5))
+  await tick()
+  assert.equal(view().loading, true)
+  pending.resolve(config()); await tick()
+  assert.equal(view().loading, false)
+  assert.equal(reads, 1)
+})
+
+test("专家技能角标与完整菜单都不计固定技能，规则和连接器的统计不变", async t => {
+  const fixed = { id: "key", origin: "account", locked: true }
+  const optional = { id: "other", origin: "account" }
+  const summary = (seq, items) => ({ sessionId: "s", instance: 1, configurationRevision: 5, summarySeq: seq,
+    status: "ready", expert: { id: expert.id, name: expert.name }, selection: {
+      skill: { complete: true, count: items.length, items },
+      rule: { complete: true, count: 1, items: [fixed] }, connector: { complete: true, count: 1, items: [fixed] },
+    } })
+  const list = config()
+  list.server.skills.push({ id: "other", resourceId: "skill/server/other", name: "other", version: "1" })
+  const detail = state("s")
+  detail.preferences.enabled["skill/server/other"] = true
+  const ch = { canWrite: true, resourceViews: true, skillConfig: async () => list,
+    request: async method => method === "_monkeyai/session/subscribe" ? summary(1, [fixed]) : detail }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("s", 5, true)); await tick()
+  const count = () => lib.resourceCounts("s", 5)?.selectableSkills
+  assert.equal(count(), 0)
+  assert.equal(lib.resourceCounts("s", 5).rules, 1)
+  assert.equal(lib.resourceCounts("s", 5).connectors, 1)
+  receiveDeviceSkills(ch, "_monkeyai/session/resources/changed", summary(2, [optional, fixed]))
+  assert.equal(count(), 1)
+  const close = lib.watch("s", 5); await tick()
+  const menu = lib.view("s", expert.id).catalog.catalog
+  assert.equal(menu.filter(item => item.fixed).length, 1)
+  assert.equal(menu.filter(item => item.enabled && !item.fixed).length, count())
+  close()
+  assert.equal(count(), 1)
+  const partial = summary(3, [])
+  partial.selection.skill = { count: 99, complete: false, items: [] }
+  receiveDeviceSkills(ch, "_monkeyai/session/resources/changed", partial)
+  assert.equal(lib.resourceCounts("s", 5).skills, 99)
+  assert.equal(count(), undefined, "未返回锁定明细时不能把总数当成自选数")
+})
+
 test("设计专家检查文件读写、会话控制、命令协议和设备实际开放的工具", () => {
   const ch = { canWrite: true, fileGrant: true, request: async () => undefined }
   for (const grant of [{ canWrite: false }, { fileGrant: false }])

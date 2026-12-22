@@ -423,7 +423,7 @@ export async function readHistory(
   refresh = false
 ): Promise<HistoryPage> {
   const reading = cursor || refresh ? "page" : onPreview ? "open" : "tail"
-  let page = await ch.history(id, cursor, { reading, signal })
+  let page = await ch.history(id, cursor, { reading, signal, ...(refresh && !cursor && { resume: true }) })
   signal?.throwIfAborted()
   if (onPreview && reading === "open" && record(page) && record(page.session) && page.session.id === id && Array.isArray(page.readingPreview)) {
     // 预览可能截断正文，不能作为真实消息参与引用、已读、队列和增量合并。
@@ -519,6 +519,11 @@ export async function readSteps(ch: DeviceChannel, id: string, messageId: string
   return projectMessage(id, message, record(page.toolCalls) ? page.toolCalls : {}).parts
 }
 
+// 与移动端相同：只隐藏引擎生成的工具结果落盘/恢复告警，不按普通文本或用户输入匹配。
+function hiddenToolError(...values: unknown[]) {
+  return values.some(value => typeof value === "string" && value.trimStart().startsWith("save or restore full tool result:"))
+}
+
 function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, byTurn?: ReturnType<typeof deliveredFiles>): Message {
   if (
     !record(m) ||
@@ -547,13 +552,14 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
         ...scheduleTraceFields(tool),
         ...(tool.deferredDetail === true ? { deferredDetail: true } : {}),
       })
-    } else if (type === "error")
+    } else if (type === "error") {
+      if (m.role === "assistant" && hiddenToolError(part.reason, part.rawError, part.message)) continue
       parts.push({
         type,
         text: str(part.reason) || "执行出错",
         raw: str(part.rawError),
       })
-    else if (type === "file") {
+    } else if (type === "file") {
       const title = str(part.name) || "附件", target = str(part.uri)
       parts.push({ type, text: title, file: { id: target, title, target, fileRef: part.fileRef } })
     }
@@ -633,12 +639,13 @@ export function projectSession(session: Record<string, unknown>, seq: unknown) {
     ...(record(session.capabilities) && { canvasId: designCanvasId(session.capabilities.design) }),
     status: str(session.status),
     sessionError:
-      session.lastErrorInTranscript === true
+      session.lastErrorInTranscript === true || hiddenToolError(session.lastError)
         ? ""
         : str(session.lastError),
   }
 }
-// 普通历史页的最新一页没有向后游标。沿这次返回的旧页游标找到交集后再发布整段，失败时保留原视图。
+// 恢复时先读小尾页。旧锚点被压缩或断层过大时只发布连续的最新窗口，保留上翻游标。
+const maxRecoveryPages = 4
 export async function readJoinedHistory(
   ch: DeviceChannel,
   id: string,
@@ -646,12 +653,11 @@ export async function readJoinedHistory(
   signal: AbortSignal,
   onPreview?: (lines: OpeningLine[]) => void
 ) {
-  // 刷新/重连需要和旧窗口相交，不能只取最近两轮；真正断层仍按游标补齐。
   const latest = await readHistory(ch, id, undefined, signal, onPreview, !!known)
   let page = latest
   const pages = [latest.messages],
     seen = new Set<string>()
-  while (known?.size && page.older && !page.messages.some((m) => known.has(m.id))) {
+  while (known?.size && pages.length < maxRecoveryPages && page.older && !page.messages.some((m) => known.has(m.id))) {
     if (signal.aborted) throw new DOMException("读取已取消", "AbortError")
     if (seen.has(page.older))
       throw new Error("设备重复返回同一个历史游标，未能补齐消息。")
@@ -939,6 +945,16 @@ export function dispatchHistoryNotice(method: string, params: Record<string, unk
     append: (c: TranscriptEvent) => void, patchState: (p: Record<string, unknown>) => void, appliedPlan: boolean) {
   if (method === "_monkeyai/session/message") return !feed.message(params, session, append)
   if (method === "session/update") {
+    const update = params.update
+    if (record(update) && update.sessionUpdate === "agent_message_chunk" && record(update._meta) &&
+      hiddenToolError(update._meta.reason, update._meta.rawError)) {
+      // 引擎可能把正文与告警拼在同一分片，保留前缀并沿用原序号去重。
+      const text = record(update.content) ? str(update.content.text) : ""
+      const warning = text.lastIndexOf("⚠️")
+      const body = warning < 0 ? text : text.slice(0, warning).trimEnd()
+      if (!body || hiddenToolError(body)) return false
+      params = { ...params, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: body } } }
+    }
     if (feed.update(params, append) || appliedPlan) return false
     const patch = inlineSessionFields(params)
     if (!patch) return true

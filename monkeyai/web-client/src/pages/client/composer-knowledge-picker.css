@@ -15,21 +15,14 @@
   flex-shrink: 0;
   padding-inline: 8px;
 }
-.dc-knowledge-menu .dc-expert-search {
-  flex: 1 1 0;
-}
 .dc-knowledge-menu[data-schedule] {
   overflow-wrap: anywhere;
 }
 .dc-knowledge-menu[data-schedule] [role="menuitemradio"] {
   padding-inline: 8px 30px;
 }
-.dc-knowledge-menu[data-schedule] .dc-knowledge-search,
 .dc-knowledge-menu[data-schedule] .dc-knowledge-pages {
   flex-wrap: wrap;
-}
-.dc-knowledge-menu[data-schedule] .dc-expert-search {
-  flex-basis: 108px;
 }
 .dc-knowledge-menu[data-schedule] button:not(.dc-refresh) {
   max-width: 100%;

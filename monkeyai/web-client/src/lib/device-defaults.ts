@@ -48,21 +48,24 @@ export function selectedDefaults(value: unknown, kind: "skill" | "connector" | "
   if (ids.size === section.count) return ids
 }
 
-// 资源格式在 ACP 握手时固定。偏好写入只使用独立的短时流，不改变聊天连接上的
-// 会话选择、知识库、观察者和交互请求格式，也不额外申请或保存连接票据。
-export function defaultWriter(
+type ResourceRPC = (method: string, params: Record<string, unknown>, caller: AbortSignal) => Promise<unknown>
+
+// 格式在握手时固定。偏好写入和完整会话资源各自复用短流，不额外申请或持久化票据。
+export function resourceStream(
+  compact: boolean,
   signal: AbortSignal,
   open: () => WebSocket,
   rpc: (ws: WebSocket, method: string, params: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>,
   reply: (ws: WebSocket, message: Record<string, unknown>) => void,
   reject: (ws: WebSocket) => void,
+  decode: (peer: WebSocket, data: string, lane: "defaults" | "detail") => unknown,
 ) {
-  let connection: Promise<DefaultWriter | undefined> | undefined
+  let connection: Promise<ResourceRPC | undefined> | undefined
   let unsupported = false
   function start(ws: WebSocket) {
     let timer: ReturnType<typeof setTimeout>, busy = 0
     const closed = new AbortController()
-    const ready = new Promise<DefaultWriter | undefined>((resolve) => {
+    const ready = new Promise<ResourceRPC | undefined>((resolve) => {
       function close() {
         if (closed.signal.aborted) return
         clearTimeout(timer)
@@ -74,15 +77,15 @@ export function defaultWriter(
         // 仅握手未完成可以走兼容路径。已经发出的修改由原请求独立结算，绝不重放。
         resolve(undefined)
       }
-      const idle = () => { if (!busy && !closed.signal.aborted) timer = setTimeout(close, 45_000) }
+      const idle = () => { if (!busy && !closed.signal.aborted) timer = setTimeout(close, compact ? 45_000 : 5_000) }
       signal.addEventListener("abort", close, { once: true })
       timer = setTimeout(close, 5_000)
       ws.onerror = ws.onclose = close
       ws.onmessage = ({ data }) => {
         if (closed.signal.aborted) return
         try {
-          const message = JSON.parse(data)
-          if (message?.jsonrpc !== "2.0") return
+          const message = decode(ws, data, compact ? "defaults" : "detail")
+          if (!isRecord(message) || message.jsonrpc !== "2.0") return
           if (typeof message.method !== "string") reply(ws, message)
           else if (message.id != null) ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not supported" } }))
         } catch { close() }
@@ -92,23 +95,25 @@ export function defaultWriter(
         try {
           const init = await rpc(ws, "initialize", {
             protocolVersion: 1,
-            clientCapabilities: { _meta: { historyHTTP: true, stateHTTP: true, configHTTP: true, resourceViews: 1 } },
+            clientCapabilities: { _meta: { historyHTTP: true, stateHTTP: true, configHTTP: true, ...(compact && { resourceViews: 1 }) } },
             clientInfo: { name: "monkeyai-web", version: "0.0.1" },
           }, closed.signal)
           if (closed.signal.aborted) return
           const meta = isRecord(init) && init.protocolVersion === 1 && isRecord(init.agentCapabilities) && init.agentCapabilities._meta
-          if (!isRecord(meta) || meta.resourceViews !== 1 || !isRecord(meta.configReads) || meta.configReads.version !== 1 ||
+          if (!isRecord(meta) || meta.resourceViews !== (compact ? 1 : undefined) || !isRecord(meta.configReads) || meta.configReads.version !== 1 ||
             !isRecord(meta.sessionReads) || meta.sessionReads.version !== 1 || meta.sessionReads.state !== 1) {
             unsupported = true
             return close()
           }
           clearTimeout(timer)
           idle()
-          resolve(async (change, caller) => {
+          resolve(async (method, params, caller) => {
+            closed.signal.throwIfAborted()
+            caller.throwIfAborted()
             clearTimeout(timer)
             busy++
             try {
-              return await rpc(ws, "_monkeyai/resources/preferences/change", { change }, caller)
+              return await rpc(ws, method, params, caller)
             } finally { busy--; idle() }
           })
         } catch { close() }
@@ -119,5 +124,12 @@ export function defaultWriter(
   return async () => {
     if (signal.aborted || unsupported) return
     try { return connection ??= start(open()) } catch { return undefined }
+  }
+}
+
+export function defaultWriter(connect: ReturnType<typeof resourceStream>): DefaultViews["connect"] {
+  return async () => {
+    const request = await connect()
+    if (request) return (change, caller) => request("_monkeyai/resources/preferences/change", { change }, caller)
   }
 }

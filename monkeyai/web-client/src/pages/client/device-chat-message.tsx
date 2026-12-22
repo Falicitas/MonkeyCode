@@ -503,6 +503,7 @@ const TraceCodeBlock = memo(function TraceCodeBlock({
 })
 
 export const HistoryReader = createContext<HistoryScope | null>(null)
+const TraceVisible = createContext(true)
 // 独立于详情读取身份，标题推送不能触发工具输出或折叠步骤重读。
 export const ScheduleSubjectContext = createContext<ScheduleSubjects | undefined>(undefined)
 
@@ -563,7 +564,8 @@ function ScheduleReceiptCard({ id, output, open }: {
 }
 
 function ToolDetail({ tool }: { tool: ToolPart }) {
-  const { reader, value: detail, retry } = useHistoryDetail(tool.id, true, readToolDetail)
+  const visible = useContext(TraceVisible)
+  const { reader, value: detail, retry } = useHistoryDetail(tool.id, visible, readToolDetail)
   if (!reader) return null
   if (detail === null) return <Button type="button" size="sm" variant="ghost" onClick={retry}>重试读取工具详情</Button>
   if (!detail) return <small role="status">正在读取工具详情…</small>
@@ -729,7 +731,7 @@ function TracePanel({
         data-open={open}
         inert={!open}
       >
-        <div>{children}</div>
+        <div><TraceVisible.Provider value={open}>{children}</TraceVisible.Provider></div>
       </div>
     </div>
   )

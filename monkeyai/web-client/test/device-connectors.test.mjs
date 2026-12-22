@@ -144,6 +144,67 @@ test("设备只确认开关时不能续办：等待正确凭证和所需工具�
   assert.equal(complete, true)
   assert.equal(reads, 2)
 })
+for (const available of [false, true]) {
+  test("轻量摘要先到、同版旧详情后到：" + (available ? "以新快照确认工具已就绪" : "不能用旧快照放行已不可用的工具"), async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    const summary = summarySeq => ({ sessionId: "s", instance: 1, configurationRevision: 2, summarySeq, status: "ready" })
+    const old = state(), latest = state(), delayed = Promise.withResolvers(), refreshed = Promise.withResolvers()
+    old.snapshot.state_version = 1
+    old.snapshot.items[1].available = !available
+    latest.snapshot.state_version = 2
+    latest.snapshot.items[1].available = available
+    let reads = 0
+    const { ch, lib } = harness({ resourceViews: true, request: async method => {
+      if (method === "_monkeyai/session/subscribe") return summary(1)
+      assert.equal(method, "_monkeyai/session/resources")
+      return ++reads === 1 ? old : reads === 2 ? delayed.promise : refreshed.promise
+    } })
+    t.after(lib.watch("s", 2))
+    await tick()
+    assert.equal(reads, 1, "首次同版订阅回执不重复读取")
+    let passed = false
+    const verify = lib.verifyConnector("s", key, fresh, "read", "two").then(() => { passed = true }, e => e)
+    await tick()
+    assert.equal(reads, 2)
+    for (const seq of [2, 3, 2, 3]) receiveDeviceSkills(ch, "_monkeyai/session/resources/changed", summary(seq))
+    delayed.resolve(old)
+    await tick()
+    assert.equal(passed, false)
+    assert.equal(reads, 3, "同一批更新只补一次详情")
+    refreshed.resolve(latest)
+    await tick()
+    t.mock.timers.tick(8001)
+    const result = await verify
+    assert.equal(passed, available)
+    if (!available) assert.match(result.message, /尚未确认/)
+    assert.equal(lib.view("s", "").catalog.state.snapshotVersion, 2)
+    assert.equal(reads, 3)
+  })
+}
+
+test("轻量摘要：首次推送先于订阅回执，补读期间再次变化时拒绝确认，不循环追读", async t => {
+  const subscription = Promise.withResolvers(), first = Promise.withResolvers(), second = Promise.withResolvers()
+  const summary = summarySeq => ({ sessionId: "s", instance: 1, configurationRevision: 2, summarySeq, status: "ready" })
+  let reads = 0
+  const { lib, ch } = harness({ resourceViews: true, request: async method => {
+    if (method === "_monkeyai/session/subscribe") return subscription.promise
+    assert.equal(method, "_monkeyai/session/resources")
+    return ++reads === 1 ? state() : reads === 2 ? first.promise : second.promise
+  } })
+  t.after(lib.watch("s", 2))
+  await tick()
+  const verify = assert.rejects(lib.verifyConnector("s", key, fresh, "read", "two"), /重新核对/)
+  await tick()
+  receiveDeviceSkills(ch, "_monkeyai/session/resources/changed", summary(2))
+  subscription.resolve(summary(1))
+  first.resolve(state()); await tick()
+  assert.equal(reads, 3)
+  receiveDeviceSkills(ch, "_monkeyai/session/resources/changed", summary(3))
+  second.resolve(state()); await verify; await tick()
+  assert.equal(reads, 3)
+  assert.ok(lib.connectors("s", "").error)
+})
+
 test("草稿目录无工具时使用所选凭证只读快照，多项共用同一次确认，已撤销工具拦截创建", async () => {
   const { lib, directory } = harness()
   directory.server.connectors[0].credentials[1].tools = []
