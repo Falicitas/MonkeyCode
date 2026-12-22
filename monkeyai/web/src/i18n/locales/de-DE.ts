@@ -1472,7 +1472,6 @@ export const deDE = {
         },
         "memberDetails": "Mitgliedernutzung",
         "loadFailed": "Analyse konnte nicht geladen werden. Erneut versuchen.",
-        "resourceUnavailable": "Wissensbasis-Statistiken sind noch nicht verfügbar.",
         "detailsDescription": "Mitglied wählen, um Nutzung und Trends der letzten 30 Tage zu sehen.",
         "selectMember": "Mitglied wählen",
         "searchMembers": "Name oder E-Mail suchen",

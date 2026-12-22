@@ -1762,7 +1762,6 @@ export const zhCN = {
         },
         memberDetails: "成员使用情况分析",
         loadFailed: "成员分析加载失败，请重试。",
-        resourceUnavailable: "知识库暂未接入统计。",
         detailsDescription: "选择成员，查看近 30 天的个人使用情况与趋势。",
         selectMember: "选择成员",
         searchMembers: "搜索姓名或邮箱",

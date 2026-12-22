@@ -1457,7 +1457,6 @@ export const koKR = {
         },
         "memberDetails": "구성원 사용 분석",
         "loadFailed": "분석을 불러오지 못했습니다. 다시 시도하세요.",
-        "resourceUnavailable": "지식 베이스 통계는 아직 제공되지 않습니다.",
         "detailsDescription": "구성원을 선택해 최근 30일 사용 현황과 추이를 확인하세요.",
         "selectMember": "구성원 선택",
         "searchMembers": "이름 또는 이메일 검색",

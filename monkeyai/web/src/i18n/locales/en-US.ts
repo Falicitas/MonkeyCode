@@ -1844,7 +1844,6 @@ export const enUS = {
         },
         memberDetails: "Member usage analysis",
         loadFailed: "Failed to load member analysis. Try again.",
-        resourceUnavailable: "Knowledge base statistics are not available yet.",
         detailsDescription:
           "Choose a member to explore their usage and trends over the last 30 days.",
         selectMember: "Select a member",

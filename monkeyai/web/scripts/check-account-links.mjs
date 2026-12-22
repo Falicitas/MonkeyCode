@@ -146,7 +146,7 @@ try {
               summary: { tasks: 0, conversations: 0, credits: "0" },
               created_resources: {
                 models: 0,
-                knowledge_bases: null,
+                knowledge_bases: 0,
                 skills: 0,
                 experts: 0,
                 connectors: 0,

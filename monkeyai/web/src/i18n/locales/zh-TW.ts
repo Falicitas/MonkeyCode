@@ -1444,7 +1444,6 @@ export const zhTW = {
         },
         "memberDetails": "成員使用分析",
         "loadFailed": "載入成員分析失敗，請重試。",
-        "resourceUnavailable": "知識庫統計尚未提供。",
         "detailsDescription": "選擇成員，查看近 30 天的使用情況與趨勢。",
         "selectMember": "選擇成員",
         "searchMembers": "搜尋姓名或電子郵件",

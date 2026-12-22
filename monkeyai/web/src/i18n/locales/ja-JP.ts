@@ -1464,7 +1464,6 @@ export const jaJP = {
         },
         "memberDetails": "メンバー利用分析",
         "loadFailed": "分析を読み込めません。再試行してください。",
-        "resourceUnavailable": "ナレッジベース統計はまだ利用できません。",
         "detailsDescription": "メンバーを選び、過去30日間の利用状況と傾向を確認します。",
         "selectMember": "メンバーを選択",
         "searchMembers": "名前・メールで検索",

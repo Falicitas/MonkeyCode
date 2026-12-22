@@ -122,7 +122,7 @@ export type MemberAnalysis = {
   }
   created_resources: {
     models: number
-    knowledge_bases: number | null
+    knowledge_bases: number
     skills: number
     experts: number
     connectors: number

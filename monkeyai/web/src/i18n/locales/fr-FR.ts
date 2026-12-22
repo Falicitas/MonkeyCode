@@ -1473,7 +1473,6 @@ export const frFR = {
         },
         "memberDetails": "Usage des membres",
         "loadFailed": "Impossible de charger l’analyse. Réessayez.",
-        "resourceUnavailable": "Les statistiques des bases de connaissances ne sont pas encore disponibles.",
         "detailsDescription": "Choisissez un membre pour voir son usage et ses tendances sur 30 jours.",
         "selectMember": "Choisir un membre",
         "searchMembers": "Chercher un nom ou un e-mail",

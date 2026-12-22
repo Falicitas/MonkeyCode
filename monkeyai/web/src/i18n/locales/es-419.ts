@@ -1466,7 +1466,6 @@ export const es419 = {
         },
         "memberDetails": "Uso por miembro",
         "loadFailed": "No se pudo cargar el análisis. Reintenta.",
-        "resourceUnavailable": "Las estadísticas de bases de conocimiento aún no están disponibles.",
         "detailsDescription": "Elige un miembro para ver su uso y tendencias de los últimos 30 días.",
         "selectMember": "Elegir miembro",
         "searchMembers": "Buscar nombre o correo",

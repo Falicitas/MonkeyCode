@@ -326,15 +326,9 @@ function MemberUsageDetails({ userID }: { userID: string }) {
                 </p>
                 <p
                   className="break-words text-2xl font-medium tabular-nums tracking-tight"
-                  title={
-                    createdResources[resource] === null
-                      ? t(`${key}.resourceUnavailable`)
-                      : number.format(createdResources[resource])
-                  }
+                  title={number.format(createdResources[resource])}
                 >
-                  {createdResources[resource] === null
-                    ? "—"
-                    : number.format(createdResources[resource])}
+                  {number.format(createdResources[resource])}
                 </p>
               </div>
             ))}

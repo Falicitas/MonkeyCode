@@ -1456,7 +1456,6 @@ export const ar = {
         },
         "memberDetails": "استخدام الأعضاء",
         "loadFailed": "تعذّر تحميل التحليل. أعد المحاولة.",
-        "resourceUnavailable": "إحصاءات قواعد المعرفة غير متاحة بعد.",
         "detailsDescription": "اختر عضوًا لعرض استخدامه واتجاهاته خلال آخر 30 يومًا.",
         "selectMember": "اختر عضوًا",
         "searchMembers": "ابحث بالاسم أو البريد",

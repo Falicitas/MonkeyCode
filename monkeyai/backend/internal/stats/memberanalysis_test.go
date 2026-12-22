@@ -41,9 +41,7 @@ func TestMemberAnalysisEmptyAndMissing(t *testing.T) {
 	}
 	resources := out["created_resources"].(map[string]any)
 	number(t, resources, "models", 1)
-	if resources["knowledge_bases"] != nil {
-		t.Fatal(resources)
-	}
+	number(t, resources, "knowledge_bases", 0)
 	days := out["activity"].(map[string]any)["days"].([]any)
 	if len(days) != 365 {
 		t.Fatalf("日期数量: %d", len(days))
@@ -257,9 +255,7 @@ func TestMemberAnalysisGroupsAndResources(t *testing.T) {
 	for _, key := range []string{"skills", "experts", "connectors", "rules"} {
 		number(t, resources, key, 2)
 	}
-	if resources["knowledge_bases"] != nil {
-		t.Fatal(resources)
-	}
+	number(t, resources, "knowledge_bases", 0)
 	member := out["member"].(map[string]any)
 	if member["avatar_url"] != "https://example.test/custom.png" {
 		t.Fatal(member)
@@ -268,6 +264,34 @@ func TestMemberAnalysisGroupsAndResources(t *testing.T) {
 	if len(groups) != 1 || groups[0].(map[string]any)["name"] != "active" {
 		t.Fatal(groups)
 	}
+}
+
+func TestMemberAnalysisCreatedKnowledgeBases(t *testing.T) {
+	s, user, _ := fixture(t)
+	other, personal, shared, imported := resource.ID(), resource.ID(), resource.ID(), resource.ID()
+	exec(t, s, `INSERT INTO users(id,name,email) VALUES($1,'其他成员','kb-owner@example.test')`, other)
+	exec(t, s, `INSERT INTO knowledge_bases(id,name,ownership_type,owner_user_id,created_by_user_id,enabled,created_at) VALUES
+		(gen_random_uuid(),'历史系统库','system',$2,$1,false,$6),
+		($3,'个人库','user',$1,$1,true,now()),
+		($4,'仅授权','system',$2,$2,true,now()),
+		($5,'从资源包导入','system',$1,$1,true,now())`,
+		user, other, personal, shared, imported, s.now().AddDate(-2, 0, 0))
+	exec(t, s, `INSERT INTO resource_access_grants(resource_type,resource_id,user_id,access_level,granted_by_user_id)
+		VALUES('kb',$1,$2,'read_only',$3)`, shared, user, other)
+	upload := resource.ID()
+	exec(t, s, `INSERT INTO resource_import_uploads(id,actor_user_id,files,total_size) VALUES($1,$2,'[]',1)`, upload, user)
+	exec(t, s, `INSERT INTO resource_import_sections(upload_id,section,status,plan_digest,result)
+		VALUES($1,'knowledge','succeeded','digest',jsonb_build_object('result',jsonb_build_object('changes',
+			jsonb_build_array(jsonb_build_object('kb_id',$2::text),jsonb_build_object('kb_id',$3::text)))))`,
+		upload, resource.ID(), imported)
+	check := func(want float64) {
+		t.Helper()
+		out := request(t, s, memberAnalysisPath+user, 200)
+		number(t, out["created_resources"].(map[string]any), "knowledge_bases", want)
+	}
+	check(2)
+	exec(t, s, `DELETE FROM knowledge_bases WHERE id=$1`, personal)
+	check(1)
 }
 
 func TestMemberAnalysisCredits(t *testing.T) {

@@ -431,7 +431,15 @@ SELECT jsonb_build_object(
             WHERE e.user_id = m.id AND e.entry_type IN ('charge', 'refund') AND e.occurred_at >= b.summary_from AND e.occurred_at < b.now_at)),
     'created_resources', jsonb_build_object(
         'models', (SELECT count(*) FROM models WHERE owner_user_id = m.id AND deleted_at IS NULL),
-        'knowledge_bases', NULL,
+        'knowledge_bases', (SELECT count(*) FROM knowledge_bases kb
+            WHERE kb.created_by_user_id = m.id
+              -- Imported KBs record the importer as creator, but have no origin column.
+              AND NOT EXISTS (
+                  SELECT 1 FROM resource_import_sections s
+                  CROSS JOIN LATERAL jsonb_array_elements(s.result #> '{result,changes}') AS imported(item)
+                  WHERE s.section = 'knowledge' AND s.status = 'succeeded'
+                    AND imported.item ->> 'kb_id' = kb.id::text
+              )),
         'skills', (SELECT count(*) FROM skills WHERE owner_user_id = m.id AND origin = 'local' AND deleted_at IS NULL),
         'experts', (SELECT count(*) FROM experts WHERE created_by_user_id = m.id AND origin = 'local' AND deleted_at IS NULL),
         'connectors', (SELECT count(*) FROM connectors WHERE owner_user_id = m.id AND origin = 'local' AND deleted_at IS NULL),

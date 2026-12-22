@@ -107,7 +107,7 @@ const detail = (user) => ({
   },
   created_resources: {
     models: 3,
-    knowledge_bases: null,
+    knowledge_bases: 6,
     skills: 8,
     experts: 2,
     connectors: 4,
@@ -138,7 +138,7 @@ const emptyDetail = {
   },
   created_resources: {
     models: 0,
-    knowledge_bases: null,
+    knowledge_bases: 0,
     skills: 0,
     experts: 0,
     connectors: 0,
@@ -438,7 +438,7 @@ try {
     })
     for (const [label, value] of [
       ["大模型", "3"],
-      ["知识库", "—"],
+      ["知识库", "6"],
       ["技能", "8"],
       ["专家", "2"],
       ["连接器", "4"],
@@ -614,6 +614,13 @@ try {
     }
     await choose("许宁", "许宁")
     await root.getByText("xuning@example.com", { exact: true }).waitFor()
+    assert.equal(
+      await resources
+        .getByRole("group", { name: "知识库", exact: true })
+        .locator("p[title]")
+        .innerText(),
+      "0"
+    )
     assert.equal(
       await root
         .getByRole("group", { name: "会话数", exact: true })
