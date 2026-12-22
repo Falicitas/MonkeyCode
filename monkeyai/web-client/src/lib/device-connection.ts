@@ -188,6 +188,11 @@ type SessionListener = (
 export interface DeviceChannel {
   readonly followUpInputs?: ReturnType<typeof followUpInputs>
   quickChatCreation?: boolean
+  chatFork?: {
+    user: string; machine: string; server?: string
+    canReadFiles: boolean
+    tail(sessionId: string, signal: AbortSignal): Promise<unknown>
+  }
   quickChatAdd?: boolean
   scheduleSendNow?: boolean
   interactions: Pick<ReturnType<typeof createDeviceInteractions>,
@@ -667,6 +672,8 @@ export function connectWorkspaceDevice(
     }
     if (route === "session" && channel.historyFiles && typeof body.target.serverId === "string")
       channel.historyFiles.serverId = body.target.serverId
+    if (route === "session" && channel.chatFork && typeof body.target.serverId === "string")
+      channel.chatFork.server = body.target.serverId
     return body.result
   }
   // 同一连接只合并进行中的配置读取。通知到达后，后续读取不能接到变更前的请求上。
@@ -1192,6 +1199,15 @@ export function connectWorkspaceDevice(
             if (isRecord(queries) && queries.version === 1 && typeof queries.maxPageSize === "number" &&
               Number.isSafeInteger(queries.maxPageSize) && queries.maxPageSize > 0)
               channel.sessionPageLimit = Math.min(30, queries.maxPageSize)
+            if (channel.canWrite && isRecord(meta) && isRecord(meta.operations) && meta.operations.version === 1 &&
+                Array.isArray(meta.operations.methods) && meta.operations.methods.includes("session/new")) {
+              channel.chatFork = {
+                user, machine, canReadFiles: grant.canReadFiles === true,
+                tail: (sessionId, caller) => readSession("_monkeyai/session/messages", {
+                  sessionId, limit: 1, _meta: { reading: "page" },
+                }, caller),
+              }
+            }
             if (configHTTP && isRecord(meta) && isRecord(meta.sessionReads) && meta.sessionReads.version === 1 && meta.sessionReads.state === 1) {
               channel.defaultViews = {
                 connect: defaultWriter(signal, open, rpc, reply, disconnectPeer),

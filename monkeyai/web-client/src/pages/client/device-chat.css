@@ -796,6 +796,13 @@
   background: var(--muted);
   color: var(--foreground);
 }
+@media (pointer: coarse) {
+  .dc-message[data-role="assistant"] .dc-footer-actions .dc-copy {
+    width: 36px;
+    height: 36px;
+    opacity: 1;
+  }
+}
 @media (hover: hover) {
   .dc-copy {
     opacity: 0;

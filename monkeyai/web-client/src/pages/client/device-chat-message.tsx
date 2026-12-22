@@ -55,6 +55,7 @@ import { creationTiming } from "@/lib/device-schedules"
 import { scheduleCreationCalls, scheduleCreationReceipt } from "@/lib/schedule-chat"
 import { scheduleToolAction, scheduleToolIdentity, type ScheduleSubjects } from "@/lib/schedule-tool-trace"
 import { ChevronRight, CircleAlert } from "lucide-react"
+import { forkable } from "@/lib/device-chat-fork"
 import { ChatDeliveries, ChatFileCard, type ChatFileActions } from "./device-chat-files"
 import { GoalMessageLabel } from "./device-goal"
 import "./device-chat.css"
@@ -74,6 +75,7 @@ import {
   BookOpen01Icon,
   Tick02Icon,
   QuoteIcon,
+  GitForkIcon,
   Edit02Icon,
   Comment01Icon,
 } from "@hugeicons/core-free-icons"
@@ -842,6 +844,7 @@ export function ChatMessage({
   onReuse,
   onResend,
   onQuote,
+  onFork,
   onViewSchedule,
 }: {
   message: Message
@@ -856,6 +859,7 @@ export function ChatMessage({
   onReuse?: (text: string) => void
   onResend?: (message: Message) => void
   onQuote?: (quote: MessageQuote) => void
+  onFork?: (answer: string) => void
   onViewSchedule?: ViewSchedule
 }) {
   // 用户正在读详情时，回复结束也不把这段记录移进新的折叠容器。
@@ -1052,6 +1056,9 @@ export function ChatMessage({
                   icon={Comment01Icon}
                   unavailable="请在客户端提交反馈"
                 />
+              )}
+              {onFork && !!forkable(m, continued) && (
+                <FooterAction label="从此处分叉对话" icon={GitForkIcon} onClick={() => onFork(m.id)} />
               )}
             </span>
           )}

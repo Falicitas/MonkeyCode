@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import test from "node:test"
 import { connectWorkspaceDevice, maintainDeviceConnection } from "../src/lib/device-connection.ts"
+import { chatFork, forkMenuState } from "../src/lib/device-chat-fork.ts"
 import { deviceSkillLibrary } from "../src/lib/device-skill-library.ts"
 import { deviceConfigStore, loadDeviceModels } from "../src/lib/device-config-store.ts"
 import { changeConnectorDefault, presentation, readConnectorDefaults } from "../src/lib/workspace-connectors.ts"
@@ -886,6 +887,42 @@ test("未明确支持固定时区的设备仍使用原始队列请求", async t 
   assert.deepEqual(packets.map(p => p._meta), [{ operationId: id }, undefined])
 })
 
+test("聊天分支不依赖定时或资源权限，按需读末条历史并在同一 ACP 连接上创建", async t => {
+  const grant = { canControlSessions: true, canReadFiles: true }
+  const support = { version: 1, methods: ["session/new"] }
+  const { channel, machine, sockets: [socket] } = await connectedDevice(t, [200], 900, false, false, false, { grant }, support)
+  const calls = [], opened = []
+  fetch.mock.mockImplementation(async (url, init) => {
+    calls.push([url, JSON.parse(init.body)])
+    return Response.json({ target: { userId: "alice", machineId: machine, serverId: "host" }, result: {
+      session: { id: "other" }, newerCursor: null, messages: [{ id: "a", role: "assistant", endedAt: 123 }] } })
+  })
+  socket.send = raw => {
+    const { id, method, params } = JSON.parse(raw)
+    calls.push([method, params])
+    const result = method === "session/new" ? { sessionId: "branch", _meta: { createdAt: "2026-12-22" } } : { forkWorktree: true }
+    socket.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", id, result }) })
+  }
+  const fork = chatFork(channel, "other")
+  const row = { id: "other", status: "idle", updatedAt: "now", cwd: "/repo", isDefaultWorkspace: false }
+  assert.equal(forkMenuState(channel, row).canWorktree, true)
+  assert.deepEqual(calls, [])
+  await fork.run(undefined, "worktree", false, id => !!opened.push(id), row)
+  assert.deepEqual(opened, ["branch"])
+  assert.deepEqual(calls, [
+    ["/api/v1/endpoints/" + machine + "/proxy/read/session", { method: "_monkeyai/session/messages",
+      params: { sessionId: "other", limit: 1, _meta: { reading: "page" } } }],
+    ["_monkeyai/session/workspace", { sessionId: "other", checkForkWorktree: true }],
+    ["session/new", { cwd: "", mcpServers: [], _meta: { operationId: calls[2][1]._meta.operationId,
+      chatFork: { source: "other", answer: "a", destination: "worktree" } } }],
+  ])
+})
+
+test("只读设备不提供创建聊天分支", async t => {
+  const { channel } = await connectedDevice(t, [200], 900, false, false, false, { grant: {} }, { version: 1, methods: ["session/new"] })
+  assert.equal(channel.chatFork, undefined)
+})
+
 test("结果快捷新建需要握手同时声明建聊和入队操作回执", async t => {
   const support = { version: 1, methods: ["session/new", "_monkeyai/session/queue"], queueActions: ["add"] }
   const { channel } = await connectedDevice(t, [200], 900, false, { runFollowUp: true }, false, undefined, support)
@@ -899,6 +936,7 @@ test("运行中普通回复只要求入队回执，不借用新建或运行追�
   const { channel } = await connectedDevice(t, [200], 900, false, true, false, undefined, support)
   assert.equal(channel.quickChatAdd, true)
   assert.equal(channel.quickChatCreation, false)
+  assert.equal(channel.chatFork, undefined)
   assert.equal(channel.schedules.options.runFollowUp, false)
 })
 

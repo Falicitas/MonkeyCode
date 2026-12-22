@@ -33,6 +33,7 @@ import {
 import { modelState, type Selection } from "./device-models.ts"
 import { readTurn, type Turn } from "./device-turn.ts"
 import { readGoal, type GoalReceipt, type SessionGoal } from "./device-goal.ts"
+import type { ForkResult } from "./device-chat-fork.ts"
 import { planSteps, taskSnapshot, type ComposerTasks } from "./device-composer-state.ts"
 
 export type Project = {
@@ -112,6 +113,7 @@ export type Message = {
   at?: number
   startedAt?: number
   endedAt?: number
+  forkBlocked?: boolean
 }
 export function hasReplyContent(message: Message) {
   return message.parts.some(p => p.type !== "error" && p.type !== "compaction" && p.type !== "history_notice")
@@ -340,9 +342,18 @@ export async function directory(ch: DeviceChannel, signal?: AbortSignal) {
   if (new Set(projects.map(project => project.id)).size !== projects.length)
     throw new Error("设备返回的项目编号重复。")
   const rows = await sessionDirectory(ch, first, signal)
-  const sessions: Session[] = rows.flatMap((x) => {
+  return { projects, sessions: directorySessions(rows) }
+}
+
+function directorySessions(rows: Record<string, unknown>[]): Session[] {
+  return rows.flatMap((x) => {
     const meta = record(x._meta) ? x._meta : {}
-    const title = str(x.title) || (meta.isDefaultWorkspace !== true && str(x.cwd).split(/[\\/]/).filter(Boolean).at(-1))
+    // 分支复用已有目录时，运行时不会再次创建默认工作区，也可能不再带默认标记。
+    const parts = str(x.cwd).split(/[\\/]/).filter(Boolean)
+    const folder = parts.at(-1)
+    const isDefaultWorkspace = meta.isDefaultWorkspace === true || (!meta.projectId && parts.at(-2) === "workspaces" &&
+      /^chat-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(folder ?? ""))
+    const title = str(x.title) || (!isDefaultWorkspace && folder)
     return meta.parent
       ? []
       : [
@@ -359,7 +370,7 @@ export async function directory(ch: DeviceChannel, signal?: AbortSignal) {
             ...(str(meta.schedulePlanId).trim() && str(meta.scheduleRunId).trim() && {
               schedulePlanId: str(meta.schedulePlanId), scheduleRunId: str(meta.scheduleRunId),
             }),
-            isDefaultWorkspace: meta.isDefaultWorkspace === true,
+            isDefaultWorkspace,
             status: str(meta.status),
             readAt: str(meta.readAt),
             agentsRunning: typeof meta.agentsRunning === "boolean" ? meta.agentsRunning : undefined,
@@ -382,7 +393,19 @@ export async function directory(ch: DeviceChannel, signal?: AbortSignal) {
           },
         ]
   })
-  return { projects, sessions }
+}
+
+// 与客户端一致，创建回执只补缺项；已到达的列表通知和原聊天都不被覆盖。
+export function ensureForkSession(sessions: Session[], id: string, { source, mode, meta }: ForkResult): Session[] {
+  if (sessions.some(s => s.id === id)) return sessions
+  const original = mode === "shared" ? sessions.find(s => s.id === source) : undefined
+  const created = directorySessions([{
+    sessionId: id, title: meta.title, cwd: meta.cwd ?? original?.cwd,
+    updatedAt: meta.updatedAt ?? meta.createdAt ?? new Date().toISOString(),
+    _meta: { status: "idle", projectId: meta.projectId ?? original?.projectId,
+      expertId: meta.expertId, isDefaultWorkspace: meta.isDefaultWorkspace ?? original?.isDefaultWorkspace },
+  }])
+  return [...created, ...sessions]
 }
 export type OpeningLine = Pick<Message, "role" | "text">
 
@@ -589,6 +612,7 @@ function projectMessage(id: string, m: unknown, tools: Record<string, unknown>, 
     at: timestamp(m.at),
     startedAt: timestamp(m.startedAt),
     endedAt: timestamp(m.endedAt),
+    ...(m.forkBlocked === true && { forkBlocked: true }),
   }
 }
 
@@ -654,7 +678,7 @@ export async function readJoinedHistory(
   }
 }
 export type HistoryWindow = Pick<HistoryPage, "messages" | "older" | "styleGateId" | "styleTools">
-type TranscriptPreview = { messages: Message[]; replyHeight?: number }
+type TranscriptPreview = { messages: Message[]; replyHeight?: number; updatedAt?: string }
 
 // 交互可以和历史并行读取，但只有当前连接的历史能带上可操作的会话尾部。
 // 缓存和本地消息可以先显示；等待期间仍须阻止重复发送。
@@ -702,11 +726,11 @@ export function recentTranscripts() {
       const page = pages.get(session)
       if (page && height > 0) page.replyHeight = height
     },
-    remember(session: string, messages: Message[]) {
+    remember(session: string, messages: Message[], updatedAt?: string) {
       const replyHeight = pages.get(session)?.replyHeight
       pages.delete(session)
       if (!messages.length) return
-      pages.set(session, { messages: messages.slice(-30), replyHeight })
+      pages.set(session, { messages: messages.slice(-30), replyHeight, updatedAt })
       if (pages.size > 7) pages.delete(pages.keys().next().value!)
     },
   }
@@ -837,7 +861,8 @@ export function transcriptFeed() {
       if (Array.isArray(params.messageTimings)) for (const item of params.messageTimings) {
         if (!record(item)) continue
         const endedAt = timestamp(item.endedAt)
-        if (endedAt !== undefined) accept({ type: "timing", id: str(item.id), seq, startedAt: timestamp(item.startedAt), endedAt })
+        if (endedAt !== undefined) accept({ type: "timing", id: str(item.id), seq, startedAt: timestamp(item.startedAt), endedAt,
+          ...(item.forkBlocked === true && { forkBlocked: true }) })
       }
     },
     update(params: Record<string, unknown>, apply: (c: Chunk) => void) {
@@ -902,11 +927,12 @@ export function transcriptChunk(params: Record<string, unknown>) {
 }
 type MessageMetadata =
   | { type: "origin"; id: string; seq: number; state: SteerState }
-  | { type: "timing"; id: string; seq: number; startedAt?: number; endedAt: number }
+  | { type: "timing"; id: string; seq: number; startedAt?: number; endedAt: number; forkBlocked?: boolean }
 type TranscriptEvent = NonNullable<ReturnType<typeof transcriptChunk>> | { type: "message"; seq: number; message: Message } | MessageMetadata
 function withMetadata(m: Message, patch: MessageMetadata): Message {
   if (patch.type === "origin") return m.steer ? { ...m, steer: { ...m.steer, state: patch.state } } : m
-  return m.role === "assistant" ? { ...m, startedAt: patch.startedAt ?? m.startedAt, endedAt: patch.endedAt } : m
+  return m.role === "assistant" ? { ...m, startedAt: patch.startedAt ?? m.startedAt, endedAt: patch.endedAt,
+    ...(patch.forkBlocked && { forkBlocked: true }) } : m
 }
 /** 通知携带足够数据时直接更新；返回 true 才允许调度 HTTP 历史读取。 */
 export function dispatchHistoryNotice(method: string, params: Record<string, unknown>, session: string, feed: ReturnType<typeof transcriptFeed>,

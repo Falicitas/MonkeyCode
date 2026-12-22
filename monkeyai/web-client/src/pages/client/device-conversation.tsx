@@ -115,6 +115,7 @@ export function DeviceConversation({
   onResend,
   compacting,
   onQuote,
+  onFork,
   transcript: timeline,
   renderComposer,
 }: {
@@ -154,6 +155,7 @@ export function DeviceConversation({
   onResend?: (message: Message) => void
   compacting?: boolean
   onQuote?: (quote: MessageQuote) => void
+  onFork?: (answer: string) => void
   onRead: (channel: DeviceChannel, session: string, updatedAt: string) => void
   transcript: RefObject<HTMLDivElement | null>
   renderComposer: (context: ComposerTranscript) => ReactNode
@@ -271,8 +273,8 @@ export function DeviceConversation({
     (status === "idle" || status === "error") && <span ref={setModelActionHost} className="inline-flex shrink-0 empty:hidden" />
   const visibleMessages = located.view?.messages ?? messages
   useLayoutEffect(() => {
-    if (live) transcripts.remember(session, received)
-  }, [live, transcripts, session, received])
+    if (live) transcripts.remember(session, received, updatedAt)
+  }, [live, transcripts, session, received, updatedAt])
   useLayoutEffect(() => {
     const el = reply.current
     if (!el || !live || !queueRead || error) return
@@ -698,6 +700,7 @@ export function DeviceConversation({
                   onReuse={live && !syncing ? onReuse : undefined}
                   onResend={live && !error && !awaiting && queue && !queue.submitting && !queue.needsReview && !queue.editLocked ? onResend : undefined}
                   onQuote={live && !syncing ? onQuote : undefined}
+                  onFork={live ? onFork : undefined}
                   active={m.role === "assistant" && m.endedAt === undefined && status === "running" && m === messages.at(-1)}
                   continued={!!rows[i + 1]?.message.steer}
                   live={live}

@@ -41,6 +41,7 @@ import {
   readHistory,
   recentTranscripts,
   directory,
+  ensureForkSession,
   refreshedRead,
   queueOnlyNotice,
   sendMessage,
@@ -116,6 +117,8 @@ import {
 import { useBranding } from "@/hooks/use-branding"
 import "./device-workspace.css"
 import { DeviceSkillContext } from "./device-skill-context"
+import { ForkDialog, ForkMenu } from "./device-chat-fork"
+import { forkable, type ForkResult, type ForkRow } from "@/lib/device-chat-fork"
 
 const starting: ConnectionStatus = {
   phase: "connecting",
@@ -340,6 +343,8 @@ export function DeviceConnectionPage({
     if (ch.canWrite) void ch.request("_monkeyai/session/flags", { sessionId: id, read: true }).catch(() => {})
   }, [notices])
   const [revision, refresh] = useState(0)
+  const [forkPoint, setForkPoint] = useState<{ source: string; answer?: string }>()
+  useLayoutEffect(() => setForkPoint(undefined), [channel, route])
   const [listResult, setListResult] = useState<{ channel: DeviceChannel; revision: number; error: string }>()
   const listError = listResult?.channel === channel ? listResult?.error ?? "" : ""
   // 侧栏可保留上一次列表；任务的新项目选择和文件引用要等本次刷新确认。
@@ -1541,9 +1546,23 @@ export function DeviceConnectionPage({
       return !!rows?.some(row => row.id === id)
     },
   } : undefined, [channel, listedChannel, route])
+  function forkRow(row: SidebarIndex["sessions"][number]): ForkRow {
+    const recent = transcripts.get(row.id)
+    const updatedAt = notices.turns.get(row).updatedAt
+    return {
+      id: row.id, cwd: row.cwd, isDefaultWorkspace: row.isDefaultWorkspace, status: row.status, updatedAt,
+      missing: index?.projects.some(p => p.id === row.projectId && p.cwd === row.cwd && p.missing),
+      lastAnswer: updatedAt && recent?.updatedAt === updatedAt ? forkable(recent.messages.at(-1)) : undefined,
+    }
+  }
+  const menuSource = forkPoint && !forkPoint.answer ? sidebar.sessions.find(s => s.id === forkPoint.source) : undefined
   const nav = (
     <DeviceNavigation
       searchScope={searchScope}
+      forkMenu={channel?.chatFork ? (row, disabled) => (
+        <ForkMenu key={row.id} source={row.id} session={forkRow(row)} channel={channel} disabled={disabled || !searchScope} enter={enterFork}
+          showDialog={drawer ? () => { setMenu(false); setForkPoint({ source: row.id }) } : undefined} />
+      ) : undefined}
       deleteReady={!!searchScope && !workspaceLoading && !listError && !channel?.connectionSignal?.aborted}
       remoteConnection={
         <SidebarRemoteConnection
@@ -1600,6 +1619,18 @@ export function DeviceConnectionPage({
     setUnacknowledged(false)
     setStatus(starting)
     retry(n => n + 1)
+  }
+  function enterFork(id: string, result: ForkResult) {
+    if (!channel || current.current !== channel || channel.connectionSignal?.aborted ||
+        activePage.current.route !== route || channel.interactions.deleted(id)) return false
+    setForkPoint(undefined)
+    setIndex(previous => ({
+      projects: previous?.projects ?? [],
+      sessions: ensureForkSession(previous?.sessions ?? [], id, result),
+    }))
+    refresh(n => n + 1)
+    select(id)
+    return true
   }
   function closeReceipt() {
     setReceipt(undefined)
@@ -1819,6 +1850,9 @@ export function DeviceConnectionPage({
   return (
     <Provider store={deviceConfigStore(channel)}>
     <DeviceSkillContext.Provider value={channel}><main ref={trackChatViewport} className="dw-shell" data-files-open={filesOpen || canvasOpen || undefined}>
+      {channel && forkPoint && (forkPoint.answer || menuSource) && <ForkDialog channel={channel} {...forkPoint}
+        session={menuSource && forkRow(menuSource)} disabled={sending || menuBusy}
+        close={() => setForkPoint(undefined)} enter={enterFork} />}
       {projectDialog && channel === projectDialog.channel && key === projectDialog.key && (
         <DeviceProjectDialog
           device={name}
@@ -1981,6 +2015,8 @@ export function DeviceConnectionPage({
                 emptyHtml={picks.filter(p => p.nodeType === "html" && p.empty).map(p => p.id)}
                 onStylePrompt={onStylePrompt}
                 onStyleSaved={sessionDesign.refresh}
+                onFork={channel?.chatFork && session
+                  ? answer => setForkPoint({ source: session, answer }) : undefined}
                 canvasId={canvasId}
                 onCanvasActivity={onCanvasActivity}
                 jump={jump ?? (channel?.schedules && query.has("run") ? { key: route } : undefined)}

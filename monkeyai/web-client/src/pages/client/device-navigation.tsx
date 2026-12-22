@@ -126,6 +126,7 @@ export function DeviceNavigation({
   error,
   notice,
   onSelect,
+  forkMenu,
   onRefresh,
 }: {
   remoteConnection: ReactNode
@@ -158,6 +159,7 @@ export function DeviceNavigation({
   error: string
   notice: string
   onSelect: (id: string, project?: string) => void
+  forkMenu?: (row: Session, disabled: boolean) => ReactNode
   onRefresh: () => void
 }) {
   const { branding, workspaceLabel } = useBranding()
@@ -424,6 +426,7 @@ export function DeviceNavigation({
               onClick={() => prompt({ ...target, kind: "browse" })}
             />
             <DropdownMenuSeparator />
+            {menu && forkMenu?.(s, blocked)}
             {!s.archivedAt && (
               <Entry
                 icon={s.pinned ? PinOffIcon : PinIcon}
