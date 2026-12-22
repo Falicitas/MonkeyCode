@@ -6,6 +6,15 @@ OpenAPI 源文件按调用方分为 `admin.yaml` 和 `agent.yaml`。管理后台
 
 每个接口必须声明请求体、成功与错误响应、响应 JSON Schema，并为字段补充类型、约束和说明；不能只记录状态码和响应描述。契约字段以实际 HTTP DTO 为准，密钥等不返回的敏感字段需要明确说明。
 
+## 管理后台 API 自动化
+
+通过 `GET /api/admin/v1/openapi/admin.yaml` 下载当前服务编译时嵌入的 OpenAPI 3.1 文档。使用管理后台登录会话或 `X-MK-API-TOKEN` 请求头，后者直接传原始密钥，不加 Bearer。文档包含所需的全部 Schema，不按角色或已安装的可选模块裁剪。账号权限和部署功能仍由服务端检查。修改文档后须重新构建并部署服务端。
+
+- **成员启停**：全局管理员先用 `GET /api/admin/v1/users/{userID}` 读取资料，再向同一路径发送 PATCH。必须同时提供 `name`、`role`、`status`，只切换状态时保留原姓名和角色。停用传 `disabled`，启用传 `active`。不能停用自己或移除自己的管理员角色。
+- **企业目录**：先用 `GET /api/admin/v1/ldap` 读取当前版本。绑定前调用 `POST /api/admin/v1/ldap/lookup` 核对目录和本地身份，向 `POST /api/admin/v1/ldap/bind` 提交相同的 revision、login、email，并将响应中的 `member_id`、`entry.subject` 分别传为 `memberID`、`subject`。绑定会清除本地密码并撤销旧登录授权。
+- **视频模型**：先按供应商和上游型号查询 `GET /api/admin/v1/models/video-capabilities`。保存时提交 `video_config` 和 `video_pricing`；默认值按已选模式配置，费率覆盖所有开放分辨率。通用模型探测接口只接受系统文本模型。
+- **资源更新**：需要 `If-Match` 时，从资源详情的响应头取最新 `ETag` 并保留双引号；不要使用图标或技能包文件的缓存标识。遇到 412 时重新读取并核对变更。
+
 ## 手机扫码配对
 
 手机首次登录可用扫码配对替代浏览器授权：桌面端使用带 `device:manage` 的 Bearer 调用 `POST /oauth/pairing`，生成 60 秒有效的二维码；手机调用 `POST /oauth/pairing/{pairingID}/join` 换取八位配对码，用户在桌面端输入后调用 `POST /oauth/pairing/{pairingID}/approve` 批准，手机再以 `grant_type=urn:monkeyai:params:oauth:grant-type:pairing_code`、`client_id=monkeyai-mobile`、`device_code` 和原始 `code_verifier` 兑换账号级 token。桌面端可通过 `GET /oauth/pairing/{pairingID}` 查询状态并展示手机信息。
@@ -56,7 +65,7 @@ HTTP 入口按 W3C Trace Context 接续或创建 OTel server span。默认使用
 
 旧 `/api/admin/v1/statistics/tasks/overview` 已移除。模型页面只查询模型概览，会话页面只使用下面的完整概览接口。
 
-`GET /api/admin/v1/statistics/session-reporting/sessions/overview` 为“数据分析 → 会话”提供完整页面数据，仅管理员可读，不接收查询参数，响应为 `Cache-Control: private, no-store`。接口在 15 秒超时的只读 RepeatableRead 快照中，以同一服务端时间返回总量、90 天北京时间自然日趋势和滚动 24 小时统计，无需数据库迁移。
+`GET /api/admin/v1/statistics/session-reporting/sessions/overview` 为“数据分析 → 会话”提供完整页面数据。全局管理员可查看全量，分组主管仅可查看管辖组及下级组的成员数据。不接收查询参数，响应为 `Cache-Control: private, no-store`。接口在 15 秒超时的只读 RepeatableRead 快照中，以同一服务端时间返回总量、90 天北京时间自然日趋势和滚动 24 小时统计，无需数据库迁移。
 
 口径与会话历史、消息历史一致：只计已上报的有效根会话，排除子会话、占位、未上报、已删除、已清理和未来开始的会话；历史所属用户被停用或软删除不会丢弃会话记录。消息按 `session_turns.started_at` 计入左闭右开的窗口，模型调用不作为消息。耗时为各消息开始到结束的秒数；每会话消息数只计窗口内消息，并按有消息的会话等权计算。P10/P90 均取排序后第 `ceil(N * p)` 个值，无样本时平均值及百分位为 `null`。
 
@@ -182,7 +191,7 @@ Agent 模型列表包含 `ownership_type`（固定为 `system` / `user`）及 `u
 
 ## 操作审计
 
-`GET /api/admin/v1/audits` 仅管理员可访问，支持 `actor`、`ip`、`params`、`category`、`result`、`since`、`until`、`page` 和 `page_size`，返回 `{items, total, page, page_size}`。时间范围左闭右开，默认每页 20 条，最多 500 条。相同时间的记录按 ID 倒序稳定分页。
+`GET /api/admin/v1/audits` 支持 `actor`、`ip`、`params`、`category`、`result`、`since`、`until`、`page` 和 `page_size`，返回 `{items, total, page, page_size}`。全局管理员可读全量；分组主管仅能查看当前管辖组及下级组未删除成员作为操作者的记录，不返回请求参数、目标 ID 或错误详情，使用 params 搜索时返回空列表。时间范围左闭右开，默认每页 20 条，最多 500 条。相同时间的记录按 ID 倒序稳定分页。
 
 审计覆盖通过管理员鉴权的后台写请求，以及管理员密码登录和浏览器退出。OAuth 跳转及回调、Agent 日常请求和模型代理流量不在本次 HTTP 管理审计范围内；已有独立业务审计继续保留。未认证登录尝试的用户 ID 为空，认证成功后保存真实用户快照。
 

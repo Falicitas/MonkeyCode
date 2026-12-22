@@ -101,7 +101,7 @@ paths:
   /api/admin/v1/openapi/admin.yaml:
     get:
       summary: 下载当前服务版本的后台 OpenAPI 文档
-      description: 全局管理员和分组主管可使用后台登录会话下载，响应体为 admin.yaml 原文。
+      description: 全局管理员和分组主管可通过后台登录会话下载，也支持 X-MK-API-TOKEN（按创建者当前权限鉴权）。返回内含全部引用的 admin.yaml 原文，不按调用人权限裁剪。可选扩展接口以当前部署为准。
       responses:
         '200':
           description: 随当前服务版本发布的 YAML 文件
@@ -455,7 +455,29 @@ paths:
       summary: 匿名读取当前模式的下载页配置（不缓存）
       security: []
       responses:
-        '200': {description: 在线为官方链接；离线包内文件保留相对路径并指向 /client-dl/，外部链接不变，无发布时为空对象}
+        '200':
+          description: 在线为官方链接；离线包内文件保留相对路径并指向 /client-dl/，外部链接不变，无发布时为空对象。
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '500': {$ref: '#/components/responses/ResourceError500'}
+  /client-objects/{component}/{path}:
+    description: 桌面和移动端旧版下载路径，行为与 /client-dl/ 相同。其他对象存储路径不属于此接口。
+    parameters:
+      - {name: component, in: path, required: true, schema: {type: string, enum: [desktop, mobile]}}
+      - {name: path, in: path, required: true, schema: {type: string}, description: 组件内的文件相对路径，可包含多级目录。}
+    get:
+      summary: 通过兼容路径获取离线文件跳转地址
+      security: []
+      responses:
+        '307': {$ref: '#/components/responses/ClientDownloadRedirect'}
+        '404': {description: 未启用离线源、无活动版本或路径无效。}
+    head:
+      summary: 通过兼容路径获取离线文件跳转响应头
+      security: []
+      responses:
+        '307': {$ref: '#/components/responses/ClientDownloadRedirect'}
+        '404': {description: 无可用离线下载项。}
   /client-dl/{component}/{path}:
     parameters:
       - {name: component, in: path, required: true, schema: {type: string, enum: [desktop, mobile]}}
@@ -464,58 +486,159 @@ paths:
       summary: 按相对路径跳转到活动版本中的同名对象，不列目录，不缓存
       security: []
       responses:
-        '307': {description: Location 为实际下载地址}
+        '307': {$ref: '#/components/responses/ClientDownloadRedirect'}
         '404': {description: 未启用离线源、无活动版本或路径无效}
     head:
       summary: 取得与 GET 相同的下载跳转，不返回正文
       security: []
       responses:
-        '307': {description: Location 为实际下载地址}
+        '307': {$ref: '#/components/responses/ClientDownloadRedirect'}
         '404': {description: 无可用离线下载项}
   /api/admin/v1/client-distribution:
     get:
       summary: 读取模式、发布状态和系统存储类型，不返回 OSS 配置或凭据
-      description: 默认使用厂商在线源。发布客户端资源包后，管理员可切换到实例离线源；发布本身不改变更新模式。
+      description: 默认使用厂商在线源。发布仅切换活动版本，不自动切换更新模式。
       responses:
-        '200': {description: 操作成功}
+        '200':
+          description: 读取模式、发布状态和系统存储类型，不返回 OSS 配置或凭据成功。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientDistributionStatus'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
   /api/admin/v1/client-distribution/mode:
     patch:
-      summary: 仅修改客户端更新模式；提交 mode 与 revision
+      summary: 修改客户端更新模式
+      description: 切换到 offline 前必须已有活动版本。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, mode]
+              properties:
+                revision: {type: integer, format: int64}
+                mode: {type: string, enum: [online, offline]}
       responses:
-        '200': {description: 已保存}
-        '400': {description: 模式无效，或没有已发布的客户端资源包却请求离线模式}
-        '412': {description: 配置已变化}
+        '200': {$ref: '#/components/responses/DistributionSaved'}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '412': {$ref: '#/components/responses/ResourceError412'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
   /api/admin/v1/settings/object-storage:
     get:
-      summary: 读取全局对象存储 destination、has_secret、revision；不返回密钥
+      summary: 读取全局对象存储配置
+      description: 不返回密钥。
       responses:
-        '200': {description: 系统对象存储配置}
+        '200':
+          description: 读取全局对象存储配置成功。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ObjectStorageStatus'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
     put:
-      summary: 保存系统对象存储 destination、revision 及可选密钥 secret，不改变更新模式或活动版本
-      description: 第三方存储表单提交 kind=oss、endpoint（HTTPS 服务端点）、bucket、access_key 和首次使用的 secret；prefix 可选。兼容旧版完整桶地址。region 可省略，阿里云由端点识别，其余默认 us-east-1。可选 download_base 自动追加对象前缀；旧 download_root 表示最终根地址，两者不能同时设置。路径首尾及连续斜杠自动处理。变更目标须重新输入密钥。
+      summary: 保存系统对象存储配置
+      description: 不改变更新模式或活动版本。第三方 OSS 使用 HTTPS endpoint、bucket、access_key；首次使用或变更目标时传 secret。prefix、region 可选，兼容旧版完整桶地址。download_base 自动追加对象前缀，旧 download_root 表示最终根地址，不能同时设置。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ObjectStorageInput'}
       responses:
-        '200': {description: 操作成功}
+        '200': {$ref: '#/components/responses/DistributionSaved'}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '412': {$ref: '#/components/responses/ResourceError412'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
   /api/admin/v1/settings/object-storage/test:
     post:
-      summary: 测试当前存储的写入、匿名读取和分段下载
-      description: 后端直连 IP 的匿名下载检查不要求证书包含该 IP；仍验证证书链、有效期和服务端用途。Pro 后端对实例存储的同源直连下载另信任内置公开 CA，不影响第三方 OSS、域名匹配或终端的 TLS 策略。发布前也执行此检查。
+      summary: 测试已保存的对象存储
+      description: 无请求体。测试写入、匿名读取和分段下载。后端直连 IP 的匿名下载检查不要求证书包含该 IP；仍验证证书链、有效期和服务端用途。Pro 后端对实例存储的同源直连下载另信任内置公开 CA，不影响第三方 OSS、域名匹配或终端的 TLS 策略。发布前也执行此检查。
       responses:
-        '200': {description: 操作成功}
+        '200': {$ref: '#/components/responses/DistributionSaved'}
+        '400': {$ref: '#/components/responses/ResourceError400', description: 存储配置无效或实际读写、下载检查失败，具体原因见 error.code。}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
   /api/admin/v1/client-distribution/preview:
     post:
-      summary: 按 upload_id 预览版本、平台和 OEM，返回 package_sha256、revision
+      summary: 预览已上传的客户端资源包
+      description: 使用客户端资源包上传 ID；保存响应中的 package_sha256 和 revision 用于确认发布。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_id]
+              properties:
+                upload_id: {type: string, format: uuid}
       responses:
-        '200': {description: 操作成功}
+        '200':
+          description: 预览已上传的客户端资源包成功。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientDistributionPackage'}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
   /api/admin/v1/client-distribution/publish:
     post:
-      summary: 按 upload_id、package_sha256 和 revision 原子发布资源包
+      summary: 原子发布客户端资源包
+      description: 使用预览时的上传 ID、摘要和配置版本；发布后重新获取状态。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_id, package_sha256, revision]
+              properties:
+                upload_id: {type: string, format: uuid}
+                package_sha256: {type: string, minLength: 1}
+                revision: {type: integer, format: int64}
       responses:
-        '200': {description: 操作成功}
+        '200':
+          description: 原子发布客户端资源包成功。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientDistributionPackage'
+                required: [active]
+        '400': {$ref: '#/components/responses/ResourceError400', description: 资源包、摘要或存储校验失败。}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '404': {$ref: '#/components/responses/ResourceError404'}
+        '412': {$ref: '#/components/responses/ResourceError412'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
   /api/admin/v1/client-distribution/rollback:
     post:
-      summary: 按 revision 切回上一发布版本
+      summary: 切回上一发布版本
+      description: 提交读取状态时返回的 revision。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision]
+              properties:
+                revision: {type: integer, format: int64}
       responses:
-        '200': {description: 操作成功}
+        '200': {$ref: '#/components/responses/DistributionSaved'}
+        '400': {$ref: '#/components/responses/ResourceError400'}
+        '401': {$ref: '#/components/responses/ResourceError401'}
+        '403': {$ref: '#/components/responses/ResourceError403'}
+        '412': {$ref: '#/components/responses/ResourceError412'}
+        '500': {$ref: '#/components/responses/ResourceError500'}
   /api/admin/v1/resource-import-uploads:
     post:
       summary: 创建资源包上传会话
@@ -829,6 +952,141 @@ paths:
           $ref: '#/components/responses/ResourceError500'
         '502':
           $ref: '#/components/responses/ResourceError502'
+  /api/auth/v1/clients:
+    get:
+      summary: 查询注册的 OAuth 客户端
+      description: 公开的客户端描述和回调地址，不是终端设备清单。启用设备功能时包含 Runtime。
+      security: []
+      responses:
+        '200':
+          description: 客户端列表。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserClients'}
+  /api/auth/v1/providers:
+    get:
+      summary: 查询可用第三方登录连接
+      security: []
+      responses:
+        '200':
+          description: 仅返回连接标识、提供方和展示名称。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LoginProviders'}
+        '503':
+          description: 认证配置不可用（settings_unavailable）。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /api/auth/v1/ldap/login:
+    post:
+      summary: 通过 LDAP 登录浏览器会话
+      description: 首次登录是否注册或按唯一邮箱绑定取决于目录配置。请求体最多 8192 字节，成功时设置 HttpOnly 会话 Cookie。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DirectoryLoginInput'}
+      responses:
+        '200': {$ref: '#/components/responses/DirectoryLoginSuccess'}
+        '400': {$ref: '#/components/responses/BadRequest', description: 请求格式或字段长度无效（invalid_request）。}
+        '401': {$ref: '#/components/responses/Unauthorized', description: 凭据无效或账户不符合入口要求（invalid_credentials）。}
+        '403': {$ref: '#/components/responses/Forbidden', description: 目录登录不可用（method_disabled）。}
+        '429': {$ref: '#/components/responses/DirectoryLoginLimited'}
+        '500': {$ref: '#/components/responses/LoginStateFailed'}
+  /api/auth/v1/admin/ldap/login:
+    post:
+      summary: 通过 LDAP 登录管理后台
+      description: 仅限已绑定且启用的全局管理员，不自动注册或绑定。请求体最多 8192 字节，成功时设置 HttpOnly 会话 Cookie。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DirectoryLoginInput'}
+      responses:
+        '200': {$ref: '#/components/responses/DirectoryLoginSuccess'}
+        '400': {$ref: '#/components/responses/BadRequest', description: 请求格式或字段长度无效（invalid_request）。}
+        '401': {$ref: '#/components/responses/Unauthorized', description: 凭据无效或账户不符合入口要求（invalid_credentials）。}
+        '403': {$ref: '#/components/responses/Forbidden', description: 目录登录不可用（method_disabled）。}
+        '429': {$ref: '#/components/responses/DirectoryLoginLimited'}
+        '500': {$ref: '#/components/responses/LoginStateFailed'}
+  /api/auth/v1/session:
+    get:
+      summary: 查询当前浏览器会话
+      description: 只读取登录 Cookie，不使用管理 API Token。未登录或会话无效也返回 200，此时 authenticated 为 false，user 为 null。
+      security: [{BrowserSession: []}, {}]
+      responses:
+        '200':
+          description: 当前会话及用户的 Web 角色。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrowserSessionStatus'}
+        '500': {$ref: '#/components/responses/LoginStateFailed'}
+  /api/auth/v1/logout:
+    post:
+      summary: 退出当前浏览器会话
+      description: 尝试撤销当前会话并清除 Cookie，未登录也返回 204。不撤销管理 API Token。
+      security: [{BrowserSession: []}, {}]
+      responses:
+        '204':
+          description: 清除会话 Cookie，无响应正文。
+          headers:
+            Set-Cookie: {schema: {type: string}, description: 使 monkeyai_session 过期。}
+  /api/auth/v1/oauth/{connectionID}/start:
+    get:
+      summary: 发起客户端或设备的第三方登录
+      description: 浏览器导航入口。使用 providers 返回的连接 ID，服务端生成一次性登录状态并重定向到登录提供方。
+      security: []
+      parameters:
+        - {$ref: '#/components/parameters/LoginConnectionID'}
+        - {in: query, name: request_id, required: true, schema: {type: string, minLength: 1}, description: 尚未过期或完成的授权请求 ID。}
+        - {in: query, name: purpose, schema: {type: string, enum: [device]}, description: 设备授权时传 device，普通客户端授权省略。}
+      responses:
+        '302': {$ref: '#/components/responses/LoginRedirect'}
+        '400': {$ref: '#/components/responses/BadRequest', description: 缺少授权请求或已失效（request_required、request_unavailable）。}
+        '404': {$ref: '#/components/responses/NotFound', description: 登录连接不存在（provider_not_found）。}
+        '500': {$ref: '#/components/responses/LoginStateFailed'}
+        '502': {$ref: '#/components/responses/LoginProviderUnavailable'}
+  /api/auth/v1/oauth/{connectionID}/web-start:
+    get:
+      summary: 发起 Web 工作台第三方登录
+      description: 浏览器导航入口。使用 providers 返回的连接 ID，服务端生成一次性登录状态并重定向到登录提供方。
+      security: []
+      parameters:
+        - {$ref: '#/components/parameters/LoginConnectionID'}
+      responses:
+        '302': {$ref: '#/components/responses/LoginRedirect'}
+        '404': {$ref: '#/components/responses/NotFound', description: 登录连接不存在（provider_not_found）。}
+        '500': {$ref: '#/components/responses/LoginStateFailed'}
+        '502': {$ref: '#/components/responses/LoginProviderUnavailable'}
+  /api/auth/v1/oauth/{connectionID}/admin-start:
+    get:
+      summary: 发起管理后台第三方登录
+      description: 浏览器导航入口。使用 providers 返回的连接 ID，服务端生成一次性登录状态并重定向到登录提供方。
+      security: []
+      parameters:
+        - {$ref: '#/components/parameters/LoginConnectionID'}
+      responses:
+        '302': {$ref: '#/components/responses/LoginRedirect'}
+        '404': {$ref: '#/components/responses/NotFound', description: 登录连接不存在（provider_not_found）。}
+        '500': {$ref: '#/components/responses/LoginStateFailed'}
+        '502': {$ref: '#/components/responses/LoginProviderUnavailable'}
+  /api/auth/v1/oauth/callback:
+    get:
+      summary: 处理第三方登录提供方的回调
+      description: 仅用于浏览器登录回调，成功和失败均以重定向返回。授权失败或缺少 code 时不会建立会话；不能将 302 本身视为登录成功。
+      security: []
+      parameters:
+        - {in: query, name: state, required: true, schema: {type: string}, description: 发起登录时由服务端生成的一次性状态。}
+        - {in: query, name: code, schema: {type: string}, description: 提供方成功授权时返回的授权码。}
+      responses:
+        '302':
+          description: 根据登录来源返回登录页、客户端授权页或设备授权页。失败时跳转地址带 error 或 oauth_error。
+          headers:
+            Location: {schema: {type: string, format: uri-reference}}
+            Set-Cookie: {schema: {type: string}, description: 仅成功时设置 monkeyai_session。}
   /api/auth/v1/methods:
     get:
       summary: 读取公开登录方式开关
@@ -1319,7 +1577,103 @@ paths:
           description: 未登录
         "403":
           description: 非管理员
+  /api/admin/v1/settings/email:
+    get:
+      summary: 读取邮件设置
+      description: 返回保存的设置记录，不返回 SMTP 密码。未保存时返回 404。
+      responses:
+        '200': {$ref: '#/components/responses/MailSettingResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound', description: 设置不存在（setting_error）。}
+        '500': {$ref: '#/components/responses/SettingFailure'}
+    put:
+      summary: 保存邮件设置
+      description: 替换 SMTP 设置，空密码沿用原值。发送测试邮件请使用 POST /api/admin/v1/settings/email/test。请求体上限 2 MiB。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [schema_version, value]
+              properties:
+                schema_version: {type: integer, minimum: 1, example: 1}
+                value: {$ref: '#/components/schemas/MailSettingValue'}
+      responses:
+        '200': {$ref: '#/components/responses/MailSettingResponse'}
+        '400': {$ref: '#/components/responses/BadRequest', description: 请求或配置无效（setting_error）。}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/SettingFailure'}
+  /api/admin/v1/settings/session_reporting:
+    get:
+      summary: 读取会话上报设置
+      description: 返回保存的设置记录，不返回密钥。未保存时返回 404。
+      responses:
+        '200': {$ref: '#/components/responses/ReportingSettingResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound', description: 设置不存在（setting_error）。}
+        '500': {$ref: '#/components/responses/SettingFailure'}
+    put:
+      summary: 保存会话上报设置
+      description: 同时提交 enabled 和 level；关闭上报不删除历史数据。请求体上限 2 MiB。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [schema_version, value]
+              properties:
+                schema_version: {type: integer, minimum: 1, example: 1}
+                value: {$ref: '#/components/schemas/ReportingSettingValue'}
+      responses:
+        '200': {$ref: '#/components/responses/ReportingSettingResponse'}
+        '400': {$ref: '#/components/responses/BadRequest', description: 请求或配置无效（setting_error）。}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/SettingFailure'}
+  /api/admin/v1/settings/billing:
+    get:
+      summary: 读取计费设置的脱敏存储记录
+      description: 不返回钱包配置和远程计费密钥。读取生效策略或修改计费请使用 /api/admin/v1/billing/settings 系列接口。
+      responses:
+        '200': {$ref: '#/components/responses/BillingSettingResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound', description: 设置不存在（setting_error）。}
+        '500': {$ref: '#/components/responses/SettingFailure'}
   /api/admin/v1/settings/authentication:
+    get:
+      summary: 读取认证设置
+      description: 返回保存的设置记录，不返回密钥。未保存时返回 404。
+      responses:
+        '200': {$ref: '#/components/responses/AuthenticationSettingResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound', description: 设置不存在（setting_error）。}
+        '500': {$ref: '#/components/responses/SettingFailure'}
+    put:
+      summary: 保存认证设置
+      description: 替换登录方式和 OAuth 连接。请保留仍在使用的连接及其 ID。自动注册域名和客户端授权策略需使用各自的 PATCH 接口。请求体上限 2 MiB。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [schema_version, value]
+              properties:
+                schema_version: {type: integer, minimum: 1, example: 1}
+                value: {$ref: '#/components/schemas/AuthenticationSettingValue'}
+      responses:
+        '200': {$ref: '#/components/responses/AuthenticationSettingResponse'}
+        '400': {$ref: '#/components/responses/BadRequest', description: 请求或配置无效（setting_error）。}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/SettingFailure'}
     patch:
       summary: 替换允许自动注册的邮箱域名白名单（仅超级管理员）
       description: 只修改域名列表。空数组表示不限制；忽略大小写并去重，国际化域名按 ASCII 形式保存。精确匹配，不自动匹配子域，不接受通配符。关闭自动注册会保留列表；通用认证设置 PUT 不会覆盖它。
@@ -2941,6 +3295,130 @@ paths:
                   type: string
               required:
               - reason
+  /api/admin/v1/me:
+    get:
+      summary: 读取当前全局管理员资料
+      description: 使用后台 API Token 时返回凭证创建者的资料。分组主管不适用。
+      responses:
+        '200':
+          description: 当前管理员资料。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EmailAuthUser'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/admin/v1/ldap:
+    get:
+      summary: 读取 LDAP 目录状态和配置版本
+      description: 目录管理仅限全局管理员。后续操作需携带当前 revision。未配置时配置字段可为空，不返回服务账号密码。
+      responses:
+        '200':
+          description: 当前目录配置。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DirectoryState'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/DirectoryUnavailable'}
+  /api/admin/v1/ldap/test:
+    post:
+      summary: 测试 LDAP 配置并查询样例用户
+      description: 不保存配置。sample 是目录登录名。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DirectoryConfigInput'}
+      responses:
+        '200':
+          description: 样例用户信息
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DirectoryEntry'}
+        '400': {$ref: '#/components/responses/DirectoryInvalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/DirectoryConflict'}
+        '503': {$ref: '#/components/responses/DirectoryUnavailable'}
+  /api/admin/v1/ldap/save:
+    post:
+      summary: 保存并启用 LDAP 目录
+      description: 必须查到样例用户和有效邮箱，保留已启用且设置密码的本地应急管理员，且本地密码登录须开启。更换目录须先停用旧连接并显式指定 replace。成功后重新读取 revision。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DirectoryConfigInput'}
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DirectorySaved'}
+        '400': {$ref: '#/components/responses/DirectoryInvalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/DirectoryConflict'}
+        '503': {$ref: '#/components/responses/DirectoryUnavailable'}
+  /api/admin/v1/ldap/disable:
+    post:
+      summary: 停用 LDAP 目录
+      description: 保留配置，递增 revision，撤销目录受管成员的现有登录授权。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DirectoryRevision'}
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DirectorySaved'}
+        '400': {$ref: '#/components/responses/DirectoryInvalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/DirectoryConflict'}
+        '503': {$ref: '#/components/responses/DirectoryUnavailable'}
+  /api/admin/v1/ldap/lookup:
+    post:
+      summary: 核对 LDAP 用户与本地成员
+      description: 在已启用的目录中按 login 查用户，按 email 查本地成员；不建立绑定。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DirectoryLookupInput'}
+      responses:
+        '200':
+          description: 待核对的两个身份
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DirectoryMatch'}
+        '400': {$ref: '#/components/responses/DirectoryInvalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/DirectoryConflict'}
+  /api/admin/v1/ldap/bind:
+    post:
+      summary: 绑定 LDAP 身份
+      description: 先核对 lookup 返回的身份和成员。绑定会清除该成员的本地密码并撤销原登录授权，必须保留另一名可用的本地应急管理员。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DirectoryBindInput'}
+      responses:
+        '200':
+          description: 操作成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DirectoryBound'}
+        '400': {$ref: '#/components/responses/DirectoryInvalid'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/DirectoryConflict'}
   /api/admin/v1/users:
     get:
       summary: 查询管理端成员列表或搜索用户候选
@@ -3048,7 +3526,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: user_exists，该邮箱已被未删除用户占用。
+          description: 邮箱已被未删除用户占用（user_exists），或已超出席位上限（seats_exceeded）。
           content:
             application/json:
               schema:
@@ -3059,6 +3537,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 席位校验不可用（seats_unavailable）或成员写入服务不可用（member_writer_unavailable）。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /api/admin/v1/users/{userID}:
     parameters:
       - in: path
@@ -3086,6 +3569,70 @@ paths:
           $ref: '#/components/responses/ResourceError404'
         '500':
           $ref: '#/components/responses/ResourceError500'
+    patch:
+      summary: 更新成员姓名、角色或账户状态（停用或启用成员）
+      description: |
+        仅全局管理员可操作。每次请求都必须同时提供 name、role 和 status，不能只提交修改的字段。
+        仅停用或启用账户时，先用 GET /api/admin/v1/users/{userID} 读取目标成员，保留当前 name 和 role，
+        将 status 设为 disabled（停用）或 active（启用）。示例中的姓名和角色仅为示意，不要覆盖为示例值。
+        修改角色时保留当前姓名和状态。不能停用自己的账户或移除自己的管理员角色。此接口不修改密码。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAdminUserInput'
+            examples:
+              disableMember:
+                summary: 停用普通成员
+                value: {name: 张三, role: user, status: disabled}
+              enableMember:
+                summary: 重新启用普通成员
+                value: {name: 张三, role: user, status: active}
+              promoteMember:
+                summary: 将已启用的普通成员设为管理员
+                value: {name: 张三, role: admin, status: active}
+      responses:
+        '200':
+          description: 更新后的成员资料，不包含分组列表。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailAuthUser'
+        '400':
+          description: 请求格式无效、缺少必填字段或字段取值无效（invalid_request）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: 成员不存在（user_not_found）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 不能停用自己或移除自己的管理员角色（cannot_disable_self），或已超出席位上限（seats_exceeded）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 更新成员失败（server_error）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 席位校验不可用（seats_unavailable）或成员写入服务不可用（member_writer_unavailable）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     delete:
       summary: 删除成员
       description: 仅管理员可操作，不能删除当前登录账号。删除后成员不再出现在成员列表与分组中，旧登录凭据失效，历史记录保留。
@@ -3470,7 +4017,7 @@ paths:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
   /api/admin/v1/models/{modelID}/probe:
     post:
-      summary: 使用已保存配置测试系统大语言模型或向量模型
+      summary: 使用已保存配置测试系统文本模型
       description: 按模型协议、Base URL、已保存密钥和网络代理向上游发送非流式请求，不缓存、不跟随重定向。大语言模型使用对应协议接口，返回提取的文本和响应有效性；向量模型的管理入口已调整至知识库模型配置，不接受此入口。
       parameters:
         - {name: modelID, in: path, required: true, schema: {type: string, format: uuid}}
@@ -3486,17 +4033,17 @@ paths:
                 message: {type: string, minLength: 1, maxLength: 4000, description: 大语言模型的测试消息。}
       responses:
         '200':
-          description: 大语言模型或向量模型的 JSON 测试结果。
+          description: 文本模型的 JSON 测试结果；仍需检查 valid。
           content:
             application/json:
               schema:
-                oneOf:
-                  - type: object
-                    required: [content, valid]
-                    properties:
-                      content: {type: string}
-                      valid: {type: boolean, description: 上游响应是否包含对应协议的合法文本内容。}
-                  - $ref: '#/components/schemas/EmbeddingProbeResult'
+                type: object
+                required: [content, valid, upstream_status, upstream_body]
+                properties:
+                  content: {type: string, description: 提取出的文本，或未能提取时的说明。}
+                  valid: {type: boolean, description: 上游响应是否包含对应协议的合法文本内容。}
+                  upstream_status: {type: integer}
+                  upstream_body: {type: string, maxLength: 2000, description: 截断后的上游响应。}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -3511,6 +4058,30 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /api/admin/v1/models/video-capabilities:
+    get:
+      summary: 查询指定供应商和型号的视频生成能力
+      description: 创建或更新视频模型前，先获取可用模式、参数、条件约束和参考素材要求。使用供应商的型号标识，不是平台内部 UUID。
+      parameters:
+        - in: query
+          name: provider
+          required: true
+          schema: {$ref: '#/components/schemas/VideoProvider'}
+          example: xai
+        - in: query
+          name: model_id
+          required: true
+          schema: {type: string, minLength: 1}
+          example: grok-imagine-video-1.5
+      responses:
+        '200':
+          description: 指定型号支持的能力。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VideoCapabilities'}
+        '400': {$ref: '#/components/responses/BadRequest', description: 不支持的供应商或型号组合。}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /api/admin/v1/models/image-capabilities:
     get:
       summary: 查询生图模型支持的画质、比例和操作
@@ -3830,6 +4401,8 @@ paths:
       responses:
         '200':
           description: 创建Rule
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -3864,6 +4437,8 @@ paths:
       responses:
         '200':
           description: 读取Rule
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -3898,6 +4473,8 @@ paths:
       responses:
         '200':
           description: 更新Rule
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4001,6 +4578,8 @@ paths:
       responses:
         '200':
           description: 更新后的规则
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RuleResource'}
@@ -4124,6 +4703,8 @@ paths:
       responses:
         '200':
           description: 创建Skill
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4168,6 +4749,8 @@ paths:
       responses:
         '200':
           description: 读取Skill
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4202,6 +4785,8 @@ paths:
       responses:
         '200':
           description: 更新Skill
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4286,6 +4871,8 @@ paths:
       responses:
         '200':
           description: 启停Skill
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4401,6 +4988,8 @@ paths:
       responses:
         '200':
           description: 创建Expert
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4438,6 +5027,8 @@ paths:
       responses:
         '200':
           description: 读取Expert
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4472,6 +5063,8 @@ paths:
       responses:
         '200':
           description: 更新Expert
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4577,6 +5170,8 @@ paths:
       responses:
         '200':
           description: 启停Expert
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4692,6 +5287,8 @@ paths:
       responses:
         '200':
           description: 创建Connector
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4732,6 +5329,8 @@ paths:
       responses:
         '200':
           description: 读取Connector
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4766,6 +5365,8 @@ paths:
       responses:
         '200':
           description: 更新Connector
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4851,6 +5452,8 @@ paths:
       responses:
         '200':
           description: 启停Connector
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4903,6 +5506,8 @@ paths:
       responses:
         '200':
           description: 替换技能包
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -4959,6 +5564,8 @@ paths:
       responses:
         '200':
           description: 按当前权限下载技能包
+          headers:
+            ETag: {$ref: '#/components/headers/AssetETag'}
           content:
             application/zip:
               schema:
@@ -5000,6 +5607,8 @@ paths:
       responses:
         '200':
           description: 读取技能正文
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -5103,6 +5712,8 @@ paths:
       responses:
         '200':
           description: 读取或更新授权
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -5149,6 +5760,8 @@ paths:
       responses:
         '200':
           description: 读取或更新授权
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -5928,6 +6541,8 @@ paths:
       responses:
         '200':
           description: 更新连接图标
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema:
@@ -5982,6 +6597,8 @@ paths:
       responses:
         '200':
           description: 读取私有模板图标
+          headers:
+            ETag: {$ref: '#/components/headers/AssetETag'}
           content:
             image/png:
               schema:
@@ -6285,6 +6902,8 @@ paths:
       responses:
         '200':
           description: 已创建
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Kb'}
@@ -6349,6 +6968,8 @@ paths:
       responses:
         '200':
           description: 知识库详情
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Kb'}
@@ -6381,6 +7002,8 @@ paths:
       responses:
         '200':
           description: 已更新
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Kb'}
@@ -6414,6 +7037,8 @@ paths:
       responses:
         '200':
           description: 已更新
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Kb'}
@@ -7279,7 +7904,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: 'agent.yaml#/components/schemas/EnvironmentSpecificationCatalog'
+                $ref: '#/components/schemas/EnvironmentSpecificationCatalog'
         '401':
           description: 未登录。
         '403':
@@ -7299,7 +7924,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: 'agent.yaml#/components/schemas/EnvironmentSpecificationCatalog'
+                $ref: '#/components/schemas/EnvironmentSpecificationCatalog'
         '400':
           description: 规格、列表或版本字段无效。
           content:
@@ -7857,7 +8482,20 @@ components:
       in: header
       name: X-MK-API-TOKEN
       description: HTTP 和 HTTPS 均可使用；在请求头直接传递原始密钥，不加 Bearer。HTTP 不加密传输，跨不可信网络请使用 HTTPS。每次请求按创建者当前身份和权限鉴权；无有效身份返回 401，权限不足返回 403。
+  headers:
+    ResourceETag:
+      description: 当前资源的版本标识。需要 If-Match 的写操作请原样传回，保留双引号；收到 412 时重新读取。
+      schema: {type: string, example: '"1"'}
+    AssetETag:
+      description: 文件内容或存储对象的缓存标识，不能替代资源详情返回的版本标识。
+      schema: {type: string}
   parameters:
+    LoginConnectionID:
+      name: connectionID
+      in: path
+      required: true
+      description: GET /api/auth/v1/providers 返回的登录连接 ID。
+      schema: {type: string, minLength: 1}
     ResourceID:
       name: id
       in: path
@@ -7892,6 +8530,105 @@ components:
         type: string
         format: uuid
   responses:
+    ClientDownloadRedirect:
+      description: 跳转到活动版本中的实际文件地址。
+      headers:
+        Location: {schema: {type: string, format: uri-reference}}
+    DistributionSaved:
+      description: 操作成功，返回空 JSON 对象。
+      content:
+        application/json:
+          schema: {type: object, maxProperties: 0}
+    AuthenticationSettingResponse:
+      description: 认证设置记录。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/SettingRecord'}
+              - type: object
+                properties:
+                  key: {const: authentication}
+                  value: {$ref: '#/components/schemas/AuthenticationSettingValue'}
+    MailSettingResponse:
+      description: 邮件设置记录。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/SettingRecord'}
+              - type: object
+                properties:
+                  key: {const: email}
+                  value: {$ref: '#/components/schemas/MailSettingValue'}
+    ReportingSettingResponse:
+      description: 会话上报设置记录。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/SettingRecord'}
+              - type: object
+                properties:
+                  key: {const: session_reporting}
+                  value: {$ref: '#/components/schemas/ReportingSettingValue'}
+    BillingSettingResponse:
+      description: 计费设置记录。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - {$ref: '#/components/schemas/SettingRecord'}
+              - type: object
+                properties:
+                  key: {const: billing}
+                  value: {$ref: '#/components/schemas/BillingSettingValue'}
+    SettingFailure:
+      description: 读取或脱敏设置失败（setting_error）。保存后响应脱敏失败时，配置可能已写入，请先重新读取。
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    DirectoryLoginSuccess:
+      description: 登录成功，返回用户资料并建立浏览器会话。
+      headers:
+        Set-Cookie: {schema: {type: string}, description: HttpOnly 的 monkeyai_session Cookie。}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/WebSessionUser'}
+    DirectoryLoginLimited:
+      description: 目录登录尝试过于频繁（rate_limited）。
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    LoginRedirect:
+      description: 跳转到第三方登录提供方。
+      headers:
+        Location: {schema: {type: string, format: uri-reference}}
+    LoginStateFailed:
+      description: 登录状态或会话处理失败（server_error）。
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    LoginProviderUnavailable:
+      description: 无法生成第三方登录地址（provider_unavailable）。
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    DirectoryInvalid:
+      description: 请求无效（invalid_request）或目录查询失败（directory_test_failed）。
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    DirectoryConflict:
+      description: 配置版本、目录状态或成员绑定条件不满足（conflict）。请重新读取并核对。
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    DirectoryUnavailable:
+      description: 目录配置不可用（settings_unavailable）。
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
     ProfileError:
       description: 本人账户设置操作失败，具体原因见 error.code 和 error.message。
       content:
@@ -8340,13 +9077,265 @@ components:
               type: string
             message:
               type: string
+    DirectoryLoginInput:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string, minLength: 1, description: 目录登录名，最多 256 字节。}
+        password: {type: string, minLength: 1, writeOnly: true, description: 目录用户密码，最多 1024 字节。}
+    BrowserClients:
+      type: object
+      required: [clients]
+      properties:
+        clients:
+          type: array
+          items:
+            type: object
+            required: [client_id, name, redirect_uri]
+            properties:
+              client_id: {type: string}
+              name: {type: string}
+              redirect_uri: {type: string, description: 客户端回调地址，不适用时可为空。}
+              local_redirect_origins: {type: array, items: {type: string}}
+    LoginProviders:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items:
+            type: object
+            required: [id, provider, name]
+            properties:
+              id: {type: string, description: 用作登录跳转路径中的 connectionID。}
+              provider: {type: string}
+              name: {type: string}
+    BrowserSessionStatus:
+      type: object
+      required: [authenticated, user]
+      properties:
+        authenticated: {type: boolean}
+        user:
+          oneOf:
+            - {$ref: '#/components/schemas/WebSessionUser'}
+            - {type: 'null'}
+    WebSessionUser:
+      type: object
+      required: [id, name, email, role, status, joined_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        email: {type: string, format: email}
+        role: {type: string, enum: [admin, group_admin, user], description: 分组主管在浏览器会话中为 group_admin。}
+        status: {type: string, enum: [active, disabled]}
+        joined_at: {type: string, format: date-time}
+        avatar_url: {type: string}
+        last_login_at: {type: string, format: date-time}
+    ObjectStorageDestination:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [instance, oss]}
+        endpoint: {type: string, description: 第三方 OSS 的 HTTPS 服务地址。}
+        region: {type: string}
+        bucket: {type: string}
+        prefix: {type: string}
+        access_key: {type: string, description: OSS 访问标识，不是 secret。}
+        download_base: {type: string, description: 与 download_root 二选一。}
+        download_root: {type: string, description: 旧版完整下载根地址。}
+    ObjectStorageStatus:
+      type: object
+      required: [revision, destination, has_secret]
+      properties:
+        revision: {type: integer, format: int64}
+        destination: {$ref: '#/components/schemas/ObjectStorageDestination'}
+        has_secret: {type: boolean}
+    ObjectStorageInput:
+      type: object
+      required: [revision, destination]
+      properties:
+        revision: {type: integer, format: int64}
+        destination: {$ref: '#/components/schemas/ObjectStorageDestination'}
+        secret: {type: string, writeOnly: true, description: 首次配置或修改 OSS 目标时必填。}
+    ClientDistributionStatus:
+      type: object
+      required: [mode, revision, active, previous, version, storage_kind]
+      properties:
+        mode: {type: string, enum: [online, offline]}
+        revision: {type: integer, format: int64}
+        active: {type: string, description: 当前发布记录 ID，未发布时为空。}
+        previous: {type: string, description: 上一发布记录 ID，没有时为空。}
+        version: {type: string}
+        storage_kind: {type: string, enum: [instance, oss]}
+    ClientDistributionPackage:
+      type: object
+      required: [publisher_id, release_id, version, targets, oem_profile, package_sha256, revision, destination]
+      properties:
+        publisher_id: {type: string}
+        release_id: {type: string}
+        version: {type: string}
+        targets: {type: array, items: {type: string}}
+        oem_profile:
+          type: [object, 'null']
+          properties:
+            id: {type: string}
+            product_name: {type: string}
+            logo_file: {type: string}
+        package_sha256: {type: string, description: 发布时原样传回预览返回的摘要。}
+        revision: {type: integer, format: int64, description: 本次操作前读取的配置版本，发布后需重新读取。}
+        destination: {type: string, enum: [instance, oss]}
+        active: {type: string, format: uuid, description: 仅发布成功时返回的新发布记录 ID。}
+    SettingRecord:
+      type: object
+      required: [key, schema_version, value, updated_by_user_id, updated_at]
+      properties:
+        key: {type: string}
+        schema_version: {type: integer}
+        value: {type: object}
+        updated_by_user_id: {type: string}
+        updated_at: {type: string, format: date-time}
+    AuthenticationSettingValue:
+      type: object
+      properties:
+        password_enabled: {type: boolean}
+        email_code_enabled: {type: boolean}
+        email_code_auto_registration_enabled: {type: boolean}
+        email_code_auto_registration_domains: {type: array, readOnly: true, items: {type: string}, description: 使用认证设置 PATCH 修改。}
+        client_access_policy: {type: object, readOnly: true, description: 使用客户端登录策略专用 PATCH 修改。}
+        oauth_connections:
+          type: array
+          items:
+            type: object
+            required: [provider, name, client_id]
+            properties:
+              id: {type: string, description: 同一配置中唯一；新建时省略由服务端生成。}
+              provider: {type: string, enum: [github, google, microsoft, gitlab, oidc, baizhiyun]}
+              name: {type: string, minLength: 1}
+              client_id: {type: string, minLength: 1}
+              client_secret: {type: string, writeOnly: true, description: 新连接必填，已有连接留空时按 id 复用原密钥。}
+              issuer_url: {type: [string, 'null'], description: oidc 和 baizhiyun 必填。}
+              id_field: {type: string}
+              username_field: {type: string}
+              avatar_field: {type: string}
+              email_field: {type: string}
+              auto_registration_enabled: {type: boolean}
+    MailSettingValue:
+      type: object
+      required: [sender_email, smtp_host, smtp_port, smtp_encryption]
+      properties:
+        sender_name: {type: string, description: 不允许换行。}
+        sender_email: {type: string, format: email}
+        smtp_host: {type: string, minLength: 1}
+        smtp_port: {type: integer, minimum: 1, maximum: 65535}
+        smtp_username: {type: string}
+        smtp_password: {type: string, writeOnly: true, description: 留空保留已保存的密码。}
+        smtp_encryption: {type: string, enum: [starttls, tls, none]}
+    ReportingSettingValue:
+      type: object
+      required: [enabled, level]
+      properties:
+        enabled: {type: boolean}
+        level: {type: string, enum: [stats, full], description: 仅统计或完整上报。}
+    BillingSettingValue:
+      type: object
+      description: 已保存的脱敏记录；字段随已配置项目而定，不含 wallet、remote_billing_api_key。
+      properties:
+        enabled: {type: boolean}
+        charging_mode: {type: string, enum: [local, remote]}
+        quota_refresh_cycle: {type: string, enum: [daily, weekly, monthly]}
+    DirectoryState:
+      type: object
+      required: [id, revision, enabled, config]
+      properties:
+        id: {type: string, format: uuid, description: 显式更换目录时更新。}
+        revision: {type: integer, format: int64, minimum: 0}
+        enabled: {type: boolean}
+        config: {$ref: '#/components/schemas/DirectoryConfig'}
+    DirectoryConfig:
+      type: object
+      properties:
+        url: {type: string, description: LDAP 或 LDAPS 服务器地址，不能含凭据、路径、查询或片段。}
+        start_tls: {type: boolean, description: ldap 可启用 StartTLS，ldaps 必须为 false。建议使用加密连接。}
+        base: {type: string, description: 搜索基准 DN。}
+        bind_dn: {type: string, description: 服务账号绑定 DN。}
+        ca: {type: string, description: 可选 PEM 信任证书，明文 LDAP 时须为空。}
+        login_attribute: {type: string, description: 登录名属性。}
+        id_attribute: {type: string, description: 配置时仅支持 entryUUID 或 objectGUID（忽略大小写）。}
+        name_attribute: {type: string, description: 姓名属性。}
+        email_attribute: {type: string, description: 邮箱属性。}
+        filter: {type: string, description: 有效的 LDAP 准入过滤表达式。}
+        auto_register: {type: boolean, description: 允许普通用户首次登录时注册。}
+        auto_bind_by_email: {type: boolean, description: 允许按目录唯一邮箱绑定符合条件的本地成员。}
+    DirectoryRevision:
+      type: object
+      required: [revision]
+      properties:
+        revision: {type: integer, format: int64, minimum: 0, description: GET /api/admin/v1/ldap 返回的当前版本。}
+    DirectoryConfigInput:
+      description: 请求体最多 128 KiB。请保留所有不打算更改的配置字段。
+      allOf:
+        - {$ref: '#/components/schemas/DirectoryRevision'}
+        - type: object
+          required: [config, sample]
+          properties:
+            config:
+              $ref: '#/components/schemas/DirectoryConfig'
+              required: [url, base, bind_dn, login_attribute, id_attribute, name_attribute, email_attribute, filter]
+            sample: {type: string, minLength: 1, description: 用于验证配置的目录登录名。}
+            password: {type: string, writeOnly: true, description: 首次配置、更换目录或变更 URL、StartTLS、CA、绑定 DN 时必填，否则可留空沿用已保存密码。}
+            replace: {type: boolean, default: false, description: 更换目录时传 true。已配置后修改服务器地址或身份属性需更换目录。}
+    DirectoryEntry:
+      type: object
+      required: [subject, name, email]
+      properties:
+        subject: {type: string, description: 目录唯一身份标识。}
+        name: {type: string}
+        email: {type: string}
+    DirectorySaved:
+      type: object
+      required: [saved]
+      properties:
+        saved: {type: boolean, const: true}
+    DirectoryLookupInput:
+      description: 请求体最多 8192 字节。
+      allOf:
+        - {$ref: '#/components/schemas/DirectoryRevision'}
+        - type: object
+          required: [login, email]
+          properties:
+            login: {type: string, minLength: 1, description: 目录登录名。}
+            email: {type: string, format: email, description: 待绑定的本地成员邮箱。}
+    DirectoryMatch:
+      type: object
+      required: [entry, member_id, member_name, member_email, member_role]
+      properties:
+        entry: {$ref: '#/components/schemas/DirectoryEntry'}
+        member_id: {type: string, format: uuid}
+        member_name: {type: string}
+        member_email: {type: string, format: email}
+        member_role: {type: string, enum: [admin, user]}
+    DirectoryBindInput:
+      allOf:
+        - {$ref: '#/components/schemas/DirectoryLookupInput'}
+        - type: object
+          required: [subject, memberID]
+          properties:
+            subject: {type: string, minLength: 1, description: lookup 返回的 entry.subject。}
+            memberID: {type: string, format: uuid, description: lookup 返回的 member_id。请求字段为 memberID，不是 member_id。}
+    DirectoryBound:
+      type: object
+      required: [bound]
+      properties:
+        bound: {type: boolean, const: true}
     EmailLoginMethods:
       type: object
       required:
+        - ldap_enabled
         - password_enabled
         - email_code_enabled
         - email_code_auto_registration_enabled
       properties:
+        ldap_enabled: {type: boolean, description: 当前是否启用企业目录登录。}
         password_enabled:
           type: boolean
           description: 密码登录开关，未配置时默认 true，同时约束管理员和普通用户。
@@ -8393,6 +9382,23 @@ components:
             properties:
               password:
                 minLength: 12
+    UpdateAdminUserInput:
+      type: object
+      required: [name, role, status]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          description: 成员姓名，去除首尾空白后不能为空。
+        role:
+          type: string
+          enum: [admin, user]
+          description: admin 为管理员，user 为普通成员。
+        status:
+          type: string
+          enum: [active, disabled]
+          description: active 为启用，disabled 为停用。
     AdminUserCreationResult:
       allOf:
         - $ref: '#/components/schemas/EmailAuthUser'
@@ -9520,7 +10526,7 @@ components:
         pricing:
           anyOf:
           - $ref: '#/components/schemas/BillingPrice'
-          - $ref: agent.yaml#/components/schemas/EnvironmentBillingPricing
+          - $ref: '#/components/schemas/EnvironmentBillingPricing'
         usage:
           $ref: '#/components/schemas/BillingUsage'
         error_code:
@@ -9709,6 +10715,8 @@ components:
           $ref: "#/components/schemas/ImageConfig"
         image_pricing:
           $ref: "#/components/schemas/ImagePricing"
+        video_config: {$ref: '#/components/schemas/VideoConfig'}
+        video_pricing: {$ref: '#/components/schemas/VideoPricing'}
         embedding_config:
           $ref: "#/components/schemas/EmbeddingConfig"
         base_url:
@@ -9753,8 +10761,111 @@ components:
       description: 模型对外提供的能力；省略时兼容为 text。
     ModelProvider:
       type: string
-      enum: [passthrough, openai_images, openai_responses_image, volcengine, xai, agnes]
-      description: 上游调用路径；text 和 embedding 模型只允许 passthrough。
+      enum: [passthrough, openai_images, openai_responses_image, volcengine, xai, agnes, minimax]
+      description: 上游调用路径；文本模型使用 passthrough，视频模型须与 video-capabilities 返回的能力匹配。
+    VideoProvider:
+      type: string
+      enum: [xai, minimax, volcengine, agnes]
+    VideoMode:
+      type: string
+      enum: [text_to_video, image_to_video, last_frame_to_video, first_last_to_video, reference_image_to_video]
+    VideoParamLimit:
+      type: object
+      properties:
+        choices: {type: array, items: {type: [string, integer, boolean]}}
+        min: {type: integer, format: int64}
+        max: {type: integer, format: int64}
+        step: {type: integer, format: int64, minimum: 1}
+    VideoCondition:
+      type: object
+      properties:
+        modes: {type: array, items: {$ref: '#/components/schemas/VideoMode'}}
+        param_equals: {type: object, additionalProperties: {type: [string, integer, boolean]}}
+    VideoCapabilities:
+      type: object
+      required: [modes, params, references, reference_modes, prompt_max_characters]
+      properties:
+        modes: {type: array, items: {$ref: '#/components/schemas/VideoMode'}}
+        params:
+          type: array
+          items:
+            allOf:
+              - {$ref: '#/components/schemas/VideoParamLimit'}
+              - type: object
+                required: [name, type]
+                properties:
+                  name: {type: string}
+                  type: {type: string, enum: [string, integer, boolean]}
+        param_rules:
+          type: array
+          items:
+            allOf:
+              - {$ref: '#/components/schemas/VideoParamLimit'}
+              - type: object
+                required: [when, name]
+                properties:
+                  when: {$ref: '#/components/schemas/VideoCondition'}
+                  name: {type: string}
+        references:
+          type: array
+          items:
+            type: object
+            required: [role, media_type, max_count, mime, max_bytes]
+            properties:
+              role: {type: string}
+              media_type: {type: string}
+              max_count: {type: integer, minimum: 0}
+              mime: {type: array, items: {type: string}}
+              max_bytes: {type: integer, minimum: 0}
+              min_width: {type: integer}
+              max_width: {type: integer}
+              min_height: {type: integer}
+              max_height: {type: integer}
+              min_aspect_ratio: {type: string}
+              max_aspect_ratio: {type: string}
+        reference_modes:
+          type: array
+          items:
+            type: object
+            required: [mode, required_roles, optional_roles]
+            properties:
+              mode: {$ref: '#/components/schemas/VideoMode'}
+              required_roles: {type: array, items: {type: string}}
+              optional_roles: {type: array, items: {type: string}}
+        prompt_max_characters: {type: integer, minimum: 0}
+        prompt_required_when: {type: array, items: {$ref: '#/components/schemas/VideoCondition'}}
+    VideoConfig:
+      type: object
+      required: [modes, defaults]
+      description: modes 只能选择该型号支持的模式。defaults 必须为每个已选模式提供一组有效默认值，不得包含未选模式。limits 只能收窄供应商的取值范围。
+      properties:
+        modes: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/VideoMode'}}
+        defaults:
+          type: object
+          propertyNames: {$ref: '#/components/schemas/VideoMode'}
+          additionalProperties: {type: object, additionalProperties: {type: [string, integer, boolean]}}
+        limits:
+          type: object
+          propertyNames: {$ref: '#/components/schemas/VideoMode'}
+          additionalProperties: {type: object, additionalProperties: {$ref: '#/components/schemas/VideoParamLimit'}}
+      example:
+        modes: [text_to_video]
+        defaults:
+          text_to_video: {resolution: 720p, aspect_ratio: '16:9', duration_seconds: 5}
+    VideoPricing:
+      type: object
+      required: [rates]
+      properties:
+        rates:
+          type: array
+          minItems: 1
+          description: 所有开放的分辨率均须有且只有一条费率，名称与能力返回的 resolution 值一致。
+          items:
+            type: object
+            required: [resolution, credits_per_second]
+            properties:
+              resolution: {type: string, minLength: 1}
+              credits_per_second: {type: string, description: 每秒积分，非负十进制字符串，最多六位小数。, example: '1.5'}
     EmbeddingConfig:
       type: object
       required: [dimension]
@@ -9900,6 +11011,17 @@ components:
             format: uuid
     ModelInput:
       type: object
+      description: 视频模型需先查询 video-capabilities，提供 video_config 和 video_pricing，不混用生图配置；省略 advanced_config 和 credit_multiplier（倍率固定为 1）。
+      allOf:
+        - if:
+            required: [kind]
+            properties:
+              kind: {const: video}
+          then:
+            required: [provider, video_config, video_pricing]
+            properties:
+              protocol: {const: video_generation}
+              provider: {$ref: '#/components/schemas/VideoProvider'}
       required:
         - model_id
         - display_name
@@ -9928,6 +11050,8 @@ components:
           $ref: "#/components/schemas/ImageConfig"
         image_pricing:
           $ref: "#/components/schemas/ImagePricing"
+        video_config: {$ref: '#/components/schemas/VideoConfig'}
+        video_pricing: {$ref: '#/components/schemas/VideoPricing'}
         base_url:
           type: string
           format: uri
@@ -11415,6 +12539,202 @@ components:
         group_id: {type: string, format: uuid}
         all_users: {type: boolean}
         usage_requirement: {type: string, enum: [optional]}
+    # 保持与 agent.yaml、host.yaml 中的同名定义一致，供单文件下载使用。
+    EnvironmentBillingPricing:
+      type: object
+      required: [cpu_credits_per_core_hour, memory_credits_per_gib_hour]
+      properties:
+        cpu_credits_per_core_hour:
+          $ref: '#/components/schemas/CreditAmount'
+        memory_credits_per_gib_hour:
+          $ref: '#/components/schemas/CreditAmount'
+    EnvironmentSpecification:
+      type: object
+      additionalProperties: false
+      required: [id, version, cpu_millis, memory_bytes]
+      properties:
+        id: {type: string, format: uuid, description: 稳定规格 ID，删除后不可复用}
+        version: {type: integer, format: int64, minimum: 1, description: CPU 或内存变化时递增；仅重排不变}
+        cpu_millis: {type: integer, format: int64, minimum: 100, maximum: 256000, description: CPU 毫核，1000 表示 1 核}
+        memory_bytes: {type: integer, format: int64, minimum: 268435456, maximum: 1099511627776, description: 内存字节；管理端显示 GB，按 1024³ 换算}
+    EnvironmentSpecificationCatalog:
+      type: object
+      additionalProperties: false
+      required: [revision, items]
+      properties:
+        revision: {type: integer, format: int64, minimum: 0, description: 整表版本，每次管理端成功保存后递增}
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/EnvironmentSpecification'}
+    EnvironmentResource:
+      type: object
+      required:
+      - cpu_millis
+      - memory_bytes
+      - host_tasks
+      - temporary_bytes
+      properties:
+        cpu_millis:
+          type: integer
+          format: int64
+          minimum: 100
+          maximum: 256000
+        memory_bytes:
+          type: integer
+          format: int64
+          minimum: 268435456
+          maximum: 1099511627776
+        host_tasks:
+          type: integer
+          format: int64
+          minimum: 64
+          maximum: 65536
+        temporary_bytes:
+          type: integer
+          format: int64
+          minimum: 16777216
+          multipleOf: 4096
+          description: 不超过 memory_bytes 的一半。host_tasks 只限制宿主辅助进程与线程，不代表沙箱内进程硬限额。
+      additionalProperties: false
+    EnvironmentVolume:
+      type: object
+      required:
+      - id
+      - purpose
+      properties:
+        id:
+          type: string
+        purpose:
+          type: string
+          enum:
+          - workspace
+          - home
+          - runtime
+        bytes:
+          deprecated: true
+          description: 兼容旧协议；当前使用普通持久目录，不实施容量或 inode 配额。
+          type: integer
+          format: int64
+        inodes:
+          deprecated: true
+          description: 兼容旧协议；当前使用普通持久目录，不实施容量或 inode 配额。
+          type: integer
+          format: int64
+      additionalProperties: false
+    RuntimeFile:
+      type: object
+      required: [sha256, size]
+      properties:
+        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        size: {type: integer, format: int64, minimum: 1, maximum: 536870912}
+      additionalProperties: false
+    RuntimePackage:
+      type: object
+      required: [version, architecture, files]
+      properties:
+        runtime_revision: {type: string, pattern: '^[a-f0-9]{40}$', description: 官方单文件必须携带源码修订。}
+        engine_revision: {type: string, pattern: '^[a-f0-9]{40}$'}
+        version: {type: string, pattern: '^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}$'}
+        architecture: {type: string, enum: [amd64, arm64]}
+        files:
+          type: object
+          required: [monkeyai-runtime]
+          properties:
+            monkeyai-runtime: {$ref: '#/components/schemas/RuntimeFile'}
+            ohmyagent: {$ref: '#/components/schemas/RuntimeFile'}
+            LICENSES.txt: {$ref: '#/components/schemas/RuntimeFile'}
+            bundle.json: {$ref: '#/components/schemas/RuntimeFile'}
+          additionalProperties: false
+      oneOf:
+        - required: [runtime_revision, engine_revision]
+          properties:
+            files: {maxProperties: 1}
+        - properties:
+            files:
+              required: [monkeyai-runtime, ohmyagent, LICENSES.txt, bundle.json]
+              minProperties: 4
+              maxProperties: 4
+      additionalProperties: false
+    VirtualMachine:
+      type: object
+      required: [architecture, bundle_sha256, disk_bytes]
+      properties:
+        architecture: {type: string, enum: [amd64, arm64]}
+        bundle_sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        disk_bytes: {type: integer, format: int64, minimum: 67108864, maximum: 17592186044416, multipleOf: 4096}
+      additionalProperties: false
+    EnvironmentSpec:
+      type: object
+      required:
+      - environment_id
+      - instance_id
+      - generation
+      - desired_state
+      - driver
+      - image
+      - image_digest
+      - resource
+      - volumes
+      - network_policy
+      properties:
+        sandbox_root: {type: boolean, default: false, description: 受限 gVisor 持久环境的执行身份为 root，不启用特权模式。}
+        virtual_machine:
+          $ref: '#/components/schemas/VirtualMachine'
+        persistent_container:
+          type: boolean
+          default: false
+          description: 停止保留容器，启动复用实例；删除才清理。新容器根文件系统可写，旧只读容器保留配置。
+        runtime_package:
+          $ref: '#/components/schemas/RuntimePackage'
+        runtime:
+          $ref: '#/components/schemas/EnvironmentRuntime'
+        environment_id:
+          type: string
+        instance_id:
+          type: string
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        desired_state:
+          type: string
+          enum:
+          - running
+          - stopped
+          - deleted
+        driver:
+          type: string
+          enum: [gvisor, firecracker]
+        image:
+          type: string
+          maxLength: 512
+          description: 协议3使用可读仓库和固定版本tag，拒绝latest；协议2历史摘要引用继续兼容。
+          pattern: '^[a-z0-9][a-z0-9._:/-]*(@sha256:[a-f0-9]{64}|:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$'
+        image_digest:
+          description: 独立固定摘要；拉取tag后必须用RepoDigests验证，不可由tag推断。
+          type: string
+          pattern: ^sha256:[a-f0-9]{64}$
+        resource:
+          $ref: '#/components/schemas/EnvironmentResource'
+        volumes:
+          type: array
+          items:
+            $ref: '#/components/schemas/EnvironmentVolume'
+          minItems: 3
+          maxItems: 3
+        network_policy:
+          type: string
+          enum: [isolated, public-only]
+      additionalProperties: false
+    EnvironmentRuntime:
+      type: object
+      required: [server, server_id, user_id]
+      properties:
+        server: {type: string, format: uri, description: 固定的后台 HTTPS origin，无凭据}
+        server_id: {type: string, format: uuid}
+        user_id: {type: string, format: uuid}
+      additionalProperties: false
     EnvironmentSpecificationCatalogInput:
       type: object
       additionalProperties: false
@@ -11661,7 +12981,7 @@ components:
           type: boolean
           const: false
         spec:
-          $ref: host.yaml#/components/schemas/EnvironmentSpec
+          $ref: '#/components/schemas/EnvironmentSpec'
         created_at:
           type: string
           format: date-time

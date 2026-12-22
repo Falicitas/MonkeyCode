@@ -1,6 +1,6 @@
 # MonkeyAI Admin API developer reference
 
-Use this guide to find an operation and see how to call it. For the full contract, open the [Admin OpenAPI specification](./admin.yaml) on this branch and find the exact path and method under `paths`. Resolve shared schemas, parameters, responses, and security schemes under `components`. The [Chinese API notes](./README.md) cover additional behavior and related protocols. This reference indexes all 218 operations declared in the Admin specification, including the few related routes outside `/api/admin/v1`.
+Use this guide to find an operation and see how to call it. For the full contract, open the [Admin OpenAPI specification](./admin.yaml) on this branch and find the exact path and method under `paths`. Resolve shared schemas, parameters, responses, and security schemes under `components`. The [Chinese API notes](./README.md) cover additional behavior and related protocols. The index also includes related routes outside `/api/admin/v1`.
 
 [Authentication](#authentication-and-access) · [Requests and errors](#requests-responses-and-errors) · [Examples](#common-workflows) · [Operation index](#operation-index) · [Contract notes](#contract-and-implementation-notes)
 
@@ -104,6 +104,21 @@ Content-Type: application/json
 {"error":{"code":"user_exists","message":"An account with this email address already exists. [trace_id: 0123456789abcdef0123456789abcdef]"}}
 ~~~
 
+### Disable or re-enable a member
+
+Only global administrators can update members. First call `GET /api/admin/v1/users/{userID}` to read the current profile. Despite the PATCH method, all three fields are required: `name`, `role` (`admin` or `user`), and `status` (`active` or `disabled`). To disable the member created above, keep their name and role unchanged:
+
+~~~http
+PATCH /api/admin/v1/users/22222222-2222-4222-8222-222222222222
+X-MK-API-TOKEN: <admin-token-secret>
+Content-Type: application/json
+Accept-Language: en-US
+
+{"name":"Example Member","role":"user","status":"disabled"}
+~~~
+
+To re-enable the member, send the current name and role with `"status":"active"`. A successful update returns `200 OK` with the updated user profile. Sending only `status` returns `400 invalid_request`. You cannot disable your own account or remove your own administrator role (`409 cannot_disable_self`).
+
 ### Read a page of task history
 
 No query parameters are required. This request filters by user UUID and illustrates a page with no matches or no further results. Use `has_next` to decide whether to increment `page`; do not look for `total`. For a time filter, `from` is inclusive and `until` is exclusive; include a time zone.
@@ -159,7 +174,17 @@ Paths are shown exactly as in [OpenAPI](./admin.yaml). For an operation's requir
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/auth/v1/methods` | Read the public password and email-code sign-in settings. |
+| `GET` | `/api/auth/v1/methods` | Read the public password, email-code, and LDAP sign-in settings. |
+| `GET` | `/api/auth/v1/clients` | List registered OAuth clients and their redirect URIs. |
+| `GET` | `/api/auth/v1/providers` | List third-party sign-in connections and their IDs. |
+| `POST` | `/api/auth/v1/ldap/login` | Sign in through LDAP and establish a browser session. |
+| `POST` | `/api/auth/v1/admin/ldap/login` | Sign in as an existing LDAP-linked global administrator. |
+| `GET` | `/api/auth/v1/session` | Check the browser session. A missing session returns authenticated=false and user=null. |
+| `POST` | `/api/auth/v1/logout` | Sign out of the current browser session and clear its cookie. |
+| `GET` | `/api/auth/v1/oauth/{connectionID}/start` | Start third-party sign-in for a client or device authorization request. |
+| `GET` | `/api/auth/v1/oauth/{connectionID}/web-start` | Start third-party sign-in for the web workspace. |
+| `GET` | `/api/auth/v1/oauth/{connectionID}/admin-start` | Start third-party sign-in for the admin console. |
+| `GET` | `/api/auth/v1/oauth/callback` | Handle the provider redirect; both success and failure return a redirect. |
 | `GET` | `/api/auth/v1/capabilities` | Read the features available on this instance. |
 | `GET` | `/api/auth/v1/branding` | Read public product and workspace branding. |
 | `GET` | `/api/auth/v1/branding/logo` | Read the public brand logo. |
@@ -183,15 +208,41 @@ Paths are shown exactly as in [OpenAPI](./admin.yaml). For an operation's requir
 | `POST` | `/api/admin/v1/admin-tokens/{id}/rotate` | Atomically replace a token's secret without changing its owner, name, status, or expiry. |
 | `PATCH` | `/api/admin/v1/admin-tokens/{id}/status` | Disable or re-enable a token without changing its expiry. |
 | `DELETE` | `/api/admin/v1/admin-tokens/{id}` | Delete an automation token while retaining its audit events. |
-| `GET` | `/api/admin/v1/openapi/admin.yaml` | **Shared.** Download the serving instance's Admin OpenAPI YAML. |
+| `GET` | `/api/admin/v1/openapi/admin.yaml` | **Shared.** Download the standalone Admin OpenAPI document with a browser session or an Admin API token. |
+
+### Client distribution and storage
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/downloads.json` | Read the public client download manifest. |
+| `GET` | `/client-dl/{component}/{path}` | Redirect to a file from the active offline release. |
+| `HEAD` | `/client-dl/{component}/{path}` | Read the redirect without downloading the file. |
+| `GET` | `/client-objects/{component}/{path}` | Resolve a desktop or mobile download through the compatibility path. |
+| `HEAD` | `/client-objects/{component}/{path}` | Read the same compatibility redirect without a response body. |
+| `GET` | `/api/admin/v1/client-distribution` | Read the distribution mode, release IDs, revision, and storage type. |
+| `PATCH` | `/api/admin/v1/client-distribution/mode` | Select the online or offline source using the current revision. |
+| `POST` | `/api/admin/v1/client-distribution/preview` | Inspect a client upload before publication. |
+| `POST` | `/api/admin/v1/client-distribution/publish` | Publish the previewed upload with the same digest and revision. |
+| `POST` | `/api/admin/v1/client-distribution/rollback` | Restore the previous release using the current revision. |
+| `GET` | `/api/admin/v1/settings/object-storage` | Read the storage destination, revision, and whether a secret is configured. |
+| `PUT` | `/api/admin/v1/settings/object-storage` | Save the storage destination without changing the active release or distribution mode. |
+| `POST` | `/api/admin/v1/settings/object-storage/test` | Test writes and anonymous downloads against the stored configuration. |
 
 ### Members and groups
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| `GET` | `/api/admin/v1/me` | Read the current global administrator profile. |
+| `GET` | `/api/admin/v1/ldap` | Read the directory configuration and revision, without the password. |
+| `POST` | `/api/admin/v1/ldap/test` | Test settings against a sample login without saving. |
+| `POST` | `/api/admin/v1/ldap/save` | Save and enable the directory after a successful lookup. |
+| `POST` | `/api/admin/v1/ldap/disable` | Disable directory sign-in and revoke existing access for managed accounts. |
+| `POST` | `/api/admin/v1/ldap/lookup` | Check the directory login and local email before binding. |
+| `POST` | `/api/admin/v1/ldap/bind` | Bind the verified identity, remove the local password, and revoke old access. |
 | `GET` | `/api/admin/v1/users` | **Shared.** List members or search for matching user candidates. |
 | `POST` | `/api/admin/v1/users` | Create a member and optionally add them to groups in the same request. |
 | `GET` | `/api/admin/v1/users/{userID}` | **Scoped.** Read a member profile by user ID. |
+| `PATCH` | `/api/admin/v1/users/{userID}` | Update a member's name, role, or account status, including disabling or re-enabling the account. |
 | `DELETE` | `/api/admin/v1/users/{userID}` | Delete the specified member account. |
 | `POST` | `/api/admin/v1/users/{userID}/reset-password` | Reset a member's password as a global administrator. |
 | `GET` | `/api/admin/v1/groups` | **Shared.** List member groups. |
@@ -207,6 +258,13 @@ Paths are shown exactly as in [OpenAPI](./admin.yaml). For an operation's requir
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/admin/v1/settings` | Read the administrator settings exposed by the service. |
+| `GET` | `/api/admin/v1/settings/authentication` | Read the authentication configuration without client secrets. |
+| `PUT` | `/api/admin/v1/settings/authentication` | Save sign-in methods and OAuth connections. Keep existing connection IDs to reuse their secrets. |
+| `GET` | `/api/admin/v1/settings/email` | Read the SMTP settings without the password. |
+| `PUT` | `/api/admin/v1/settings/email` | Update the SMTP sender and transport configuration. |
+| `GET` | `/api/admin/v1/settings/session_reporting` | Read the saved session reporting settings. |
+| `PUT` | `/api/admin/v1/settings/session_reporting` | Set reporting to stats or full and enable or disable it. |
+| `GET` | `/api/admin/v1/settings/billing` | Read the redacted stored billing record. For the effective policy use the billing settings API. |
 | `PATCH` | `/api/admin/v1/settings/authentication` | Replace the email-domain allowlist for automatic registration. |
 | `GET` | `/api/admin/v1/settings/branding` | Read the administrative branding settings. |
 | `PUT` | `/api/admin/v1/settings/branding` | Update the product and workspace names and optionally replace or reset the logo. |
@@ -258,7 +316,7 @@ Paths are shown exactly as in [OpenAPI](./admin.yaml). For an operation's requir
 | `GET` | `/api/admin/v1/statistics/realtime` | Read real-time runtime statistics. |
 | `GET` | `/api/admin/v1/statistics/session-reporting/sessions/overview` | **Scoped.** Read the session analytics overview, including totals, trends, model usage, and message outcomes. |
 | `GET` | `/api/admin/v1/statistics/session-reporting/members/overview` | **Scoped.** Read member totals, 7-day and 24-hour activity, and 90-day trends. |
-| `GET` | `/api/admin/v1/statistics/session-reporting/members/{id}` | **Scoped.** Read usage and resource-creation statistics for a member. |
+| `GET` | `/api/admin/v1/statistics/session-reporting/members/{id}` | **Scoped.** Read member activity, created resources, and 90 days of daily input and output token counts. |
 | `GET` | `/api/admin/v1/statistics/conversations` | **Scoped.** Page through conversation-turn history. |
 | `GET` | `/api/admin/v1/statistics/history` | **Scoped.** Page through task history. |
 | `GET` | `/api/admin/v1/sessions/{id}` | Read session statistics metadata or the tombstone for a purged session. |
@@ -286,7 +344,8 @@ Paths are shown exactly as in [OpenAPI](./admin.yaml). For an operation's requir
 | `GET` | `/api/admin/v1/models` | List models and their administrative metadata. |
 | `POST` | `/api/admin/v1/models` | Create a system model configuration. |
 | `POST` | `/api/admin/v1/models/discover` | Discover available text models using upstream connection settings. |
-| `POST` | `/api/admin/v1/models/{modelID}/probe` | Test a saved system text or embedding model using its stored configuration. |
+| `POST` | `/api/admin/v1/models/{modelID}/probe` | Test a saved system text model. Embedding models are managed in knowledge-base settings. |
+| `GET` | `/api/admin/v1/models/video-capabilities` | Look up video modes and constraints by provider and upstream model ID before setting video configuration and pricing. |
 | `GET` | `/api/admin/v1/models/image-capabilities` | Read supported image-model qualities, aspect ratios, and operations. |
 | `GET` | `/api/admin/v1/models/authorization-subjects` | List users and groups that can be granted model access. |
 | `PUT` | `/api/admin/v1/models/{modelID}` | Update a system model configuration. |
@@ -297,6 +356,7 @@ Paths are shown exactly as in [OpenAPI](./admin.yaml). For an operation's requir
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| `POST` | `/api/admin/v1/prompt-audits` | Audit a saved rule or skill prompt with the selected model and persist the verdict. A risk finding is a successful audit. |
 | `GET` | `/api/admin/v1/rules` | List rules, with filters for ownership and search text. |
 | `POST` | `/api/admin/v1/rules` | Create a system rule. |
 | `GET` | `/api/admin/v1/rules/{id}` | Read a rule and its configuration. |
@@ -445,11 +505,7 @@ Paths are shown exactly as in [OpenAPI](./admin.yaml). For an operation's requir
 
 ## Contract and implementation notes
 
-These differences were found by reading the pinned sources, not by calling a deployment. They do not change the operation index, which follows [Admin OpenAPI](./admin.yaml).
-
-- The [Chinese overview's session-analysis note](./README.md#会话分析概览) says the overview is admin-only. The [OpenAPI operation](./admin.yaml#L1722) and the [registration](../internal/stats/service.go#L60) instead put it on the scoped read path. The guide follows the contract and implementation here.
-- The [Chinese audit note](./README.md#操作审计) says only admins can read audits. The [audit operation](./admin.yaml#L1566) describes supervisor scope and redaction, and the [audit registration](../internal/audit/service.go#L87) uses a scoped read wired through the shared console router. The guide follows the scoped behavior.
-- The [OpenAPI download description](./admin.yaml#L101) mentions browser sessions, with no operation-level override of the global security alternatives. The [route registration](../internal/app/app.go#L309) uses the shared Admin middleware, which [also processes an explicit automation token](../internal/identity/middleware.go#L58). Browser-session access is the documented usage; confirm whether automation access should be stated explicitly in the contract.
-- The [rule detail and update operations](./admin.yaml#L3785) refer callers to the last ETag for writes, but do not declare the success response header. The [resource handlers](../internal/resource/store.go#L887) set the ETag on read and save. The update example shows that implemented header.
-- The [create-user operation](./admin.yaml#L2868) documents `409 user_exists`. The [handler](../internal/identity/admin.go#L237) can also return `409 seats_exceeded` or `503 seats_unavailable`/`member_writer_unavailable` when the applicable deployment enforces seat limits or the member writer is unavailable. Confirm whether to extend the OpenAPI responses; this guide does not treat those as universal deployment behavior.
-- The [identity router](../internal/identity/admin.go#L40) also registers `GET /api/admin/v1/me` and `PATCH /api/admin/v1/users/{userID}`, neither of which is declared in this OpenAPI file. Confirm whether to document them in the contract; they are not part of the 218-operation index.
+- The downloadable [Admin OpenAPI document](./admin.yaml) includes its schema dependencies. Optional host modules can add or restrict features. The document is not filtered by the caller's permissions.
+- For LDAP binding, read the current directory revision and review both identities returned by lookup. Send its `member_id` as **`memberID`** and its `entry.subject` as `subject` with the same login, email and revision. Binding removes the member's local password and revokes existing access.
+- For resource updates that require `If-Match`, preserve the quotes in the resource's `ETag`. A package or icon download has its own cache validator; it is not the resource revision.
+- Member creation may return `409 seats_exceeded` as well as `409 user_exists`. If seat checks or the member writer are unavailable, the response is `503 seats_unavailable` or `503 member_writer_unavailable`.
