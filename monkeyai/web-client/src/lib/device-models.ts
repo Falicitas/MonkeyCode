@@ -26,6 +26,7 @@ export type ChatModel = {
   name: string
   group: string
   levels: string[]
+  usesScheduleFallback?: boolean
   recommended?: { levels: string[]; level: string }
 }
 export type NewModelDraft = Pick<Selection, "model" | "mediaModels"> & {
@@ -42,6 +43,12 @@ export function thinkingFromLevel(level: string): Thinking {
   return { enabled: true, effort: level }
 }
 
+// 目录也供定时任务使用，保留原生能力，只在对话中应用服务端配置。
+export function chatLevels(model: ChatModel) {
+  if (!model.recommended) return model.usesScheduleFallback ? [...model.levels, "max"] : model.levels
+  return model.levels.includes("off") ? ["off", ...model.recommended.levels] : model.recommended.levels
+}
+
 export function newModelSelection(
   models: ChatModel[],
   draft: NewModelDraft
@@ -52,16 +59,18 @@ export function newModelSelection(
   const selection: Selection = {}
   if (chat) {
     selection.model = chat.id
+    const levels = chatLevels(chat)
     const preference =
       draft.depths && Object.hasOwn(draft.depths, chat.id)
         ? draft.depths[chat.id]
         : undefined
     const preferred = preference && thinkingLevel(preference)
+    const configured = chat.recommended?.level === "none" ? "off" : chat.recommended?.level
     const fallback = preferred === "off" ? "low" : "medium"
     const level =
-      [preferred, fallback].find((l) => l && chat.levels.includes(l)) ??
-      chat.levels.find((l) => l !== "off") ??
-      chat.levels[0]
+      [preferred, configured, fallback].find((l) => l && levels.includes(l)) ??
+      levels.find((l) => l !== "off") ??
+      levels[0]
     if (level) selection.thinking = thinkingFromLevel(level)
   }
   for (const kind of ["image", "video"] as const) {
@@ -203,6 +212,7 @@ export function catalogModel(
       "medium",
       "high",
       "xhigh",
+      ...(purpose === "chat" ? ["max"] : []),
     ]
   const levels = [
     ...(["effort", "always"].includes(cap.thinking_control ?? "")
@@ -227,6 +237,7 @@ export function catalogModel(
       name: String(item.display_name || item.id),
       group: category === "team" ? "系统模型" : category === "mine" ? "我的模型" : "分享给我",
       levels,
+      ...(purpose === "schedule" && !cap.thinking_efforts && { usesScheduleFallback: true }),
       recommended: item.supports_reasoning === false ? undefined : recommended(item.reasoning),
     },
   ]

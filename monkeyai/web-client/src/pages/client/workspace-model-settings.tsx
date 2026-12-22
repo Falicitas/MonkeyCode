@@ -11,7 +11,7 @@ import { modelBrand } from "@/lib/device-model-brand/model-brand"
 import {
   filterModelDirectory, modelCategories, modelPreviewRows, type ModelCategory, type ModelDirectory, type ModelEntry, type ScheduleModelSettings,
 } from "@/lib/schedule-model-settings"
-import { DeviceSkillContext, useDeviceSelector } from "./device-skill-context"
+import { DeviceSkillContext, ModelPreferenceContext, useDeviceSelector } from "./device-skill-context"
 
 function ModelFacts({ model }: { model: ModelEntry }) {
   const { t, i18n } = useTranslation("schedule")
@@ -73,6 +73,7 @@ type Snapshot = { target: ScheduleModelSettings; data?: ModelDirectory; status?:
 function ModelCatalog({ target, machine }: { target: ScheduleModelSettings; machine: string }) {
   const { t, i18n } = useTranslation("schedule")
   const [snapshot, setSnapshot] = useState<Snapshot>()
+  const preference = useContext(ModelPreferenceContext)
   const [query, search] = useState("")
   const [category, setCategory] = useState<ModelCategory>("team")
   const [limit, show] = useState(30)
@@ -132,7 +133,12 @@ function ModelCatalog({ target, machine }: { target: ScheduleModelSettings; mach
   const isDefault = !!model && model.id === data?.current
   const unknown = current?.status === "unknown"
   const change = (depth?: string) => {
-    if (data && model && !unknown) void run(signal => target.change(data, { id: model.id, depth }, signal))
+    if (data && model && !unknown) void run(async signal => {
+      const remember = preference?.prepareDevice(model.id)
+      const result = await target.change(data, { id: model.id, depth }, signal)
+      if (!signal.aborted) remember?.(result)
+      return result
+    })
   }
   const problem = unknown ? t("modelSettings.unknown") : current && (!data || data.failed) ? t("modelMenu.loadFailed")
     : detail && current?.status && current.status !== "saved" ? t("modelSettings." + current.status) : ""

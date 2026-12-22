@@ -15,8 +15,10 @@ import {
 } from "@/components/ui/popover"
 import type { DeviceChannel } from "@/lib/device-connection"
 import type { useDeviceModelCatalog } from "./use-device-model-catalog"
+import type { ModelPreference } from "./model-preference"
 import { useBranding } from "@/hooks/use-branding"
 import {
+  chatLevels,
   isRecord,
   modelState,
   switchSetting,
@@ -140,7 +142,7 @@ export function DeviceModelPicker({
   draft,
   inherited,
   onDraft,
-  onModelSelected,
+  modelPreference,
   blocked,
   onBusy,
   onConfirmed,
@@ -154,7 +156,7 @@ export function DeviceModelPicker({
   draft?: Selection
   inherited?: boolean
   onDraft: (s: Selection) => void
-  onModelSelected: (model: string) => () => void
+  modelPreference: ModelPreference
   blocked: false | "running" | "readonly"
   onBusy: (b: boolean) => void
   onConfirmed: (next: ModelState) => void
@@ -178,12 +180,12 @@ export function DeviceModelPicker({
       : snapshot
   const disabled =
     !!blocked || busy || !channel.canWrite || Boolean(session && !state)
-  async function choose(change: Selection) {
+  async function choose(request: Selection) {
     if (disabled || lock.current) return
-    const remember = change.model ? onModelSelected(change.model) : undefined
+    const { change, remember } = modelPreference.prepare(request, session ? state : draft, catalog.models)
     if (!session) {
       onDraft(change)
-      remember?.()
+      remember?.(change.thinking)
       return true
     }
     if (!state) return
@@ -193,7 +195,7 @@ export function DeviceModelPicker({
     fail("")
     try {
       const next = await switchSetting(channel, session, state, change)
-      remember?.()
+      remember?.(next.thinking)
       if (active.current) {
         confirm(next)
         onConfirmed(next)
@@ -276,7 +278,7 @@ export function DeviceModelMenu({ catalog, value, choose, disabled, chat, plan }
   const listRef = useRef<HTMLDivElement>(null)
   const panelId = useId()
   const model = models.find((m) => m.kind === "text" && m.id === value?.model)
-  const levels = plan?.levels ?? model?.levels ?? []
+  const levels = plan?.levels ?? (model ? chatLevels(model) : [])
   const depth = plan?.effort ?? (value?.thinking && thinkingLevel(value.thinking))
   const currentMedia = (type: "image" | "video") =>
     models.find(

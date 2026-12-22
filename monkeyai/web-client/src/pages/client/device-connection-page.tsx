@@ -116,7 +116,7 @@ import {
 } from "@/components/ui/sheet"
 import { useBranding } from "@/hooks/use-branding"
 import "./device-workspace.css"
-import { DeviceSkillContext } from "./device-skill-context"
+import { DeviceSkillContext, ModelPreferenceContext } from "./device-skill-context"
 import { ForkDialog, ForkMenu } from "./device-chat-fork"
 import { forkable, type ForkResult, type ForkRow } from "@/lib/device-chat-fork"
 
@@ -1849,6 +1849,7 @@ export function DeviceConnectionPage({
   )
   return (
     <Provider store={deviceConfigStore(channel)}>
+    <ModelPreferenceContext.Provider value={modelPreference}>
     <DeviceSkillContext.Provider value={channel}><main ref={trackChatViewport} className="dw-shell" data-files-open={filesOpen || canvasOpen || undefined}>
       {channel && forkPoint && (forkPoint.answer || menuSource) && <ForkDialog channel={channel} {...forkPoint}
         session={menuSource && forkRow(menuSource)} disabled={sending || menuBusy}
@@ -2125,6 +2126,7 @@ export function DeviceConnectionPage({
           open={filesOpen} download={channel.download} onReturnToChat={returnToChat} />
       )}
     </main></DeviceSkillContext.Provider>
+    </ModelPreferenceContext.Provider>
     </Provider>
   )
 }

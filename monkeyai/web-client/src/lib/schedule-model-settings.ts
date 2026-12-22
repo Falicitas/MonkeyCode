@@ -1,4 +1,4 @@
-import { isRecord, modelCategory, thinkingEfforts, thinkingFromLevel, thinkingLevel } from "./device-models.ts"
+import { chatLevels, isRecord, modelCategory, thinkingEfforts, thinkingFromLevel, thinkingLevel } from "./device-models.ts"
 import { defaultDepth, readScheduleModels } from "./schedule-models.ts"
 import type { ModelSummary } from "./device-config-cache.ts"
 
@@ -40,9 +40,7 @@ export function readModelDirectory(view: unknown, user: string) {
     const protocol = name(item.protocol)
     const group = modelCategory(item, user)
     const upstream = name(item.model)
-    const native = chat?.levels ?? []
-    const choices = chat?.recommended
-      ? [...(native.includes("off") ? ["off"] : []), ...chat.recommended.levels] : native
+    const choices = chat ? chatLevels(chat) : []
     return {
       id, group, title: name(item.display_name) || id, chat: !!chat, ready: item.ready === true,
       protocol: protocols.get(protocol) ?? protocol, kind: name(item.kind) || "text",

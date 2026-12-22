@@ -3,8 +3,10 @@ import { useSelector } from "react-redux"
 import type { DeviceConfigState } from "@/lib/device-config-store"
 import type { DeviceChannel } from "@/lib/device-connection"
 import { deviceSkillLibrary } from "@/lib/device-skill-library"
+import type { ModelPreference } from "./model-preference"
 
 export const DeviceSkillContext = createContext<DeviceChannel | undefined>(undefined)
+export const ModelPreferenceContext = createContext<ModelPreference | undefined>(undefined)
 export const useDeviceSelector = useSelector.withTypes<DeviceConfigState>()
 // 空 session 同时用于新聊天与定时任务。菜单、凭证弹窗和读屏标签需明确本次选择的去向。
 export const ScheduleComposerContext = createContext(false)

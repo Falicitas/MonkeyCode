@@ -494,14 +494,22 @@ export function DeviceComposer({
   const stopLock = useRef(false)
   const catalog = useDeviceModelCatalog(controlsChannel)
   const [modelDraft, setModelDraft] = useState<NewModelDraft>({})
-  const [lastModel] = useState(() => session ? undefined : modelPreference.read())
+  const [preference, setPreference] = useState(() => session ? undefined : modelPreference.read())
+  useEffect(() => {
+    if (session) return
+    return modelPreference.onDeviceChange(() => {
+      setPreference(modelPreference.read())
+      setModelDraft(prior => ({ mediaModels: prior.mediaModels }))
+    })
+  }, [session, modelPreference])
   // 未手动改选时由设备继承服务端专家的默认模型，不把界面上的回退模型写成显式选择。
   const inheritModel = !session && experts.view.listed?.server && !modelDraft.model
   const selection = session
     ? undefined
     : newModelSelection(catalog.models, {
         ...modelDraft,
-        model: modelDraft.model ?? (experts.model || lastModel),
+        model: modelDraft.model ?? (experts.model || preference?.model),
+        depths: modelDraft.depths ?? preference?.depths,
       })
   function changeModelDraft(change: Selection) {
     const model = change.model ?? selection?.model
@@ -509,7 +517,7 @@ export function DeviceComposer({
       ...prior,
       ...(change.model || change.thinking ? { model } : {}),
       ...(model && change.thinking
-        ? { depths: { ...prior.depths, [model]: change.thinking } }
+        ? { depths: { ...(prior.depths ?? preference?.depths), [model]: change.thinking } }
         : {}),
       ...(change.mediaModels
         ? { mediaModels: { ...prior.mediaModels, ...change.mediaModels } }
@@ -1114,7 +1122,7 @@ export function DeviceComposer({
                   draft={selection}
                   inherited={inheritModel}
                   onDraft={changeModelDraft}
-                  onModelSelected={modelPreference.select}
+                  modelPreference={modelPreference}
                   blocked={
                     running
                       ? "running"
