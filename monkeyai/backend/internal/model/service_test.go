@@ -120,6 +120,7 @@ func TestModelValidation(t *testing.T) {
 	service := NewService(&repositoryStub{})
 	tests := []func(*SaveInput){
 		func(input *SaveInput) { input.APIKey = "" },
+		func(input *SaveInput) { input.Kind = "unknown" },
 		func(input *SaveInput) { input.Protocol = "unknown" },
 		func(input *SaveInput) { input.BaseURL = "file:///tmp/model" },
 		func(input *SaveInput) { input.AdvancedConfig.MaxOutputTokens = 0 },

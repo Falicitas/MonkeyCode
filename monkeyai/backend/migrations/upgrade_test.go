@@ -86,7 +86,7 @@ func TestUpgradeFrom14(t *testing.T) {
 		"69/u prompt_audit", "70/u ldap_auth",
 		"71/u client_distribution_publish", "72/u upload_chunk_size", "73/u client_distribution_online",
 		"74/u expert_resource_access", "75/u notifications_create",
-		"76/u prompt_audit_verdict", "77/u expert_prompt_audit",
+		"76/u prompt_audit_verdict", "77/u expert_prompt_audit", "78/u asr_models",
 	} {
 		index := strings.Index(output, migration)
 		if index <= last {
@@ -107,7 +107,7 @@ func TestUpgradeFrom14(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != latest || latest != 77 || dirty {
+	if version != latest || latest != 78 || dirty {
 		t.Fatalf("迁移状态错误: version=%d, dirty=%v", version, dirty)
 	}
 	var balance, frozen, description, origin, nameI18n string
@@ -137,6 +137,10 @@ func TestUpgradeFrom14(t *testing.T) {
 		AND to_regclass('notifications') IS NOT NULL AND to_regclass('notification_recipients') IS NOT NULL
 		AND to_regclass('oauth_pairing_requests') IS NOT NULL
 		AND to_regclass('resource_imports') IS NOT NULL AND to_regclass('resource_import_bindings') IS NOT NULL
+		AND to_regclass('asr_calls') IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'models'::regclass
+			AND conname IN ('models_kind_check', 'models_protocol_check', 'models_kind_config_check',
+				'models_asr_fields_check', 'models_asr_system_only_check'))
 		AND (SELECT count(*) = 4 FROM information_schema.columns WHERE table_schema = current_schema()
 			AND table_name IN ('skills', 'rules', 'connectors', 'experts') AND column_name = 'origin')
 		AND (SELECT count(*) = 2 FROM information_schema.columns WHERE table_schema = current_schema()
@@ -175,6 +179,19 @@ func TestUpgradeFrom14(t *testing.T) {
  INSERT INTO environment_operations(environment_id,user_id,generation,desired,request_key,request_hash)
  VALUES('00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000001',1,'stopped','stop','hash');`); err != nil {
 		t.Fatal(err)
+	}
+
+	run("goto", "77")
+	// 直接重放 SQL，避免 migrate 按版本号跳过已执行的脚本。
+	for _, direction := range []string{"up", "up", "down", "down"} {
+		path := "000078_asr_models." + direction + ".sql"
+		sql, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(t.Context(), string(sql)); err != nil {
+			t.Fatalf("重放 %s: %v", path, err)
+		}
 	}
 
 	run("goto", "48")

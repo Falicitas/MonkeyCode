@@ -4,15 +4,54 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/config"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func TestASRProbeAccess(t *testing.T) {
+	pool := designAppDatabase(t)
+	cfg := config.Config{PublicURL: "http://localhost:8080", InitialAdminName: "测试管理员", InitialAdminEmail: "probe@example.com", InitialAdminPassword: "probe-test-password"}
+	handler, err := newMemberTestHandler(t.Context(), slog.New(slog.NewTextHandler(io.Discard, nil)), pool, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	const path = "/api/admin/v1/models/asr/probe"
+	const body = `{"provider":"deepseek","api_key":"probe-test-key","provider_options":{"app_key":"probe-app-key"}}`
+	if w := post(path, body, nil); w.Code != http.StatusUnauthorized {
+		t.Fatalf("匿名测试语音模型未被拒绝: %d", w.Code)
+	}
+	login := post("/api/auth/v1/admin/login", `{"email":"probe@example.com","password":"probe-test-password"}`, nil)
+	if len(login.Result().Cookies()) == 0 {
+		t.Fatal("管理员登录失败", login.Code)
+	}
+	w := post(path, body, login.Result().Cookies()[0])
+	if w.Code != http.StatusBadRequest || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "probe-test-key") {
+		t.Fatalf("无效配置应被安全拒绝: %d", w.Code)
+	}
+	var omitted bool
+	if err := pool.QueryRow(t.Context(), `SELECT request_params ? 'body_omitted' AND NOT (request_params ? 'value') FROM audits WHERE action='probe' AND request_params->>'route'=$1`, path).Scan(&omitted); err != nil || !omitted {
+		t.Fatal("语音配置测试审计不应记录请求内容", err)
+	}
+}
 
 func testModelConfiguration(t *testing.T, pool *pgxpool.Pool, handler http.Handler, adminCookie *http.Cookie) {
 	t.Helper()

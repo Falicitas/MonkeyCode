@@ -2428,3 +2428,28 @@ ALTER TABLE experts
     ADD COLUMN IF NOT EXISTS audit_verdict text CHECK (audit_verdict IN ('safe', 'suspicious', 'malicious')),
     ADD COLUMN IF NOT EXISTS audit_safe boolean,
     ADD COLUMN IF NOT EXISTS audit_reason text;
+
+ALTER TABLE models
+    ADD COLUMN IF NOT EXISTS asr_config jsonb,
+    ADD COLUMN IF NOT EXISTS asr_pricing jsonb,
+    DROP CONSTRAINT IF EXISTS models_protocol_check,
+    DROP CONSTRAINT IF EXISTS models_kind_check,
+    DROP CONSTRAINT IF EXISTS models_kind_config_check;
+
+CREATE TABLE IF NOT EXISTS asr_calls (
+    id uuid PRIMARY KEY REFERENCES billing_transactions_keys(id),
+    asr_session_id uuid NOT NULL UNIQUE,
+    user_id uuid NOT NULL REFERENCES users(id),
+    model_id uuid NOT NULL REFERENCES models(id),
+    effective_max_seconds integer NOT NULL CHECK (effective_max_seconds > 0),
+    input_pcm_bytes bigint NOT NULL DEFAULT 0 CHECK (input_pcm_bytes BETWEEN 0 AND effective_max_seconds::bigint * 32000 AND input_pcm_bytes % 2 = 0),
+    audio_ms bigint NOT NULL DEFAULT 0 CHECK (audio_ms BETWEEN 0 AND input_pcm_bytes / 32),
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'delivering', 'written', 'failed', 'cancelled')),
+    error_code text NOT NULL DEFAULT '',
+    reason text NOT NULL DEFAULT '',
+    provider_task_id text NOT NULL DEFAULT '',
+    provider_audio_ms bigint,
+    started_at timestamptz NOT NULL DEFAULT now(),
+    completed_at timestamptz,
+    expires_at timestamptz NOT NULL DEFAULT (now() + interval '6 minutes')
+);

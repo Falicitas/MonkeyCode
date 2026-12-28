@@ -8,6 +8,26 @@ MonkeyAI 的统一 Go 后端，同时承接管理后台和 AI Work Agent 的请�
 
 `internal/designcatalog` 负责版本化发布包校验、逻辑源文件恢复、不可变快照及离线目录；`resourceimport` 负责分区发现、计划确认、回执与重试。资源 base 为 `/api/v1/design-resources`，JSON/ZIP 使用现有 Agent 认证，媒体使用独立短期 JWT。配置和管理员操作见 [设计资源导入指南](../design/design-resource-import.md)，接口定义见 `api/agent.yaml`、`api/admin.yaml`。
 
+## 聊天语音输入
+
+完整握手、参数、事件示例、计费边界及联调清单见[聊天语音输入客户端接入指南](../design/asr-client-api.md)。本仓提供服务端接口，不包含桌面录音和输入框实现。
+
+四种语音服务都会预填模型名称，管理员可以直接修改。名称用于目录和调用标识，接入协议由语音服务决定。百炼和火山分别将名称传给上游的 `payload.model` 和 `request.model_name`，需填写上游支持的值。百智云和 DeepSeek 的接口不接收模型名称，改名不会改变上游请求格式。
+
+「百炼实时语音」默认使用 [`paraformer-realtime-v2`](https://help.aliyun.com/zh/model-studio/paraformer-client-events)，也可填写 [`fun-asr-realtime-2026-02-28`](https://help.aliyun.com/zh/model-studio/fun-asr-client-events)。在两种模型均已开通的同一业务空间和地域，可共用完整的 WSS 地址和 API Key。
+
+Base URL 示例：`wss://{workspace_id}.{region}.maas.aliyuncs.com/api-ws/v1/inference`。请将占位符替换为实际值，无需另填业务空间 ID 和地域。自定义网关直接填写完整识别接口地址。旧版 Paraformer 请求未提供地址时，仍可使用原有空间和地域生成地址。
+
+在新增或编辑语音模型时点击「测试识别」，服务端会把内置中文样本（约 5.67 秒，按 16 kHz 单声道 PCM S16LE 读取）发送给选定的上游。测试使用当前表单中的地址、凭据、代理和识别参数；不保存模型、不扣用户积分，但上游可能收费。实际转写与原句忽略标点、空白后比较；指定非中文语言时可能不匹配。修改地址、服务或代理后须重新填写凭据再测试。
+
+管理员新增系统语音模型并授权后，通过 `/api/admin/v1/settings/asr` 设置默认项。桌面端用账号令牌请求 `GET /api/v1/models?kind=asr`，再用 `model:invoke` 调用密钥连接 `WS /v1/audio/realtime`。默认项仅供预选，不能省略 `model`。
+
+1. 发 `{"type":"session.start","model":"<目录中的 model>"}`。收到 `session.created` 后以本次 `max_duration_seconds` 为准。默认 60 秒，最长 120 秒，余额可能缩短本次时限。
+2. 实时发送 16 kHz 单声道 S16LE 二进制 PCM，推荐每帧 100–200 毫秒。空帧与心跳不延长 5 秒断流期限。按 `segment_id` 覆盖 `transcript.delta`，以 `transcript.final` 确认分句。批量上游不发增量。
+3. 发送一次 `{"type":"input.commit"}` 后保持连接等待；到限自动提交。只用 `session.completed.text` 回填草稿，不自动发送。关闭连接表示取消，收到 `error` 后不可重放。仅在成功写出非空完成事件后按接纳的 PCM 字节数计费，不按供应商取整时长计费。
+
+使用火山双密钥时，控制面与代理必须共享受保护的运行状态目录。正式启用前需核对供应商鉴权、地域与钱包结算。曾联测异步录音文件模型的环境，应在升级前确认旧版暂存录音已清理。
+
 ## 技术选型
 
 | 领域 | 选型 |

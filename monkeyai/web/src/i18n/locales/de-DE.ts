@@ -447,6 +447,9 @@ export const deDE = {
     "migrationIssues": "Alte Kontingente prüfen: {{count}}"
   },
   modelUi: {
+    "defaultBadge": "Standard",
+    "setDefault": "Als Standard festlegen",
+    "clearDefault": "Standard aufheben",
     "model": "Modell",
     "test": "Testen",
     "send": "Senden",

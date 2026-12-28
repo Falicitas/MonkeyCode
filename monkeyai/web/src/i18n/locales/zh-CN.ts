@@ -172,6 +172,9 @@ export const zhCN = {
     "migrationIssues": "旧额度配置待核实 {{count}} 项"
   },
   modelUi: {
+    "defaultBadge": "默认",
+    "setDefault": "设为默认",
+    "clearDefault": "取消默认",
     "model": "模型",
     "test": "测试",
     "send": "发送",

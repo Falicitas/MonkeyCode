@@ -447,6 +447,9 @@ export const es419 = {
     "migrationIssues": "Cuotas anteriores por verificar: {{count}}"
   },
   modelUi: {
+    "defaultBadge": "Predeterminado",
+    "setDefault": "Establecer como predeterminado",
+    "clearDefault": "Quitar como predeterminado",
     "model": "modelo",
     "test": "Probar",
     "send": "Enviar",

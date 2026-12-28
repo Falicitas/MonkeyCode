@@ -92,6 +92,17 @@ func (q *Queries) ListSettings(ctx context.Context) ([]ListSettingsRow, error) {
 	return items, nil
 }
 
+const lockASRDefault = `-- name: LockASRDefault :one
+SELECT id FROM models WHERE id=$1 AND kind='asr' AND ownership_type='system'
+    AND enabled AND deleted_at IS NULL FOR SHARE
+`
+
+func (q *Queries) LockASRDefault(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRow(ctx, lockASRDefault, id)
+	err := row.Scan(&id)
+	return id, err
+}
+
 const patchClientAccess = `-- name: PatchClientAccess :one
 INSERT INTO settings (key,value,schema_version,updated_by_user_id)
 VALUES ('authentication',jsonb_build_object('client_access_policy', jsonb_build_object($1::text, $2::boolean)),1,$3::uuid)

@@ -108,6 +108,7 @@ type ProxyResolver interface {
 }
 
 type Service struct {
+	asrStateDir             string
 	network                 netpolicy.Reader
 	proxies                 ProxyResolver
 	repository              Repository
@@ -217,6 +218,11 @@ func (s *Service) List(ctx context.Context, ownership string) ([]Model, error) {
 }
 
 func (s *Service) Create(ctx context.Context, ownerUserID string, input SaveInput) (Model, error) {
+	if input.Kind == KindASR {
+		if err := s.prepareASR(&input, Model{}); err != nil {
+			return Model{}, err
+		}
+	}
 	item, err := systemModelFromInput(input)
 	if err != nil {
 		return Model{}, err
@@ -258,6 +264,14 @@ func (s *Service) Update(ctx context.Context, id, actorUserID string, input Save
 	if existing.OwnershipType != "system" {
 		return Model{}, errors.New("个人模型不能由管理员修改")
 	}
+	if existing.Kind == KindASR || input.Kind == KindASR {
+		if existing.Kind != input.Kind {
+			return Model{}, errors.New("语音模型不能变更资源类型")
+		}
+		if err := s.prepareASR(&input, existing); err != nil {
+			return Model{}, err
+		}
+	}
 	input.AdvancedConfig.preserveReasoning(existing.AdvancedConfig)
 	item, err := systemModelFromInput(input)
 	if err != nil {
@@ -286,7 +300,7 @@ func (s *Service) Update(ctx context.Context, id, actorUserID string, input Save
 	if err := s.prepareEmbeddingUpdate(existing, &item); err != nil {
 		return Model{}, err
 	}
-	if len(input.ProviderOptions) == 0 {
+	if item.Kind != KindASR && len(input.ProviderOptions) == 0 {
 		item.ProviderOptions = existing.ProviderOptions
 	}
 	updated, err := s.repository.Update(ctx, item)
@@ -300,6 +314,15 @@ func (s *Service) Update(ctx context.Context, id, actorUserID string, input Save
 }
 
 func (s *Service) SetEnabled(ctx context.Context, id string, enabled bool) (Model, error) {
+	if enabled {
+		m, err := s.repository.Get(ctx, id)
+		if err != nil {
+			return Model{}, err
+		}
+		if m.Kind == KindASR && !m.supportsASR() {
+			return Model{}, errors.New("语音供应商、模型、协议和参数不匹配")
+		}
+	}
 	item, err := s.repository.SetEnabled(ctx, id, enabled)
 	if err == nil && item.Kind == KindEmbedding {
 		s.notifyEmbeddingChange(ctx)
@@ -332,6 +355,9 @@ func (s *Service) AgentModels(ctx context.Context, userID string) ([]AgentModel,
 	}
 	result := make([]AgentModel, 0, len(models))
 	for _, item := range models {
+		if item.Kind == KindASR && (item.OwnershipType != "system" || !item.Enabled || item.ASRConfig == nil || !item.supportsASR()) {
+			continue
+		}
 		var imageConfig *AgentImageConfig
 		if item.Kind == KindImage && item.ImageConfig != nil {
 			cap := ImageCapabilities{}
@@ -395,6 +421,11 @@ func (s *Service) AgentModels(ctx context.Context, userID string) ([]AgentModel,
 				entry.Creator = item.Creator
 			}
 		}
+		if item.Kind == KindASR {
+			entry.Provider = item.Provider
+			entry.Default = new(bool)
+			entry.ASRConfig = &AgentASRConfig{Language: item.ASRConfig.Language, MaxSeconds: item.ASRConfig.MaxSeconds, Stream: item.Protocol == ProtocolRealtime && !strings.HasSuffix(item.BaseURL, "/bigmodel_nostream")}
+		}
 		result = append(result, entry)
 	}
 	return result, nil
@@ -418,7 +449,7 @@ func (s *Service) Resolve(ctx context.Context, credential, requestedModel string
 		return Target{}, err
 	}
 	item, ok := selectModelReference(candidates, ref)
-	if !ok {
+	if !ok || item.Kind == KindASR {
 		return Target{}, ErrUnauthorized
 	}
 	proxyURL := ""
@@ -457,6 +488,7 @@ func modelFromInput(input SaveInput) (Model, error) {
 		provider = ProviderPassthrough
 	}
 	item := Model{
+		ASRConfig: input.ASRConfig, ASRPricing: input.ASRPricing,
 		ModelID:          strings.TrimSpace(input.ModelID),
 		DisplayName:      strings.TrimSpace(input.DisplayName),
 		Protocol:         input.Protocol,
@@ -474,6 +506,16 @@ func modelFromInput(input SaveInput) (Model, error) {
 		CreditMultiplier: input.CreditMultiplier,
 		Authorization:    normalizeAuthorization(input.Authorization),
 		TagIDs:           input.TagIDs,
+	}
+	if kind == KindASR {
+		if input.OwnershipType != "" && input.OwnershipType != "system" {
+			return Model{}, errors.New("语音模型由管理员配置")
+		}
+		if err := validateASR(&item); err != nil {
+			return Model{}, err
+		}
+	} else if input.ASRConfig != nil || input.ASRPricing != nil {
+		return Model{}, errors.New("非语音模型不能配置语音参数")
 	}
 	if item.ModelID == "" || item.DisplayName == "" || item.BaseURL == "" {
 		return Model{}, errors.New("model_id、display_name 和 base_url 不能为空")
@@ -500,11 +542,11 @@ func modelFromInput(input SaveInput) (Model, error) {
 		if err := validateEmbeddingModel(&item); err != nil {
 			return Model{}, err
 		}
-	} else {
+	} else if kind != KindASR {
 		return Model{}, errors.New("kind 无效")
 	}
 	parsed, err := url.Parse(item.BaseURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https" && !(kind == KindASR && parsed.Scheme == "wss")) || parsed.Hostname() == "" || parsed.User != nil {
 		if err != nil {
 			slog.With("error", err, "module", "model").Warn("解析模型配置失败")
 		}
@@ -516,7 +558,7 @@ func modelFromInput(input SaveInput) (Model, error) {
 	if kind == KindText && (item.AdvancedConfig.ContextWindowTokens <= 0 || item.AdvancedConfig.MaxOutputTokens <= 0) {
 		return Model{}, errors.New("上下文和最大输出 Token 必须大于 0")
 	}
-	if (kind == KindImage || kind == KindVideo) && item.CreditMultiplier == 0 {
+	if (kind == KindImage || kind == KindVideo || kind == KindASR) && item.CreditMultiplier == 0 {
 		item.CreditMultiplier = 1
 	}
 	if item.CreditMultiplier <= 0 {

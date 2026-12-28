@@ -12,9 +12,10 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/emaildomain"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/memberpolicy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/resource"
+	"github.com/google/uuid"
 )
 
-var Keys = []string{"branding", "authentication", "email", "billing", "session_reporting", "proxies", "mcp", "model_network", memberpolicy.Key}
+var Keys = []string{"branding", "authentication", "email", "billing", "session_reporting", "proxies", "mcp", "model_network", memberpolicy.Key, "asr"}
 
 var defaultSessionReporting = json.RawMessage(`{"enabled":true,"level":"stats"}`)
 
@@ -56,6 +57,8 @@ func (s *Service) Get(ctx context.Context, key string) (Record, error) {
 	record, err := s.store.Get(ctx, key)
 	if errors.Is(err, ErrNotFound) {
 		switch key {
+		case "asr":
+			return Record{Key: key, Value: json.RawMessage(`{"default_model_id":null}`), SchemaVersion: 1}, nil
 		case "model_network":
 			return Record{Key: key, Value: json.RawMessage(emptyNetworkPolicy), SchemaVersion: 1}, nil
 		case memberpolicy.Key:
@@ -250,7 +253,7 @@ func (s *Service) AgentConfig(ctx context.Context) (Config, error) {
 	config := Config{Settings: make(map[string]json.RawMessage)}
 	seenSessionReporting := false
 	for _, record := range records {
-		if record.Key == "branding" || record.Key == "proxies" || record.Key == "mcp" || record.Key == "model_network" {
+		if record.Key == "branding" || record.Key == "proxies" || record.Key == "mcp" || record.Key == "model_network" || record.Key == "asr" {
 			continue
 		}
 		value, err := redact(record.Key, record.Value, true)
@@ -393,6 +396,11 @@ func (s *Service) mergeSecrets(ctx context.Context, key string, value json.RawMe
 
 func validate(key string, value map[string]json.RawMessage) error {
 	switch key {
+	case "asr":
+		id, ok := value["default_model_id"]
+		if !ok || len(value) != 1 || (string(id) != "null" && uuid.Validate(rawString(id)) != nil) {
+			return errors.New("仅允许设置 default_model_id 为模型 ID 或 null")
+		}
 	case "mcp", "model_network":
 		_, err := parseBlockedCIDRs(value["blocked_cidrs"])
 		return err

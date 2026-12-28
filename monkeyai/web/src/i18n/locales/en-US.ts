@@ -172,6 +172,9 @@ export const enUS = {
     "migrationIssues": "Legacy quotas to verify: {{count}}"
   },
   modelUi: {
+    "defaultBadge": "Default",
+    "setDefault": "Set as default",
+    "clearDefault": "Clear default",
     "model": "model",
     "test": "Test",
     "send": "Send",

@@ -59,6 +59,8 @@ LDAP 服务账号绑定失败时，按响应中的 `trace_id` 查找 WARN 事件
 
 HTTP 非成功、200 业务错误、JSON-RPC、SSE 和轮询终态都适用。按 `request_id`、`job_id` 或 `transaction_id` 关联日志，查看 `upstream_status`、`upstream_request_id`、`upstream_error_code` 和 `error`。上游错误和本地读取错误同时发生时，`error` 保留读取错误原文，上游错误正文单独限量保留在 `upstream_body`，超限标记 `upstream_body_truncated`。不要记录请求正文、认证头、成功的生成内容或令牌响应；针对实际密钥值脱敏，不删除整条错误。代理转发、客户端提示和计费语义不因日志改变。
 
+语音识别和管理员「测试识别」共用 `event=upstream.failed module=asr`。按 `request_id` 关联请求，结合 `provider`、`model_id`、`stage` 定位批量提交或实时握手、收发等阶段。HTTP 失败查看 `upstream_status`、`error` 和可用的 `upstream_body`；错误正文最多采集 16 KiB，WebSocket 握手失败时客户端库最多提供前 1024 字节。HTTP 200 业务失败及实时错误事件只提取错误信息，不打印完整识别结果或音频 Data URI。
+
 回归测试使用 `logging.New` 和 WARN 级别，断言最终 JSON 包含上游原因、关联标识，不含凭证，并核对对外响应。
 
 ## 部署

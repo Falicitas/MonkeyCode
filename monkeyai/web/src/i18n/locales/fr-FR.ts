@@ -447,6 +447,9 @@ export const frFR = {
     "migrationIssues": "Anciens quotas à vérifier : {{count}}"
   },
   modelUi: {
+    "defaultBadge": "Par défaut",
+    "setDefault": "Définir par défaut",
+    "clearDefault": "Retirer par défaut",
     "model": "modèle",
     "test": "Tester",
     "send": "Envoyer",

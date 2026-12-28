@@ -20,6 +20,8 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/extension"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/agentconfig"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/apikey"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/asr"
+	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/asrproxy"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/audit"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/billing"
 	"github.com/chaitin/MonkeyCode/monkeyai/backend/internal/clientdist"
@@ -204,6 +206,7 @@ func newHandler(logger *slog.Logger, database httpapi.Pinger) http.Handler {
 	router.NotFound(web.NotFound)
 	router.MethodNotAllowed(web.MethodNotAllowed)
 	proxy.NewProxy(nil, logger).Register(router)
+	asrproxy.New(nil, nil, nil, nil, nil).Register(router)
 	imageproxy.NewProxy(nil, nil, nil, nil, nil).Register(router)
 	videoproxy.New(nil, nil, nil, nil).Register(router)
 	router.Mount("/", httpapi.New(logger, database, admin, agent, auth))
@@ -247,6 +250,7 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	if err != nil {
 		return nil, err
 	}
+	models.WithASR(cfg.RuntimeStateDir)
 	initCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	err = storage.Init(initCtx)
 	cancel()
@@ -309,6 +313,10 @@ func newApplicationHandlerWithMembers(ctx context.Context, logger *slog.Logger, 
 	admin := chi.NewRouter()
 	admin.Use(identities.RequireAdmin, rootGroup, auditAdmin)
 	console := chi.NewRouter()
+	console.With(identities.RequireAdmin, rootGroup, audits.MetadataMiddleware(adminActor)).Post("/models/asr/probe",
+		asrproxy.NewProbe(models, func(ctx context.Context, target model.ASRTarget) (asr.Adapter, error) {
+			return asr.Open(ctx, target, target.ASRConfig.Language, settings.ModelBlockedCIDRs)
+		}))
 	promptaudit.NewService(pool, skills, models).RegisterAdmin(console.With(identities.RequireAdmin, rootGroup, audits.MetadataMiddleware(adminActor)))
 	identities.RegisterAdminTokens(console.With(identities.RequireAdmin, rootGroup, audits.MetadataMiddleware(adminActor)))
 	shared := console.With(identities.RequireAdminOrGroupSupervisor, rootGroup, auditAdmin)

@@ -447,6 +447,9 @@ export const koKR = {
     "migrationIssues": "이전 할당량 확인 필요: {{count}}건"
   },
   modelUi: {
+    "defaultBadge": "기본",
+    "setDefault": "기본값으로 설정",
+    "clearDefault": "기본값 해제",
     "model": "모델",
     "test": "테스트",
     "send": "보내기",

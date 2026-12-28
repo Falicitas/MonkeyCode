@@ -2425,7 +2425,7 @@ paths:
         name: category
         schema:
           type: string
-          enum: [model, tool, image, video, environment, other]
+          enum: [model, tool, image, video, asr, environment, other]
       - in: query
         name: mode
         schema:
@@ -2838,6 +2838,10 @@ paths:
       summary: 读取 Agent 模型目录
       description: 仅包含启用的系统授权模型、自有模型和收到分享的模型，同时返回模型代理地址与鉴权方式。版本只覆盖模型目录和代理信息。客户端在原请求上读取审核状态，无需额外参数。仅作者看到首版未发布条目；更新待审只标记原行，显示和使用的仍是正式版。筛选、计数和分页包含匹配的首版条目，审核状态变化会更新列表版本。
       parameters:
+      - name: kind
+        in: query
+        description: asr 仅列出已启用且已授权的系统语音模型，不包含个人草稿。将所选项的 model 原样传给 /v1/audio/realtime 的 session.start。
+        schema: {type: string, enum: [asr]}
       - $ref: '#/components/parameters/IfNoneMatch'
       - $ref: '#/components/parameters/AgentSearch'
       - $ref: '#/components/parameters/AgentOwner'
@@ -4774,6 +4778,95 @@ paths:
       schema:
         type: string
         format: uuid
+  /v1/audio/realtime:
+    get:
+      summary: 建立语音识别 WebSocket 会话
+      description: |
+        一次连接只识别一段录音。先用 OAuth 访问令牌查询 GET /api/v1/models?kind=asr，
+        将 model_gateway.base_url 的 HTTPS 换成 WSS，保留 /v1 并追加 /audio/realtime。
+        握手使用具有 model:invoke 权限的调用密钥，X-Api-Key 优先于 Authorization Bearer，不能用 OAuth 令牌代替。
+
+        101 后 10 秒内发送 session.start，显式指定模型。收到 session.created 后才能发送二进制 PCM。
+        录音中按 segment_id 覆盖 transcript.delta 快照，按 segment_index 排列 transcript.final。
+        非流式上游也使用此接口，录音时无增量，提交后返回一条完整分句。
+
+        手动停止时发送一次 input.commit 并停发音频，录满则由服务端自动提交。
+        两种情况都要继续读取，直到 session.completed 或 error。只有 session.completed 表示整次成功，
+        以其 text 为准，不要重复追加预览。主动关闭连接表示放弃尚未完成的识别，不支持续传或重放。
+        按接纳的音频时长计费，只有服务端成功写出非空完成结果才扣费。断线不代表一定未扣费。
+        完整时序和联调清单见 monkeyai/design/asr-client-api.md。
+      security: [{ModelInvocationKey: []}, {ModelApiKey: []}]
+      parameters:
+        - name: X-MAI-Session-ID
+          in: header
+          description: 关联的聊天会话 ID；与服务端生成的本次录音 session_id 不同。没有关联时省略。
+          schema: {type: string}
+        - name: X-MAI-Parent-Session-ID
+          in: header
+          description: 关联聊天的父会话 ID，仅在提供 X-MAI-Session-ID 时使用。
+          schema: {type: string}
+        - name: X-MAI-Machine-ID
+          in: header
+          description: 兼容现有调用方的设备标识，语音网关不依赖此字段。
+          schema: {type: string}
+      responses:
+        '101':
+          description: WebSocket 升级成功，尚未就绪。后续模型授权和识别错误通过 error 事件返回，连接中断时可能没有终态。
+          headers:
+            Upgrade: {schema: {type: string, const: websocket}}
+            Connection: {schema: {type: string, const: Upgrade}}
+        '401': {description: 调用密钥缺失、无效或不具备 model:invoke 权限}
+        '403': {description: 聊天会话关联校验未通过或 WebSocket 来源不被允许}
+        '429': {description: 网关连接数达到上限}
+        '503': {description: 语音网关或所需的会话服务不可用}
+      x-websocket:
+        description: 示例按消息顺序排列。client 和 server 的值是各自发送的 JSON；binary 只标注 PCM 消息数和每条字节数，不是线上 JSON 消息。
+        clientToServer:
+          text:
+            description: 每条消息为一个 UTF-8 JSON 对象，最多 8192 字节。
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/ASRSessionStart'
+                - $ref: '#/components/schemas/ASRInputCommit'
+          binary:
+            description: |
+              16 kHz、单声道、有符号 16 位小端原始 PCM。不要添加 WAV 头、Base64 或 JSON 包装。
+              每条有效消息长度为偶数，最多 32000 字节。按真实采集节奏发送，推荐 100–200 ms（3200–6400 字节）。
+              就绪后及录音中连续 5 秒无有效音频会超时，空消息和心跳不续期。提交后不再判断音频断流。
+            encoding: pcm_s16le
+            sampleRateHz: 16000
+            channels: 1
+            maxBytes: 32000
+        serverToClient:
+          text:
+            description: 每条消息为一个 JSON 对象。error 可能是首条响应；收到任一终态后不再发送业务消息。
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/ASRSessionCreated'
+                - $ref: '#/components/schemas/ASRTranscriptDelta'
+                - $ref: '#/components/schemas/ASRTranscriptFinal'
+                - $ref: '#/components/schemas/ASRSessionCompleted'
+                - $ref: '#/components/schemas/ASRError'
+        examples:
+          realtime:
+            - client: {type: session.start, model: 'paraformer-realtime-v2@10111111-1111-4111-8111-111111111111', parameters: {language: zh-CN, speaker_diarization: false}}
+            - server: {type: session.created, session_id: s1, task: speech-to-text, max_duration_seconds: 60}
+            - binary: {messages: 8, bytesPerMessage: 6400}
+            - server: {type: transcript.delta, session_id: s1, segment_id: segment-1, segment_index: 1, text: 会议改到上午}
+            - binary: {messages: 8, bytesPerMessage: 6400}
+            - server: {type: transcript.delta, session_id: s1, segment_id: segment-1, segment_index: 1, text: 会议改到下午}
+            - client: {type: input.commit}
+            - server: {type: transcript.final, session_id: s1, segment_id: segment-1, segment_index: 1, text: 会议改到下午。, start_time_ms: 0, end_time_ms: 3200, final: true}
+            - server: {type: session.completed, session_id: s1, reason: user_commit, text: 会议改到下午。, duration_ms: 3200}
+          batch:
+            - client: {type: session.start, model: 'deepseek-asr@20222222-2222-4222-8222-222222222222'}
+            - server: {type: session.created, session_id: s2, task: speech-to-text, max_duration_seconds: 30}
+            - binary: {messages: 150, bytesPerMessage: 6400}
+            - server: {type: transcript.final, session_id: s2, segment_id: segment-1, segment_index: 1, text: 请整理会议记录。, final: true}
+            - server: {type: session.completed, session_id: s2, reason: duration_limit, text: 请整理会议记录。, duration_ms: 30000}
+          unauthorizedModel:
+            - client: {type: session.start, model: 'deepseek-asr@30333333-3333-4333-8333-333333333333'}
+            - server: {type: error, session_id: s3, code: model_unavailable, message: 模型不可用，请刷新目录}
   /v1/images/inputs:
     post:
       summary: 上传当前用户的生图参考图片
@@ -6978,7 +7071,7 @@ components:
           enum: [charge, refund]
         category:
           type: string
-          enum: [model, tool, image, video, environment, other]
+          enum: [model, tool, image, video, asr, environment, other]
         item_name:
           type: string
         credit_delta:
@@ -7056,6 +7149,8 @@ components:
       - page_size
       additionalProperties: false
       properties:
+        default_asr_model: {type: [string, 'null'], description: 默认模型调用标识，不可见时返回 null}
+        default_asr_model_id: {type: [string, 'null'], format: uuid}
         version:
           $ref: '#/components/schemas/ResourceVersion'
         total_count: {type: integer, minimum: 0}
@@ -7585,6 +7680,108 @@ components:
           type: string
           enum: [api_key]
           description: 模型代理使用用户创建的调用密钥鉴权。
+    ASRSessionStart:
+      type: object
+      required: [type, model]
+      properties:
+        type: {type: string, const: session.start}
+        model:
+          type: string
+          pattern: '\S'
+          description: 推荐直接使用语音目录的 model（model_id@UUID）。兼容 UUID 或唯一匹配的模型名；不回退默认项。
+        parameters:
+          type: object
+          additionalProperties: false
+          properties:
+            language:
+              type: string
+              enum: [auto, zh, zh-CN, en, en-US, ja, ko, yue, de, fr, ru]
+              description: 省略时沿用模型配置，auto 表示自动识别。具体语言须受所选模型支持。
+            speaker_diarization: {type: boolean, const: false, description: 本期不支持说话人分离}
+            prompt: {type: string, const: '', description: 仅兼容空字符串}
+            hotwords: {type: array, maxItems: 0, items: {type: string}, description: 仅兼容空数组}
+    ASRInputCommit:
+      type: object
+      description: 至少发送一条有效音频后才能提交。手动提交后重复提交或继续发音频将触发 client_error；自动到限后忽略迟到的提交和音频。
+      required: [type]
+      properties:
+        type: {type: string, const: input.commit}
+    ASRSessionCreated:
+      type: object
+      required: [type, session_id, task, max_duration_seconds]
+      properties:
+        type: {type: string, const: session.created}
+        session_id: {type: string, minLength: 1, description: 服务端为本次连接生成的录音标识}
+        task: {type: string, const: speech-to-text}
+        max_duration_seconds:
+          type: integer
+          minimum: 1
+          maximum: 120
+          description: 当次实际录音上限（秒）。余额不足时可能比目录上限短，跨界尾帧只接纳剩余样本。
+    ASRTranscriptSegment:
+      type: object
+      required: [session_id, segment_id, segment_index, text]
+      properties:
+        session_id: {type: string, minLength: 1}
+        segment_id: {type: string, minLength: 1, description: 同一分句多次更新使用同一标识}
+        segment_index: {type: integer, minimum: 1, description: 会话内的分句顺序}
+        text: {type: string, description: 当前分句的完整文本，不是可直接追加的字符差量}
+    ASRTranscriptDelta:
+      description: 可选的中间快照，替换同一段的旧预览。
+      allOf:
+        - $ref: '#/components/schemas/ASRTranscriptSegment'
+        - type: object
+          required: [type]
+          properties:
+            type: {type: string, const: transcript.delta}
+    ASRTranscriptFinal:
+      description: 一个分句的最终结果，可没有前置 delta；并非整次会话的成功终态。
+      allOf:
+        - $ref: '#/components/schemas/ASRTranscriptSegment'
+        - type: object
+          required: [type, final]
+          properties:
+            type: {type: string, const: transcript.final}
+            final: {type: boolean, const: true}
+            start_time_ms: {type: integer, format: int64, minimum: 0, description: 可选的分句起点（毫秒）}
+            end_time_ms: {type: integer, format: int64, minimum: 0, description: 可选的分句终点（毫秒）}
+            speaker_id: {type: integer, description: 兼容字段，本期不依赖说话人标识}
+    ASRSessionCompleted:
+      type: object
+      description: 唯一成功终态。全文可能为空，完成事件不代表钱包已完成结算。
+      required: [type, session_id, reason, text, duration_ms]
+      properties:
+        type: {type: string, const: session.completed}
+        session_id: {type: string, minLength: 1}
+        reason: {type: string, enum: [user_commit, duration_limit], description: 分别表示手动提交和达到本次录音上限}
+        text: {type: string, description: 按分句顺序拼接的完整转写，空结果返回空字符串}
+        duration_ms: {type: integer, format: int64, minimum: 0, maximum: 120000, description: 已接纳的 PCM 总字节数除以 32 后向下取整，含实际静音样本}
+    ASRError:
+      type: object
+      description: 失败终态。按 code 处理，不以 message 文案作判断，服务端随后关闭连接。
+      required: [type, session_id, code, message]
+      properties:
+        type: {type: string, const: error}
+        session_id: {type: string, minLength: 1}
+        code:
+          type: string
+          enum:
+            - invalid_start
+            - model_unavailable
+            - unsupported_option
+            - unsupported_audio
+            - client_error
+            - audio_idle_timeout
+            - insufficient_balance
+            - wallet_unavailable
+            - service_busy
+            - provider_auth_error
+            - provider_connection_error
+            - provider_timeout
+            - provider_error
+            - realtime_interrupted
+            - internal_error
+        message: {type: string, description: 可展示的错误说明，不包含供应商凭据}
     ImageInputFile:
       type: object
       required: [file_id, mime_type, width, height, expires_at]
@@ -7761,11 +7958,21 @@ components:
           description: Agent 向用户展示的模型名称。
         protocol:
           type: string
-          enum: [openai_chat_completions, openai_responses, anthropic, image_generation, video_generation, openai_embeddings]
+          enum: [openai_chat_completions, openai_responses, anthropic, image_generation, video_generation, openai_embeddings, asr_realtime_ws, asr_batch_http]
           description: MonkeyAI 与上游服务通信时使用的协议。
         kind:
           type: string
-          enum: [text, image, video, embedding]
+          enum: [text, image, video, embedding, asr]
+        provider: {type: string}
+        default: {type: boolean}
+        asr_config:
+          type: object
+          required: [language, speaker_diarization, max_duration_seconds, supports_stream]
+          properties:
+            language: {type: string}
+            speaker_diarization: {const: false}
+            max_duration_seconds: {type: integer, minimum: 1, maximum: 120}
+            supports_stream: {type: boolean}
         image_config:
           $ref: '#/components/schemas/AgentImageConfig'
         image_pricing:

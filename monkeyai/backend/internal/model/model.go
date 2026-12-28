@@ -197,40 +197,48 @@ type Authorization struct {
 }
 
 type Model struct {
-	Creator          *Subject           `json:"-"`
-	SharedUsers      []Subject          `json:"-"`
-	SharedGroups     *[]resource.Object `json:"shared_groups,omitempty"`
-	ID               string             `json:"id"`
-	OwnershipType    string             `json:"ownership_type"`
-	OwnerUserID      string             `json:"-"`
-	User             resource.User      `json:"user"`
-	ModelID          string             `json:"model_id"`
-	DisplayName      string             `json:"display_name"`
-	Protocol         Protocol           `json:"protocol"`
-	Kind             Kind               `json:"kind"`
-	Provider         Provider           `json:"provider"`
-	ProviderOptions  json.RawMessage    `json:"-"`
-	ImageConfig      *ImageConfig       `json:"image_config,omitempty"`
-	ImagePricing     *ImagePricing      `json:"image_pricing,omitempty"`
-	VideoConfig      *VideoConfig       `json:"video_config,omitempty"`
-	VideoPricing     *VideoPricing      `json:"video_pricing,omitempty"`
-	EmbeddingConfig  *EmbeddingConfig   `json:"embedding_config,omitempty"`
-	BaseURL          string             `json:"base_url"`
-	ProxyID          string             `json:"proxy_id"`
-	APIKey           string             `json:"-"`
-	GrantorUserID    string             `json:"-"`
-	APIKeyConfigured bool               `json:"api_key_configured"`
-	AdvancedConfig   AdvancedConfig     `json:"advanced_config"`
-	CreditMultiplier float64            `json:"credit_multiplier"`
-	Authorization    Authorization      `json:"authorization"`
-	Tags             []resource.Object  `json:"tags"`
-	TagIDs           []string           `json:"-"`
-	Enabled          bool               `json:"enabled"`
-	CreatedAt        time.Time          `json:"created_at"`
-	UpdatedAt        time.Time          `json:"updated_at"`
+	ASRConfig           *ASRConfig         `json:"asr_config,omitempty"`
+	ASRPricing          *ASRPricing        `json:"asr_pricing,omitempty"`
+	ASROptions          *ASROptions        `json:"provider_options,omitempty"`
+	AppKeyConfigured    bool               `json:"app_key_configured,omitempty"`
+	AccessKeyConfigured bool               `json:"access_key_configured,omitempty"`
+	Creator             *Subject           `json:"-"`
+	SharedUsers         []Subject          `json:"-"`
+	SharedGroups        *[]resource.Object `json:"shared_groups,omitempty"`
+	ID                  string             `json:"id"`
+	OwnershipType       string             `json:"ownership_type"`
+	OwnerUserID         string             `json:"-"`
+	User                resource.User      `json:"user"`
+	ModelID             string             `json:"model_id"`
+	DisplayName         string             `json:"display_name"`
+	Protocol            Protocol           `json:"protocol"`
+	Kind                Kind               `json:"kind"`
+	Provider            Provider           `json:"provider"`
+	ProviderOptions     json.RawMessage    `json:"-"`
+	ImageConfig         *ImageConfig       `json:"image_config,omitempty"`
+	ImagePricing        *ImagePricing      `json:"image_pricing,omitempty"`
+	VideoConfig         *VideoConfig       `json:"video_config,omitempty"`
+	VideoPricing        *VideoPricing      `json:"video_pricing,omitempty"`
+	EmbeddingConfig     *EmbeddingConfig   `json:"embedding_config,omitempty"`
+	BaseURL             string             `json:"base_url"`
+	ProxyID             string             `json:"proxy_id"`
+	APIKey              string             `json:"-"`
+	GrantorUserID       string             `json:"-"`
+	APIKeyConfigured    bool               `json:"api_key_configured"`
+	AdvancedConfig      AdvancedConfig     `json:"advanced_config"`
+	CreditMultiplier    float64            `json:"credit_multiplier"`
+	Authorization       Authorization      `json:"authorization"`
+	Tags                []resource.Object  `json:"tags"`
+	TagIDs              []string           `json:"-"`
+	Enabled             bool               `json:"enabled"`
+	CreatedAt           time.Time          `json:"created_at"`
+	UpdatedAt           time.Time          `json:"updated_at"`
 }
 
 type AgentModel struct {
+	ASRConfig           *AgentASRConfig    `json:"asr_config,omitempty"`
+	Provider            Provider           `json:"provider,omitempty"`
+	Default             *bool              `json:"default,omitempty"`
 	OwnershipType       string             `json:"ownership_type"`
 	User                resource.User      `json:"user"`
 	Creator             *Subject           `json:"creator,omitempty"`
@@ -286,6 +294,9 @@ type Subjects struct {
 }
 
 type SaveInput struct {
+	ASRConfig        *ASRConfig      `json:"asr_config,omitempty"`
+	ASRPricing       *ASRPricing     `json:"asr_pricing,omitempty"`
+	OwnershipType    string          `json:"ownership_type,omitempty"`
 	ModelID          string          `json:"model_id"`
 	DisplayName      string          `json:"display_name"`
 	Protocol         Protocol        `json:"protocol"`

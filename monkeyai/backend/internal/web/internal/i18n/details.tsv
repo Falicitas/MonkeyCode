@@ -1,3 +1,15 @@
+请填写完整的百炼语音识别 Base URL	Enter the complete Base URL for Alibaba Cloud Model Studio speech recognition.
+语音上游返回 HTTP 404，请检查 Base URL 是否为完整的识别接口地址	The speech provider returned HTTP 404. Check that the Base URL is the full transcription endpoint.
+语音上游返回 HTTP %d，请检查凭据和服务权限	The speech provider returned HTTP %d. Check the credentials and service permissions.
+语音上游返回 HTTP %d	The speech provider returned HTTP %d.
+语音测试配置格式无效	Invalid speech recognition test configuration.
+语音测试繁忙，请稍后重试	Too many speech recognition tests. Try again later.
+语音服务返回异常内容	The speech provider returned unexpected content.
+语音服务未返回有效识别文本，请检查默认语言	No valid transcript was returned. Check the default language.
+更换语音服务、地址或代理后，请重新填写凭据再测试	Re-enter the credentials after changing the speech service, endpoint, or proxy.
+无法读取系统语音模型的已保存凭据	Cannot read the saved credentials for this system speech model.
+无法读取语音模型凭据或网络代理，请检查配置	Cannot load the speech model credentials or proxy. Check the configuration.
+语音配置无效，时长应为 1–120 秒	Invalid speech settings. The duration must be between 1 and 120 seconds.
 API Key 无效	The API key is invalid.
 BAIZHIYUN_APP_ID 必须为整数	BAIZHIYUN_APP_ID must be an integer.
 CA 证书不在有效期内	The CA certificate is outside its validity period.

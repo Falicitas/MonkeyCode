@@ -85,7 +85,7 @@ const changedCredits = (value: string, locale: string) =>
 const balanceCredits = (value: string, locale: string) =>
   credits(value, locale, 0, "floor")
 
-const CATEGORY_FILTERS = ["model", "tool", "environment", "other"]
+const CATEGORY_FILTERS = ["model", "asr", "tool", "environment", "other"]
 const ENTRY_FILTERS = ["charge", "grant", "reset", "refund", "adjustment"]
 
 function filterDate(value?: string) {
@@ -272,6 +272,7 @@ export function BillingDetailsPage() {
   const fromInput = filterDate(draft.from)
   const untilInput = filterDate(draft.until)
   const categoryLabel = (value: string) =>
+    value === "asr" ? "语音识别" :
     t(`pages.billingDetails.categories.${value}`, {
       defaultValue: categoryNames[value] ? t(categoryNames[value]) : value,
     })
@@ -559,7 +560,7 @@ export function BillingDetailsPage() {
                     <TableCell
                       className={`text-start font-medium tabular-nums ${e.credit_delta.startsWith("-") ? "text-red-600 dark:text-red-400" : "text-orange-600 dark:text-orange-400"}`}
                     >
-                      {e.category === "environment"
+                      {e.category === "environment" || e.category === "asr"
                         ? credits(e.credit_delta, i18n.language)
                         : changedCredits(e.credit_delta, i18n.language)}
                     </TableCell>
@@ -738,14 +739,14 @@ function TransactionDialog({
           ? [
               {
                 label: t("billingUi.reservedCredits"),
-                value: billingCredits(data.reserve, i18n.language),
+                value: data.category === "asr" ? credits(data.reserve, i18n.language) : billingCredits(data.reserve, i18n.language),
               },
             ]
           : []),
         {
           label: t("billingUi.settledCredits"),
           value:
-            data.category === "environment"
+            data.category === "environment" || data.category === "asr"
               ? credits(data.amount, i18n.language)
               : billingCredits(data.amount, i18n.language),
         },
@@ -766,7 +767,7 @@ function TransactionDialog({
           : []),
         {
           label: t("billingUi.rawPrice"),
-          value: t("billingUi.credits", { credits: data.category === "environment" ? credits(data.raw_amount, i18n.language) : billingCredits(data.raw_amount, i18n.language) }),
+          value: t("billingUi.credits", { credits: data.category === "environment" || data.category === "asr" ? credits(data.raw_amount, i18n.language) : billingCredits(data.raw_amount, i18n.language) }),
         },
         ...(data.request_id
           ? [{ label: t("billingUi.upstreamId"), value: data.request_id }]
@@ -817,6 +818,12 @@ function TransactionDialog({
                 label: t("environmentAdmin.billing.memoryPrice"),
                 value: `${credits(data.pricing?.memory_credits_per_gib_hour, i18n.language)} ${t("environmentAdmin.billing.memoryUnit")}`,
               },
+            ]
+          : []),
+        ...(data.usage && data.category === "asr"
+          ? [
+              { label: "输入音频（毫秒）", value: data.usage.input_audio_ms ?? 0 },
+              { label: "计费音频（毫秒）", value: data.usage.audio_ms ?? 0 },
             ]
           : []),
         ...(data.usage && data.category === "model"

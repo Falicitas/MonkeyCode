@@ -24,6 +24,7 @@ func planeHandler(role config.Role, next http.Handler) http.Handler {
 
 // 与 web/nginx.conf 的分流清单保持一致。
 var executionRoutes = []*regexp.Regexp{
+	regexp.MustCompile(`^GET:/v1/audio/realtime$`),
 	regexp.MustCompile(`^[^:]+:/v1/(?:chat/completions|responses|messages)$`),
 	regexp.MustCompile(`^[^:]+:/mcp/(?:kb|connectors/[^/]+(?:/credentials/[^/]+)?)$`),
 	regexp.MustCompile(`^[^:]+:/(?:preview/[^/]+/[^/]+/|endpoints/[^/]+/files/[^/]+/)`),

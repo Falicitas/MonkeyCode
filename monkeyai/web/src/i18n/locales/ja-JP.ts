@@ -447,6 +447,9 @@ export const jaJP = {
     "migrationIssues": "旧割当設定の要確認：{{count}} 件"
   },
   modelUi: {
+    "defaultBadge": "既定",
+    "setDefault": "既定に設定",
+    "clearDefault": "既定を解除",
     "model": "モデル",
     "test": "テスト",
     "send": "送信",

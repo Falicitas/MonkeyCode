@@ -12,6 +12,45 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+const aSRHeld = `-- name: ASRHeld :one
+SELECT COALESCE(sum(t.reserve),0)::text AS held FROM billing_transactions t
+WHERE t.account_id=$1 AND t.category='asr' AND t.mode='local'
+    AND t.status IN ('reserved','running','unknown','settling')
+`
+
+func (q *Queries) ASRHeld(ctx context.Context, accountID string) (string, error) {
+	row := q.db.QueryRow(ctx, aSRHeld, accountID)
+	var held string
+	err := row.Scan(&held)
+	return held, err
+}
+
+const aSRPrice = `-- name: ASRPrice :one
+SELECT display_name, credit_multiplier::text AS multiplier,
+    (asr_pricing->>'audio_credits_per_minute')::text AS per_minute,
+    (asr_config->>'max_duration_seconds')::int AS seconds
+FROM models WHERE id=$1 AND enabled AND deleted_at IS NULL AND ownership_type='system' AND kind='asr'
+`
+
+type ASRPriceRow struct {
+	DisplayName string
+	Multiplier  string
+	PerMinute   string
+	Seconds     int32
+}
+
+func (q *Queries) ASRPrice(ctx context.Context, id string) (ASRPriceRow, error) {
+	row := q.db.QueryRow(ctx, aSRPrice, id)
+	var i ASRPriceRow
+	err := row.Scan(
+		&i.DisplayName,
+		&i.Multiplier,
+		&i.PerMinute,
+		&i.Seconds,
+	)
+	return i, err
+}
+
 const accountDifferences = `-- name: AccountDifferences :many
 SELECT
     jsonb_build_object('account_id', a.id, 'user_id', a.user_id, 'balance', a.balance::text,
@@ -417,6 +456,29 @@ func (q *Queries) CountUserEntries(ctx context.Context, arg CountUserEntriesPara
 	return count, err
 }
 
+const createASR = `-- name: CreateASR :execresult
+INSERT INTO asr_calls (id,asr_session_id,user_id,model_id,effective_max_seconds)
+VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING
+`
+
+type CreateASRParams struct {
+	ID                  string
+	AsrSessionID        string
+	UserID              string
+	ModelID             string
+	EffectiveMaxSeconds int32
+}
+
+func (q *Queries) CreateASR(ctx context.Context, arg CreateASRParams) (pgconn.CommandTag, error) {
+	return q.db.Exec(ctx, createASR,
+		arg.ID,
+		arg.AsrSessionID,
+		arg.UserID,
+		arg.ModelID,
+		arg.EffectiveMaxSeconds,
+	)
+}
+
 const createAccount = `-- name: CreateAccount :one
 INSERT INTO credit_accounts (user_id, balance, QUOTA, group_id, period_start_at, period_end_at, last_refreshed_at)
     VALUES ($1, $2, $2, NULLIF
@@ -665,6 +727,32 @@ func (q *Queries) EffectiveQuota(ctx context.Context, arg EffectiveQuotaParams) 
 	return i, err
 }
 
+const endASR = `-- name: EndASR :execrows
+UPDATE asr_calls SET status=$1::text,error_code=$2::text,completed_at=now(),
+    audio_ms=CASE WHEN $3::bool THEN input_pcm_bytes/32 ELSE 0 END
+WHERE id=$4 AND (status='delivering' OR (status='active' AND $1::text<>'written'))
+`
+
+type EndASRParams struct {
+	Outcome string
+	Code    string
+	Charge  bool
+	ID      string
+}
+
+func (q *Queries) EndASR(ctx context.Context, arg EndASRParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endASR,
+		arg.Outcome,
+		arg.Code,
+		arg.Charge,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const ensureActivityWeeks = `-- name: EnsureActivityWeeks :one
 SELECT billing_ensure_activity_weeks($1::text,$2::timestamptz)::boolean
 `
@@ -735,6 +823,41 @@ func (q *Queries) EventID(ctx context.Context, eventKey *string) (string, error)
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const expireASR = `-- name: ExpireASR :exec
+UPDATE asr_calls c SET status='failed',error_code='execution_interrupted',completed_at=now()
+WHERE c.status IN ('active','delivering') AND c.expires_at<=now()
+`
+
+func (q *Queries) ExpireASR(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, expireASR)
+	return err
+}
+
+const getASRUsage = `-- name: GetASRUsage :one
+SELECT status, audio_ms, error_code, provider_task_id,input_pcm_bytes FROM asr_calls WHERE id=$1
+`
+
+type GetASRUsageRow struct {
+	Status         string
+	AudioMs        int64
+	ErrorCode      string
+	ProviderTaskID string
+	InputPcmBytes  int64
+}
+
+func (q *Queries) GetASRUsage(ctx context.Context, id string) (GetASRUsageRow, error) {
+	row := q.db.QueryRow(ctx, getASRUsage, id)
+	var i GetASRUsageRow
+	err := row.Scan(
+		&i.Status,
+		&i.AudioMs,
+		&i.ErrorCode,
+		&i.ProviderTaskID,
+		&i.InputPcmBytes,
+	)
+	return i, err
 }
 
 const getAdjustment = `-- name: GetAdjustment :one
@@ -1898,6 +2021,32 @@ func (q *Queries) PartitionedTransactionEntries(ctx context.Context, transaction
 	return items, nil
 }
 
+const pendingASR = `-- name: PendingASR :many
+SELECT c.id FROM asr_calls c JOIN billing_transactions t ON t.id=c.id AND t.started_at=billing_activity_time('billing_transactions',c.id)
+WHERE c.completed_at IS NOT NULL AND t.status IN ('reserved','running') AND t.category='asr'
+ORDER BY c.completed_at LIMIT 100
+`
+
+func (q *Queries) PendingASR(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, pendingASR)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pendingTransactions = `-- name: PendingTransactions :many
 SELECT
     jsonb_build_object('id', t.id, 'user_id', t.user_id, 'user_name', t.user_name, 'user_email',
@@ -1938,6 +2087,33 @@ func (q *Queries) PendingTransactions(ctx context.Context, arg PendingTransactio
 		return nil, err
 	}
 	return items, nil
+}
+
+const prepareASR = `-- name: PrepareASR :execrows
+UPDATE asr_calls SET status='delivering',input_pcm_bytes=$2,reason=$3,provider_task_id=$4,provider_audio_ms=$5
+WHERE id=$1 AND status='active' AND expires_at>now()
+`
+
+type PrepareASRParams struct {
+	ID              string
+	InputPcmBytes   int64
+	Reason          string
+	ProviderTaskID  string
+	ProviderAudioMs *int64
+}
+
+func (q *Queries) PrepareASR(ctx context.Context, arg PrepareASRParams) (int64, error) {
+	result, err := q.db.Exec(ctx, prepareASR,
+		arg.ID,
+		arg.InputPcmBytes,
+		arg.Reason,
+		arg.ProviderTaskID,
+		arg.ProviderAudioMs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const releaseReconciliationLock = `-- name: ReleaseReconciliationLock :execresult

@@ -30,6 +30,10 @@ SELECT EXISTS (
     SELECT 1 FROM connectors c WHERE c.proxy_id = $1 AND c.deleted_at IS NULL
 );
 
+-- name: LockASRDefault :one
+SELECT id FROM models WHERE id=$1 AND kind='asr' AND ownership_type='system'
+    AND enabled AND deleted_at IS NULL FOR SHARE;
+
 -- name: PutSetting :one
 INSERT INTO settings (KEY, value, schema_version, updated_by_user_id)
     VALUES ($1, $2, $3, $4)

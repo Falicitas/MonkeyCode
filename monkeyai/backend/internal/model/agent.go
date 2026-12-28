@@ -82,6 +82,9 @@ func (s *Service) UpdateUser(ctx context.Context, id, userID string, input UserI
 }
 
 func userModelFromInput(input UserInput) (Model, error) {
+	if input.Kind == KindASR {
+		return Model{}, resource.Invalid("语音模型由管理员配置")
+	}
 	item, err := modelFromInput(SaveInput{
 		ModelID: input.ModelID, DisplayName: input.DisplayName, Protocol: input.Protocol,
 		Kind: input.Kind, Provider: input.Provider, ImageConfig: input.ImageConfig,
@@ -110,6 +113,17 @@ func (s *Service) RegisterAgent(router chi.Router) {
 			return
 		}
 		user, _ := identity.UserFromContext(r.Context())
+		if r.URL.Query().Get("kind") == string(KindASR) {
+			data, err := s.asrCatalog(r.Context(), user.ID, filter, resource.QueryTagIDs(r), page, size)
+			if err != nil {
+				userModelError(r.Context(), w, err)
+				return
+			}
+			if err = httpapi.CachedJSON(w, r, data); err != nil {
+				slog.With("error", err, "module", "model").WarnContext(r.Context(), "写入语音目录失败")
+			}
+			return
+		}
 		items, err := s.clientModelCatalog(r.Context(), user.ID, filter, resource.QueryTagIDs(r))
 		if err != nil {
 			userModelError(r.Context(), w, err)
@@ -152,6 +166,16 @@ func (s *Service) RegisterAgent(router chi.Router) {
 		var body json.RawMessage
 		if err := resource.Decode(w, r, &body); err != nil {
 			userModelError(r.Context(), w, err)
+			return
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil {
+			userModelError(r.Context(), w, resource.Invalid("模型输入格式无效").WithCause(err))
+			return
+		}
+		var kind Kind
+		if fields["asr_config"] != nil || fields["asr_pricing"] != nil || (json.Unmarshal(fields["kind"], &kind) == nil && kind == KindASR) {
+			userModelError(r.Context(), w, resource.Invalid("语音模型由管理员配置"))
 			return
 		}
 		user, _ := identity.UserFromContext(r.Context())
@@ -197,6 +221,37 @@ func (s *Service) RegisterAgent(router chi.Router) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+func (s *Service) asrCatalog(ctx context.Context, user string, filter resource.CatalogFilter, tags []string, page, size int) (map[string]any, error) {
+	items, err := s.AgentModels(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	var defaultID string
+	if repo, ok := s.repository.(interface {
+		DefaultASR(context.Context) (string, error)
+	}); ok {
+		defaultID, err = repo.DefaultASR(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var selected, id *string
+	models := make([]AgentModel, 0)
+	for _, m := range items {
+		if m.Kind != KindASR {
+			continue
+		}
+		if defaultID != "" && m.ID == defaultID {
+			*m.Default = true
+			selected = &m.Model
+			id = &m.ID
+		}
+		models = append(models, m)
+	}
+	models = filterModelCatalog(filterModelTags(models, tags), filter, user)
+	return map[string]any{"models": resource.PageSlice(models, page, size), "total_count": len(models), "page": page, "page_size": size, "model_gateway": map[string]string{"base_url": s.gatewayURL, "authentication": "api_key"}, "default_asr_model": selected, "default_asr_model_id": id}, nil
 }
 
 func filterModelCatalog(items []AgentModel, filter resource.CatalogFilter, user string) []AgentModel {

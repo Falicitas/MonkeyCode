@@ -174,6 +174,8 @@ export type Transaction = {
   request_id?: string
   pricing?: Record<string, string>
   usage?: {
+    audio_ms?: number
+    input_audio_ms?: number
     input_tokens?: number
     cached_input_tokens?: number
     output_tokens?: number

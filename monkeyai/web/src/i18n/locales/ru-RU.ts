@@ -447,6 +447,9 @@ export const ruRU = {
     "migrationIssues": "Старых квот для проверки: {{count}}"
   },
   modelUi: {
+    "defaultBadge": "По умолчанию",
+    "setDefault": "Сделать по умолчанию",
+    "clearDefault": "Снять выбор по умолчанию",
     "model": "модель",
     "test": "Тест",
     "send": "Отправить",

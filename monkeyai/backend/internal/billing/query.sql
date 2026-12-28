@@ -841,6 +841,42 @@ SELECT ownership_type, display_name
 FROM models
 WHERE id = $1 AND kind = 'image' AND enabled AND deleted_at IS NULL;
 
+-- name: ASRPrice :one
+SELECT display_name, credit_multiplier::text AS multiplier,
+    (asr_pricing->>'audio_credits_per_minute')::text AS per_minute,
+    (asr_config->>'max_duration_seconds')::int AS seconds
+FROM models WHERE id=$1 AND enabled AND deleted_at IS NULL AND ownership_type='system' AND kind='asr';
+
+-- name: ASRHeld :one
+SELECT COALESCE(sum(t.reserve),0)::text AS held FROM billing_transactions t
+WHERE t.account_id=$1 AND t.category='asr' AND t.mode='local'
+    AND t.status IN ('reserved','running','unknown','settling');
+
+-- name: CreateASR :execresult
+INSERT INTO asr_calls (id,asr_session_id,user_id,model_id,effective_max_seconds)
+VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING;
+
+-- name: PrepareASR :execrows
+UPDATE asr_calls SET status='delivering',input_pcm_bytes=$2,reason=$3,provider_task_id=$4,provider_audio_ms=$5
+WHERE id=$1 AND status='active' AND expires_at>now();
+
+-- name: EndASR :execrows
+UPDATE asr_calls SET status=sqlc.arg(outcome)::text,error_code=sqlc.arg(code)::text,completed_at=now(),
+    audio_ms=CASE WHEN sqlc.arg(charge)::bool THEN input_pcm_bytes/32 ELSE 0 END
+WHERE id=sqlc.arg(id) AND (status='delivering' OR (status='active' AND sqlc.arg(outcome)::text<>'written'));
+
+-- name: GetASRUsage :one
+SELECT status, audio_ms, error_code, provider_task_id,input_pcm_bytes FROM asr_calls WHERE id=$1;
+
+-- name: ExpireASR :exec
+UPDATE asr_calls c SET status='failed',error_code='execution_interrupted',completed_at=now()
+WHERE c.status IN ('active','delivering') AND c.expires_at<=now();
+
+-- name: PendingASR :many
+SELECT c.id FROM asr_calls c JOIN billing_transactions t ON t.id=c.id AND t.started_at=billing_activity_time('billing_transactions',c.id)
+WHERE c.completed_at IS NOT NULL AND t.status IN ('reserved','running') AND t.category='asr'
+ORDER BY c.completed_at LIMIT 100;
+
 -- name: VideoPricingModel :one
 SELECT display_name, ownership_type FROM models
 WHERE id=$1 AND kind='video' AND enabled AND deleted_at IS NULL;

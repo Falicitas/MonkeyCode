@@ -68,6 +68,54 @@ func TestResolveModelName(t *testing.T) {
 	owner, user, admin := resource.ID(), resource.ID(), resource.ID()
 	exec(`INSERT INTO users(id,name,email,role) VALUES($1,'所有者','owner@example.com','user'),($2,'调用者','user@example.com','user'),($3,'管理员','admin@example.com','admin')`, owner, user, admin)
 	repo := NewPostgres(pool)
+	t.Run("语音目录和默认项遵循授权与启停", func(t *testing.T) {
+		s := NewService(repo)
+		in := asrInput()
+		in.Authorization = Authorization{UserIDs: []string{user}}
+		m, e := s.Create(ctx, admin, in)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer func() {
+			if e := s.Delete(ctx, m.ID); e != nil {
+				t.Fatal(e)
+			}
+		}()
+		if def, err := repo.DefaultASR(ctx); err != nil || def != m.ID {
+			t.Fatalf("首个语音模型未自动设为默认：%q，%v", def, err)
+		}
+		second, err := s.Create(ctx, admin, asrInput())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := s.Delete(ctx, second.ID); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		if def, err := repo.DefaultASR(ctx); err != nil || def != m.ID {
+			t.Fatalf("后续新增不应覆盖默认语音模型：%q，%v", def, err)
+		}
+		for _, tc := range []struct {
+			who     string
+			visible bool
+		}{{owner, false}, {user, true}} {
+			data, e := s.asrCatalog(ctx, tc.who, resource.CatalogFilter{}, nil, 1, 10)
+			if e != nil {
+				t.Fatal(e)
+			}
+			got := data["default_asr_model_id"].(*string)
+			if tc.visible != (got != nil) || (got != nil && *got != m.ID) {
+				t.Fatal("授权过滤与默认项不匹配")
+			}
+		}
+		if _, e := s.SetEnabled(ctx, m.ID, false); e != nil {
+			t.Fatal(e)
+		}
+		if def, e := repo.DefaultASR(ctx); e != nil || def != "" {
+			t.Fatal(def, e)
+		}
+	})
 	t.Run("authorization subjects return current normalized avatars", func(t *testing.T) {
 		router := chi.NewRouter()
 		NewService(repo).RegisterAdmin(router)

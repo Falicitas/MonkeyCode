@@ -447,6 +447,9 @@ export const zhTW = {
     "migrationIssues": "舊額度設定待核實 {{count}} 項"
   },
   modelUi: {
+    "defaultBadge": "預設",
+    "setDefault": "設為預設",
+    "clearDefault": "取消預設",
     "model": "模型",
     "test": "測試",
     "send": "傳送",

@@ -65,7 +65,33 @@ func (p *Postgres) Put(ctx context.Context, record Record) (Record, error) {
 	if record.Key == "branding" {
 		return Record{}, ErrUnknownKey
 	}
-	row, err := sqlc.New(database.Reader(ctx, p.pool)).PutSetting(ctx, sqlc.PutSettingParams{
+	q := sqlc.New(database.Reader(ctx, p.pool))
+	var tx pgx.Tx
+	if record.Key == "asr" {
+		var v struct {
+			ID *string `json:"default_model_id"`
+		}
+		if err := json.Unmarshal(record.Value, &v); err != nil {
+			return Record{}, err
+		}
+		if v.ID != nil {
+			var err error
+			tx, err = p.pool.Begin(ctx)
+			if err != nil {
+				return Record{}, err
+			}
+			defer tx.Rollback(ctx)
+			q = sqlc.New(tx)
+			id, err := q.LockASRDefault(ctx, *v.ID)
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && id != *v.ID) {
+				return Record{}, errors.New("请选择已启用的系统语音模型")
+			}
+			if err != nil {
+				return Record{}, fmt.Errorf("校验默认语音模型: %w", err)
+			}
+		}
+	}
+	row, err := q.PutSetting(ctx, sqlc.PutSettingParams{
 		Key:             record.Key,
 		Value:           record.Value,
 		SchemaVersion:   int32(record.SchemaVersion),
@@ -74,6 +100,9 @@ func (p *Postgres) Put(ctx context.Context, record Record) (Record, error) {
 	stored := Record{Key: row.Key, Value: row.Value, SchemaVersion: int(row.SchemaVersion), UpdatedByUserID: row.UpdatedByUserID, UpdatedAt: row.UpdatedAt}
 	if err != nil {
 		return Record{}, fmt.Errorf("保存设置: %w", err)
+	}
+	if tx != nil {
+		return stored, tx.Commit(ctx)
 	}
 	return stored, nil
 }

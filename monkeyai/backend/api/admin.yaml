@@ -2062,6 +2062,30 @@ paths:
                 $ref: "#/components/schemas/MCPNetworkSetting"
         "400":
           description: 配置格式或 CIDR 无效，原有配置不变
+  /api/admin/v1/settings/asr:
+    get:
+      summary: 查询默认语音模型
+      description: 创建首个系统语音模型时自动设为默认。后续新增不覆盖已有选择；停用或删除默认模型会清除默认项。
+      responses:
+        '200':
+          description: 未设置时 default_model_id 为 null。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ASRSetting'}
+    put:
+      summary: 设置或清除默认语音模型
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ASRSetting'}
+      responses:
+        '200':
+          description: 默认项已保存，不改变模型授权。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ASRSetting'}
+        '400': {description: 模型不是已启用的系统语音模型}
   /api/admin/v1/settings/model_network:
     get:
       summary: 读取模型网络访问设置
@@ -4250,6 +4274,46 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /api/admin/v1/models/asr/probe:
+    post:
+      summary: 使用内置中文语音样本测试语音识别配置
+      description: 仅管理员可调用。不接受上传音频，不保存模型或变更默认项，不走用户积分结算。服务端发送固定的约 5.67 秒样本，供应商可能收费。仅在服务、地址和代理未变时允许复用已保存的系统语音模型凭据。结果不缓存。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [model_id, provider, protocol, asr_config]
+              properties:
+                model_resource_id: {type: string, format: uuid, description: 编辑时原系统语音模型的资源 ID。}
+                model_id: {type: string, minLength: 1, description: 使用表单中的模型名称。仅修改名称时可复用原连接和凭据。}
+                provider: {type: string}
+                protocol: {enum: [asr_realtime_ws, asr_batch_http]}
+                base_url: {type: string, description: 百炼填写完整接口地址；其他语音服务可留空使用默认值。}
+                proxy_id: {type: string}
+                api_key: {type: string, writeOnly: true}
+                provider_options: {type: object, writeOnly: true}
+                asr_config: {$ref: '#/components/schemas/ASRConfig'}
+      responses:
+        '200':
+          description: 已收到有效转写。忽略标点和空白比较，结果不一致不代表连接失败。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expected, text, matched]
+                properties:
+                  expected: {type: string}
+                  text: {type: string}
+                  matched: {type: boolean}
+        '400': {description: 配置或凭据无效}
+        '401': {description: 未登录}
+        '403': {description: 无管理员权限}
+        '429': {description: 并发测试过多}
+        '502': {description: 上游访问失败或未返回有效转写}
+        '504': {description: 语音识别超时}
   /api/admin/v1/models/{modelID}/probe:
     post:
       summary: 使用已保存配置测试系统文本模型
@@ -11062,6 +11126,34 @@ components:
               type: array
               items:
                 $ref: "#/components/schemas/SystemProxy"
+    ASRSetting:
+      type: object
+      required: [schema_version, value]
+      properties:
+        schema_version: {type: integer, minimum: 1}
+        value:
+          type: object
+          additionalProperties: false
+          required: [default_model_id]
+          properties:
+            default_model_id: {type: [string, 'null'], format: uuid}
+    ASRConfig:
+      type: object
+      additionalProperties: false
+      required: [max_duration_seconds]
+      properties:
+        max_duration_seconds: {type: integer, minimum: 1, maximum: 120, default: 60}
+        timeout_seconds: {type: integer, minimum: 1, maximum: 120}
+        language: {type: string, default: auto}
+        speaker_diarization: {const: false}
+        itn_enabled: {type: boolean}
+        punctuation_enabled: {type: boolean}
+    ASRPricing:
+      type: object
+      additionalProperties: false
+      required: [audio_credits_per_minute]
+      properties:
+        audio_credits_per_minute: {type: string, pattern: '^[0-9]+([.][0-9]{1,6})?$'}
     Model:
       type: object
       required:
@@ -11110,6 +11202,11 @@ components:
           $ref: "#/components/schemas/ImagePricing"
         video_config: {$ref: '#/components/schemas/VideoConfig'}
         video_pricing: {$ref: '#/components/schemas/VideoPricing'}
+        asr_config: {$ref: '#/components/schemas/ASRConfig'}
+        asr_pricing: {$ref: '#/components/schemas/ASRPricing'}
+        provider_options: {type: object, description: 仅返回非敏感路由配置}
+        app_key_configured: {type: boolean}
+        access_key_configured: {type: boolean}
         embedding_config:
           $ref: "#/components/schemas/EmbeddingConfig"
         base_url:
@@ -11146,15 +11243,15 @@ components:
           description: 模型最后更新时间。
     ModelProtocol:
       type: string
-      enum: [openai_chat_completions, openai_responses, anthropic, image_generation, video_generation]
+      enum: [openai_chat_completions, openai_responses, anthropic, image_generation, video_generation, asr_realtime_ws, asr_batch_http]
       description: MonkeyAI 与上游服务通信时使用的协议。
     ModelKind:
       type: string
-      enum: [text, image, video]
+      enum: [text, image, video, asr]
       description: 模型对外提供的能力；省略时兼容为 text。
     ModelProvider:
       type: string
-      enum: [passthrough, openai_images, openai_responses_image, volcengine, xai, agnes, minimax]
+      enum: [passthrough, openai_images, openai_responses_image, volcengine, xai, agnes, minimax, baizhiyun, aliyun_dashscope, deepseek]
       description: 上游调用路径；文本模型使用 passthrough，视频模型须与 video-capabilities 返回的能力匹配。
     VideoProvider:
       type: string
@@ -11415,11 +11512,23 @@ components:
             properties:
               protocol: {const: video_generation}
               provider: {$ref: '#/components/schemas/VideoProvider'}
+        - if:
+            required: [kind]
+            properties: {kind: {const: asr}}
+          then:
+            required: [provider, asr_config, asr_pricing]
+            properties:
+              protocol: {enum: [asr_realtime_ws, asr_batch_http]}
+              model_id: {description: 语音模型名称可编辑，协议由服务决定。百炼和火山需填写上游支持的模型名称。}
+              base_url: {pattern: '^((wss|https)://.+)?$'}
+          else:
+            required: [base_url]
+            properties:
+              base_url: {format: uri, pattern: '^https?://'}
       required:
         - model_id
         - display_name
         - protocol
-        - base_url
         - authorization
       properties:
         model_id:
@@ -11438,18 +11547,21 @@ components:
           $ref: "#/components/schemas/ModelProvider"
         provider_options:
           type: object
-          description: 非敏感路由参数，不包含上游密钥或画质比例映射。
+          description: 百炼使用完整 base_url，不需要 workspace_id 和 region。兼容旧版 Paraformer 请求在地址留空时用这两项生成地址。火山使用 resource_id，双密钥仅写入。
+          properties:
+            app_key: {type: string, writeOnly: true, minLength: 1}
+            access_key: {type: string, writeOnly: true, minLength: 1}
         image_config:
           $ref: "#/components/schemas/ImageConfig"
         image_pricing:
           $ref: "#/components/schemas/ImagePricing"
         video_config: {$ref: '#/components/schemas/VideoConfig'}
         video_pricing: {$ref: '#/components/schemas/VideoPricing'}
+        asr_config: {$ref: '#/components/schemas/ASRConfig'}
+        asr_pricing: {$ref: '#/components/schemas/ASRPricing'}
         base_url:
           type: string
-          format: uri
-          pattern: "^https?://"
-          description: 上游模型服务的 HTTP(S) 基础地址。
+          description: 百炼实时语音填写完整的 WSS 识别接口地址。其他语音模型可省略以使用内置端点；非语音模型使用 HTTP(S) 地址。
         proxy_id:
           type: string
           description: 系统代理资源 ID；空字符串表示直连。
@@ -11471,12 +11583,15 @@ components:
       allOf:
         - $ref: "#/components/schemas/ModelInput"
         - type: object
-          required: [api_key]
-          properties:
-            api_key:
-              type: string
-              minLength: 1
-              description: 上游 API Key，创建时不能为空。
+          oneOf:
+            - required: [api_key]
+              properties:
+                api_key: {type: string, minLength: 1}
+            - required: [kind, provider, provider_options]
+              properties:
+                kind: {const: asr}
+                provider: {const: volcengine}
+                provider_options: {required: [app_key, access_key]}
     SetModelEnabledInput:
       type: object
       required: [enabled]

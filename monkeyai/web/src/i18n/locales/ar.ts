@@ -447,6 +447,9 @@ export const ar = {
     "migrationIssues": "حصص قديمة للمراجعة: {{count}}"
   },
   modelUi: {
+    "defaultBadge": "افتراضي",
+    "setDefault": "تعيين كافتراضي",
+    "clearDefault": "إلغاء التعيين كافتراضي",
     "model": "نموذج",
     "test": "اختبار",
     "send": "إرسال",

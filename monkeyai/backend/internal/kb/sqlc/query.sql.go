@@ -677,7 +677,7 @@ func (q *Queries) GetKnowledgeConcurrency(ctx context.Context) ([]byte, error) {
 const getKnowledgeModel = `-- name: GetKnowledgeModel :one
 SELECT to_jsonb(m) FROM knowledge_base_models m WHERE m.kind=$1
 UNION ALL
-SELECT to_jsonb(e) FROM (SELECT source.id, source.ownership_type, source.owner_user_id, source.model_id, source.display_name, source.protocol, source.base_url, source.api_key, source.advanced_config, source.credit_multiplier, source.enabled, source.created_at, source.updated_at, source.deleted_at, source.kind, source.provider, source.provider_options, source.image_config, source.image_pricing, source.video_config, source.video_pricing, source.proxy_id, source.embedding_config FROM models source WHERE $1::text='embedding' AND source.kind='embedding' AND source.ownership_type='system' AND source.deleted_at IS NULL ORDER BY source.created_at DESC,source.id DESC LIMIT 1) e
+SELECT to_jsonb(e) FROM (SELECT source.id, source.ownership_type, source.owner_user_id, source.model_id, source.display_name, source.protocol, source.base_url, source.api_key, source.advanced_config, source.credit_multiplier, source.enabled, source.created_at, source.updated_at, source.deleted_at, source.kind, source.provider, source.provider_options, source.image_config, source.image_pricing, source.video_config, source.video_pricing, source.proxy_id, source.embedding_config, source.asr_config, source.asr_pricing FROM models source WHERE $1::text='embedding' AND source.kind='embedding' AND source.ownership_type='system' AND source.deleted_at IS NULL ORDER BY source.created_at DESC,source.id DESC LIMIT 1) e
 `
 
 func (q *Queries) GetKnowledgeModel(ctx context.Context, kind string) ([]byte, error) {
@@ -1085,7 +1085,7 @@ func (q *Queries) ListKnowledgeModelAffectedBases(ctx context.Context, dollar_1 
 const listKnowledgeModels = `-- name: ListKnowledgeModels :many
 SELECT to_jsonb(m) FROM knowledge_base_models m
 UNION ALL
-SELECT to_jsonb(e) FROM (SELECT id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config FROM models WHERE kind='embedding' AND ownership_type='system' AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1) e
+SELECT to_jsonb(e) FROM (SELECT id, ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key, advanced_config, credit_multiplier, enabled, created_at, updated_at, deleted_at, kind, provider, provider_options, image_config, image_pricing, video_config, video_pricing, proxy_id, embedding_config, asr_config, asr_pricing FROM models WHERE kind='embedding' AND ownership_type='system' AND deleted_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1) e
 `
 
 func (q *Queries) ListKnowledgeModels(ctx context.Context) ([][]byte, error) {

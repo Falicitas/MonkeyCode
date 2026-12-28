@@ -90,7 +90,7 @@ func (p *Postgres) Create(ctx context.Context, item Model) (Model, error) {
 	if err != nil {
 		return Model{}, err
 	}
-	if item.Kind == KindImage || item.Kind == KindVideo || item.Kind == KindEmbedding {
+	if item.Kind == KindImage || item.Kind == KindVideo || item.Kind == KindEmbedding || item.Kind == KindASR {
 		advanced = []byte("{}")
 	}
 	options, config, pricing, err := marshalImageFields(item)
@@ -101,12 +101,17 @@ func (p *Postgres) Create(ctx context.Context, item Model) (Model, error) {
 	if err != nil {
 		return Model{}, err
 	}
+	asrConfig, asrPricing, err := marshalASR(item)
+	if err != nil {
+		return Model{}, err
+	}
 	embeddingConfig, err := marshalEmbeddingConfig(item)
 	if err != nil {
 		return Model{}, err
 	}
 	authorization, tagIDs := item.Authorization, item.TagIDs
-	item, err = readModel(sqlc.New(tx).CreateModel(ctx, sqlc.CreateModelParams{
+	q := sqlc.New(tx)
+	item, err = readModel(q.CreateModel(ctx, sqlc.CreateModelParams{
 		ResourceID:       p.createID,
 		OwnershipType:    item.OwnershipType,
 		OwnerUserID:      item.OwnerUserID,
@@ -124,11 +129,17 @@ func (p *Postgres) Create(ctx context.Context, item Model) (Model, error) {
 		ImagePricing:     pricing,
 		VideoConfig:      videoConfig,
 		VideoPricing:     videoPricing,
-		EmbeddingConfig:  embeddingConfig,
-		ProxyID:          item.ProxyID,
+		AsrConfig:        asrConfig, AsrPricing: asrPricing,
+		EmbeddingConfig: embeddingConfig,
+		ProxyID:         item.ProxyID,
 	}))
 	if err != nil {
 		return Model{}, fmt.Errorf("创建模型: %w", err)
+	}
+	if item.Kind == KindASR && item.OwnershipType == "system" {
+		if err := q.InitDefaultASR(ctx, item.ID); err != nil {
+			return Model{}, fmt.Errorf("初始化默认语音模型: %w", err)
+		}
 	}
 	item.Authorization = normalizeAuthorization(authorization)
 	if item.OwnershipType != "user" {
@@ -169,7 +180,7 @@ func (p *Postgres) update(ctx context.Context, item Model, ownership string) (Mo
 	if err != nil {
 		return Model{}, err
 	}
-	if item.Kind == KindImage || item.Kind == KindVideo || item.Kind == KindEmbedding {
+	if item.Kind == KindImage || item.Kind == KindVideo || item.Kind == KindEmbedding || item.Kind == KindASR {
 		advanced = []byte("{}")
 	}
 	options, config, pricing, err := marshalImageFields(item)
@@ -177,6 +188,10 @@ func (p *Postgres) update(ctx context.Context, item Model, ownership string) (Mo
 		return Model{}, err
 	}
 	videoConfig, videoPricing, err := marshalVideoFields(item)
+	if err != nil {
+		return Model{}, err
+	}
+	asrConfig, asrPricing, err := marshalASR(item)
 	if err != nil {
 		return Model{}, err
 	}
@@ -202,10 +217,11 @@ func (p *Postgres) update(ctx context.Context, item Model, ownership string) (Mo
 		ImagePricing:     pricing,
 		VideoConfig:      videoConfig,
 		VideoPricing:     videoPricing,
-		EmbeddingConfig:  embeddingConfig,
-		ProxyID:          item.ProxyID,
-		OwnershipType:    ownership,
-		OwnerUserID:      item.OwnerUserID,
+		AsrConfig:        asrConfig, AsrPricing: asrPricing,
+		EmbeddingConfig: embeddingConfig,
+		ProxyID:         item.ProxyID,
+		OwnershipType:   ownership,
+		OwnerUserID:     item.OwnerUserID,
 	}))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Model{}, ErrNotFound
@@ -236,11 +252,25 @@ func (p *Postgres) update(ctx context.Context, item Model, ownership string) (Mo
 }
 
 func (p *Postgres) SetEnabled(ctx context.Context, id string, enabled bool) (Model, error) {
-	item, err := readModel(sqlc.New(database.Reader(ctx, p.pool)).SetEnabled(ctx, sqlc.SetEnabledParams{ID: id, Enabled: enabled}))
+	tx, err := p.beginWrite(ctx)
+	if err != nil {
+		return Model{}, err
+	}
+	defer tx.Rollback(ctx)
+	q := sqlc.New(tx)
+	item, err := readModel(q.SetEnabled(ctx, sqlc.SetEnabledParams{ID: id, Enabled: enabled}))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Model{}, ErrNotFound
 	}
 	if err != nil {
+		return Model{}, err
+	}
+	if !enabled && item.Kind == KindASR {
+		if err = q.ClearDefaultASR(ctx, item.ID); err != nil {
+			return Model{}, err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return Model{}, err
 	}
 	models := []Model{item}
@@ -282,6 +312,11 @@ func (p *Postgres) delete(ctx context.Context, id, ownership, userID string) err
 	}
 	if result.RowsAffected() != 1 {
 		return ErrNotFound
+	}
+	if ownership == "system" {
+		if err = sqlc.New(tx).ClearDefaultASR(ctx, id); err != nil {
+			return err
+		}
 	}
 	if ownership == "user" {
 		if err = resource.RemoveResourceReviews(ctx, tx, userID, "model", id); err != nil {
@@ -431,6 +466,18 @@ func readModel(row sqlc.Model, err error) (Model, error) {
 		if err := json.Unmarshal(row.VideoPricing, &item.VideoPricing); err != nil {
 			return Model{}, fmt.Errorf("解析视频积分: %w", err)
 		}
+	}
+	if item.Kind == KindASR {
+		if err := json.Unmarshal(row.AsrConfig, &item.ASRConfig); err != nil {
+			return Model{}, fmt.Errorf("解析语音配置: %w", err)
+		}
+		if err := json.Unmarshal(row.AsrPricing, &item.ASRPricing); err != nil {
+			return Model{}, fmt.Errorf("解析语音积分: %w", err)
+		}
+		if err := json.Unmarshal(row.ProviderOptions, &item.ASROptions); err != nil {
+			return Model{}, fmt.Errorf("解析语音选项: %w", err)
+		}
+		item.markASRCredentials()
 	}
 	if len(row.EmbeddingConfig) != 0 {
 		if err := json.Unmarshal(row.EmbeddingConfig, &item.EmbeddingConfig); err != nil {

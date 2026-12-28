@@ -32,4 +32,6 @@ type Model struct {
 	VideoPricing     []byte
 	ProxyID          string
 	EmbeddingConfig  []byte
+	AsrConfig        []byte
+	AsrPricing       []byte
 }

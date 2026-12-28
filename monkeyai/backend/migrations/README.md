@@ -1,5 +1,9 @@
 # 数据库迁移
 
+版本 78 增加语音模型、默认设置和调用计费。移除 `models_kind_check`、`models_protocol_check` 和 `models_kind_config_check`，避免新增模型类型或协议时重复修改数据库。模型类型、协议、供应商、配置和定价由 `internal/model` 校验，语音模型仅允许管理员配置的限制也由服务端执行。
+
+升级前停止后端和分区维护任务，预留交易及流水表重建类别约束的时间。版本 78 的升级、回退脚本都可重复执行，重放不会再次重建交易和流水的类别约束。回退至 77 会恢复旧约束；存在语音配置、调用、交易、流水或旧规则不支持的模型时拒绝回退，不删除业务数据。
+
 版本 76 将规则和技能的安全扫描结论扩展为安全、可疑、恶意，版本 77 为专家增加同样的扫描字段。请按顺序完成迁移后再部署新服务。
 
 版本 75 新增通知、接收人及相关索引。重复执行 up 会跳过同名表和索引，不校正已有结构。重复执行 down 会跳过已删除的表。先迁移再部署后端和管理页面，不补发历史审核或反馈通知。回退应用时保留表，只有在已备份并确认可丢弃时才执行 down，届时将清除通知、已读时间和幂等记录。详见[统一通知中心设计](../../design/admin-notifications.md)。
@@ -8,7 +12,7 @@
 
 73 将默认更新源改为厂商在线源，并禁止在没有活动发布时启用离线源。升级只修正无活动发布的离线配置；已发布的离线源和已选的在线源均保持不变。回退仅恢复旧默认值并移除约束，不覆盖管理员当前的选择。
 
-旧 PR 或 dev 联测库的相同版本号可能代表不同结构，不能直接切换迁移目录或用 `migrate force` 跳过；需保留的数据应先备份并核对实际迁移历史。
+新库或沿用主线迁移历史的库可正常升级。主线的 75 为通知，76 和 77 为安全扫描。已执行旧版 ASR 75 或 76 的 PR、dev 联测库不能直接切换迁移目录或用 `migrate force` 跳过。可丢弃的测试环境请使用新库；需保留数据时先备份，核对实际表结构和后续迁移，再单独制定升级方案。
 
 迁移 66 为 admin_api_tokens，67 为 kb_concurrency_settings，68 为 kb_models。68 仅负责知识库视觉模型表和 WebP 文件类型约束。升级和回退见 `../../design/knowledge-base-models.md`。
 
@@ -32,7 +36,7 @@ migrate -path migrations -database "$MONKEYAI_DATABASE_URL" up
 migrate -path migrations -database "$MONKEYAI_DATABASE_URL" version
 ```
 
-成功后 `schema_migrations` 应为 `version=77, dirty=false`，再次 `up` 返回 `no change`。可丢弃测试库执行 `down -all` 后再 `up`，应能完整重建。
+成功后 `schema_migrations` 应为 `version=78, dirty=false`，再次 `up` 返回 `no change`。可丢弃测试库执行 `down -all` 后再 `up`，应能完整重建。
 
 版本 61 新增专家与知识库的绑定。先迁移再启动新后端。回退会删除绑定并取消由专家继承的只读访问，不删除知识库、内容或已有直接授权。
 
@@ -159,7 +163,7 @@ migrate -path migrations -database "$MONKEYAI_DATABASE_URL" up
 migrate -path migrations -database "$MONKEYAI_DATABASE_URL" version
 ```
 
-最终应为 `61` 且没有 dirty 标记；再次 `up` 返回 `no change`，随后启动新后端。Compose 部署使用配套的 `MIGRATE_IMAGE` 执行迁移服务，命令已配置为 `up`。
+最终应为最新版本且没有 dirty 标记；再次 `up` 返回 `no change`，随后启动新后端。Compose 部署使用配套的 `MIGRATE_IMAGE` 执行迁移服务，命令已配置为 `up`。
 
 版本 `28` 首次升级会锁定调用、计费交易和账本写入，并在结构变更锁持有期间阻塞调用表读取；同时扫描历史数据完成回填，请停止旧后端并安排迁移窗口；升级后每次调用完成、状态/用量修正、退款均在原事务内增量维护。版本 `28` 回滚只删除统计投影与新增标记，保留原始调用和账本，再次升级可完整重建。
 

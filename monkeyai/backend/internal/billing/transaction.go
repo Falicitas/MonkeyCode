@@ -28,9 +28,12 @@ type Request struct {
 	VideoMaxDurationMs                                                           int64
 }
 type Reservation struct {
-	ID string
+	ID           string
+	AudioSeconds int
 }
 type Usage struct {
+	InputAudioMs         int64  `json:"input_audio_ms,omitempty"`
+	AudioMs              int64  `json:"audio_ms,omitempty"`
 	Input                int64  `json:"input_tokens"`
 	Cached               int64  `json:"cached_input_tokens"`
 	Output               int64  `json:"output_tokens"`
@@ -109,8 +112,37 @@ func (s *Service) Begin(ctx context.Context, r Request) (Reservation, error) {
 	price := Price{Input: p.Input, Cached: p.Cached, Output: p.Output}
 	var item, ownership string
 	var reserve Amount
+	var audioSeconds int
 	limit := r.OutputLimit
 	switch r.Category {
+	case "asr":
+		row, e := sqlc.New(tx).ASRPrice(ctx, r.ResourceID)
+		if e != nil {
+			return Reservation{}, e
+		}
+		item, ownership, audioSeconds = row.DisplayName, "system", int(row.Seconds)
+		if p.Enabled {
+			unit, e := ParseAmount(row.PerMinute)
+			if e != nil {
+				return Reservation{}, e
+			}
+			mult, e := ParseAmount(row.Multiplier)
+			if e != nil {
+				return Reservation{}, e
+			}
+			price.ASR = &ASRRate{PerMinute: unit, Multiplier: mult}
+			if p.Mode != "remote" || unit == 0 {
+				audioSeconds, reserve, err = price.ASR.Quote(audioSeconds, a.Available, false)
+				if err != nil {
+					return Reservation{}, err
+				}
+			} else {
+				reserve, err = price.ASR.amount(int64(audioSeconds)*1000, true, true)
+				if err != nil {
+					return Reservation{}, err
+				}
+			}
+		}
 	case "model":
 		var multiplier string
 		var capacity, maxOutput int64
@@ -238,8 +270,11 @@ func (s *Service) Begin(ctx context.Context, r Request) (Reservation, error) {
 		}
 		reserve = Amount(quotaAmount(reserve, true) * 10000)
 	}
-	// 预估费用仅用于超额核查；账面余额为正即可发起付费调用。
-	if reserve > 0 && a.Balance <= 0 {
+	// 语音预留保护当前占用，不改变没有语音占用时其他业务的正余额准入规则。
+	if mode == "local" && reserve > 0 && a.Available < a.Balance && reserve > a.Available {
+		return Reservation{}, insufficient
+	}
+	if reserve > 0 && a.Balance <= 0 && !(r.Category == "asr" && mode == "remote") {
 		return Reservation{}, insufficient
 	}
 	var walletUser, team, biz string
@@ -251,6 +286,20 @@ func (s *Service) Begin(ctx context.Context, r Request) (Reservation, error) {
 		}
 		if err != nil {
 			return Reservation{}, err
+		}
+		if r.Category == "asr" {
+			balance, e := wallet.Client.GetUserCreditBalance(ctx, walletUser)
+			if e != nil {
+				return Reservation{}, e
+			}
+			if balance == nil {
+				return Reservation{}, ErrWalletClientUnavailable
+			}
+			available := Amount(min(max(balance.AvailableCreditCents, 0), int64(maxAmount)/10000) * 10000)
+			audioSeconds, reserve, err = price.ASR.Quote(audioSeconds, available, true)
+			if err != nil {
+				return Reservation{}, err
+			}
 		}
 		biz, err = wallet.BizID()
 		if err != nil {
@@ -290,6 +339,15 @@ func (s *Service) Begin(ctx context.Context, r Request) (Reservation, error) {
 	if err != nil {
 		return Reservation{}, err
 	}
+	if r.Category == "asr" {
+		tag, e := sqlc.New(tx).CreateASR(ctx, sqlc.CreateASRParams{ID: id, AsrSessionID: r.IdempotencyKey, UserID: r.UserID, ModelID: r.ResourceID, EffectiveMaxSeconds: int32(audioSeconds)})
+		if e != nil {
+			return Reservation{}, e
+		}
+		if tag.RowsAffected() != 1 {
+			return Reservation{}, ErrASRBusy
+		}
+	}
 	if mode == "remote" {
 		_, err = sqlc.New(tx).CreateWalletRecord(ctx, sqlc.CreateWalletRecordParams{
 			BizID:             biz,
@@ -309,11 +367,18 @@ func (s *Service) Begin(ctx context.Context, r Request) (Reservation, error) {
 	}
 	if mode == "remote" {
 		if err = s.reserveRemote(ctx, id); err != nil {
+			if r.Category == "asr" {
+				c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if _, e := sqlc.New(s.pool).EndASR(c, sqlc.EndASRParams{ID: id, Outcome: "failed", Code: "wallet_unavailable"}); e != nil {
+					slog.With("error", e, "transaction_id", id).WarnContext(c, "结束预扣失败的语音会话失败")
+				}
+			}
 			return Reservation{}, err
 		}
 	}
 	logging.Bind(ctx, slog.String("transaction_id", id))
-	return Reservation{ID: id}, nil
+	return Reservation{ID: id, AudioSeconds: audioSeconds}, nil
 }
 func (s *Service) Start(ctx context.Context, id string) error {
 	tag, err := sqlc.New(s.pool).StartTransaction(ctx, id)
@@ -362,7 +427,19 @@ func (s *Service) finish(ctx context.Context, id string, u Usage, reviewed bool)
 		return err
 	}
 	var amount Amount
-	if category == "model" {
+	if category == "asr" {
+		row, e := sqlc.New(tx).GetASRUsage(ctx, id)
+		if e != nil {
+			return e
+		}
+		u, e = asrUsage(row)
+		if e != nil {
+			return e
+		}
+		if p.ASR != nil {
+			amount, err = p.ASR.amount(u.AudioMs, false, false)
+		}
+	} else if category == "model" {
 		amount, err = priceTokens(u.Input, u.Cached, u.Output, p)
 	} else if category == "image" && u.Result == "succeeded" {
 		amount, err = priceImages(p.ImageUnit, u.Images)
@@ -380,6 +457,12 @@ func (s *Service) finish(ctx context.Context, id string, u Usage, reviewed bool)
 			return resource.Invalid("生图积分超出可结算范围")
 		}
 		actual = Amount(quotaAmount(amount, false) * 10000)
+		if category == "asr" && p.ASR != nil {
+			actual, err = p.ASR.amount(u.AudioMs, true, false)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	state := "settling"
 	code := u.ErrorCode
@@ -420,7 +503,7 @@ func (s *Service) finish(ctx context.Context, id string, u Usage, reviewed bool)
 		_, err = sqlc.New(tx).UpsertImageCall(ctx, sqlc.UpsertImageCallParams{ID: id, GeneratedImages: u.Images})
 	} else if category == "video" {
 		err = sqlc.New(tx).UpsertVideoCall(ctx, sqlc.UpsertVideoCallParams{TransactionID: id, Result: u.Result, DurationMs: u.VideoDurationMs})
-	} else {
+	} else if category != "asr" {
 		_, err = sqlc.New(tx).UpsertToolCall(ctx, id)
 	}
 	if err != nil {
@@ -516,6 +599,9 @@ func (s *Service) Release(ctx context.Context, id, reason string) error {
 	return s.Finish(ctx, id, Usage{Known: true, Result: "failed", ErrorCode: reason})
 }
 func (s *Service) recover(ctx context.Context) error {
+	if e := s.recoverASR(ctx); e != nil {
+		slog.With("error", e, "module", "billing").WarnContext(ctx, "核查语音交易失败")
+	}
 	_, err := sqlc.New(s.pool).MarkInterrupted(ctx)
 	if err != nil {
 		return err

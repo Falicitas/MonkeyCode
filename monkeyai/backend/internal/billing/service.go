@@ -22,13 +22,14 @@ import (
 const rootGroup = rootgroup.ID
 
 type Price struct {
-	Input      Amount `json:"input"`
-	Cached     Amount `json:"cached"`
-	Output     Amount `json:"output"`
-	Multiplier Amount `json:"multiplier"`
-	Tool       Amount `json:"tool"`
-	ImageUnit  Amount `json:"image_unit,omitempty"`
-	VideoUnit  Amount `json:"video_unit,omitempty"`
+	ASR        *ASRRate `json:"asr,omitempty"`
+	Input      Amount   `json:"input"`
+	Cached     Amount   `json:"cached"`
+	Output     Amount   `json:"output"`
+	Multiplier Amount   `json:"multiplier"`
+	Tool       Amount   `json:"tool"`
+	ImageUnit  Amount   `json:"image_unit,omitempty"`
+	VideoUnit  Amount   `json:"video_unit,omitempty"`
 }
 type Pricing interface {
 	ViewPricing(context.Context, json.RawMessage) (json.RawMessage, error)
@@ -223,8 +224,20 @@ func accountRow(ctx context.Context, q resource.Queryer, user string, start time
 		return a, e
 	}
 	a.Quota, e = ParseAmount(v)
-	a.Available = a.Balance
-	return a, e
+	if e != nil {
+		return a, e
+	}
+	held, err := sqlc.New(q).ASRHeld(ctx, a.ID)
+	if err != nil {
+		return a, err
+	}
+	reserved, err := ParseAmount(held)
+	if err != nil {
+		return a, err
+	}
+	a.Frozen += reserved
+	a.Available = a.Balance - reserved
+	return a, nil
 }
 func effectiveQuota(ctx context.Context, q resource.Queryer, user string) (Amount, string, string, error) {
 	var value, group, source string

@@ -41,8 +41,8 @@ WHERE
 -- name: CreateModel :one
 INSERT INTO models (ownership_type, owner_user_id, model_id, display_name, protocol, base_url, api_key,
     advanced_config, credit_multiplier, kind, provider, provider_options, image_config, image_pricing,
-    video_config, video_pricing, embedding_config, proxy_id, enabled, id)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, TRUE, coalesce(nullif(sqlc.arg(resource_id)::text,'')::uuid,gen_random_uuid()))
+    video_config, video_pricing, embedding_config, proxy_id, asr_config, asr_pricing, enabled, id)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, TRUE, coalesce(nullif(sqlc.arg(resource_id)::text,'')::uuid,gen_random_uuid()))
 RETURNING
     *;
 
@@ -66,6 +66,8 @@ SET
     video_pricing = $17,
     embedding_config = $18,
     proxy_id = $19,
+    asr_config = $20,
+    asr_pricing = $21,
     updated_at = now()
 WHERE
     id = $1
@@ -74,6 +76,26 @@ WHERE
     AND deleted_at IS NULL
 RETURNING
     *;
+
+-- name: DefaultASR :one
+SELECT coalesce((SELECT value->>'default_model_id' FROM settings WHERE key='asr'), '')::text AS model_id;
+
+-- name: InitDefaultASR :exec
+INSERT INTO settings (key, value, updated_by_user_id)
+SELECT 'asr', jsonb_build_object('default_model_id', m.id), m.owner_user_id
+FROM models m
+WHERE m.id = $1 AND NOT EXISTS (
+    SELECT 1 FROM models other
+    WHERE other.kind = 'asr' AND other.ownership_type = 'system'
+        AND other.deleted_at IS NULL AND other.id <> m.id
+)
+ON CONFLICT (key) DO UPDATE SET
+    value = EXCLUDED.value, updated_by_user_id = EXCLUDED.updated_by_user_id, updated_at = now()
+WHERE settings.value->>'default_model_id' IS NULL;
+
+-- name: ClearDefaultASR :exec
+UPDATE settings SET value='{"default_model_id":null}'::jsonb, updated_at=now()
+WHERE key='asr' AND value->>'default_model_id' = sqlc.arg(model_id)::text;
 
 -- name: SetEnabled :one
 UPDATE
