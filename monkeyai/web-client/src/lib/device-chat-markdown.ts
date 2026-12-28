@@ -83,17 +83,4 @@ export function chatPreviewText(text: string) {
   return prefix && prefix.length < value.length ? prefix + "…" : value
 }
 
-export async function writeMarkdownClipboard(text: string, html?: string) {
-  if (html && typeof ClipboardItem === "function" && navigator.clipboard?.write) {
-    try {
-      await navigator.clipboard.write([new ClipboardItem({
-        "text/html": new Blob([html], { type: "text/html" }),
-        "text/plain": new Blob([text], { type: "text/plain" }),
-      })])
-      return
-    } catch {
-      // 有的浏览器提供 ClipboardItem，但拒绝写入 HTML，仍可复制 Markdown。
-    }
-  }
-  await navigator.clipboard.writeText(text)
-}
+export { writeClipboard as writeMarkdownClipboard } from "./clipboard.ts"

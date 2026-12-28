@@ -35,6 +35,7 @@ import { Item, ItemContent, ItemDescription } from "@/components/ui/item"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
+import { writeClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
 import {
   accountLabels,
@@ -267,7 +268,7 @@ function ToolItem({ tool }: { tool: ConnectorTool }) {
               aria-label={feedback || "复制工具名称"}
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(tool.name)
+                  await writeClipboard(tool.name)
                   setFeedback("已复制")
                 } catch {
                   setFeedback("复制失败")

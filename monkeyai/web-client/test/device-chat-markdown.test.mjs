@@ -106,3 +106,39 @@ test("浏览器拒绝富文本或不支持多格式时退回 Markdown，两种�
   await writeMarkdownClipboard(table, "<table></table>")
   assert.deepEqual(plain, [table, table])
 })
+
+function legacyClipboard(t, execCommand) {
+  const doc = Object.assign(new EventTarget(), { execCommand })
+  for (const [target, key, value] of [[navigator, "clipboard", undefined], [globalThis, "document", doc]]) {
+    const old = Object.getOwnPropertyDescriptor(target, key)
+    Object.defineProperty(target, key, { configurable: true, value })
+    t.after(() => old ? Object.defineProperty(target, key, old) : Reflect.deleteProperty(target, key))
+  }
+  return doc
+}
+
+test("普通 HTTP 复制时同步写入原文，结束后不接管用户的下一次复制", async t => {
+  const writes = []
+  const doc = legacyClipboard(t, command => {
+    assert.equal(command, "copy")
+    const event = new Event("copy", { cancelable: true })
+    event.clipboardData = { setData: (...args) => writes.push(args) }
+    doc.dispatchEvent(event)
+    return event.defaultPrevented
+  })
+  const pending = writeMarkdownClipboard(table, "<table></table>")
+  assert.deepEqual(writes, [["text/plain", table]])
+  await pending
+  await writeMarkdownClipboard("  分行文本\n")
+  assert.deepEqual(writes[1], ["text/plain", "  分行文本\n"])
+  assert.equal(doc.dispatchEvent(new Event("copy", { cancelable: true })), true)
+})
+
+test("复制命令失败、抛错或未触发写入时不报告成功，也不遗留监听", async t => {
+  const doc = legacyClipboard(t, () => false)
+  for (const command of [undefined, () => false, () => true, () => { throw Error("拒绝复制") }]) {
+    doc.execCommand = command
+    await assert.rejects(writeMarkdownClipboard("仅本次复制"))
+    assert.equal(doc.dispatchEvent(new Event("copy", { cancelable: true })), true)
+  }
+})

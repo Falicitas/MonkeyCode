@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import {
   expertClient,
   emptyExpert,
@@ -256,6 +257,15 @@ function zip(overrides = {}) {
     }).map(([path, text]) => ({ path, file: new Blob([text]), crc: checksum(new TextEncoder().encode(text)) }))
   )
 }
+test("普通 HTTP 导入含技能的专家包，技能 ZIP 摘要与原生 SHA-256 一致", async (t) => {
+  const file = zip()
+  const [native] = (await parseExpertPackage(file, signal)).steps
+  t.mock.getter(globalThis, "crypto", () => ({}))
+  const [skill] = (await parseExpertPackage(file, signal)).steps
+  assert.equal(skill.kind, "skill")
+  assert.equal(skill.hash, native.hash)
+  assert.equal(skill.hash, createHash("sha256").update(new Uint8Array(await skill.file.arrayBuffer())).digest("hex"))
+})
 test("预检 ZIP 无网络写入，拒绝重复键、越界路径和未声明依赖，不自动匹配同名服务", async (t) => {
   const calls = api(t)
   const pkg = await parseExpertPackage(zip(), signal)

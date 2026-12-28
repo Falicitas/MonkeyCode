@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { writeClipboard } from '@/lib/clipboard';
 import { installationCommand, loadInstallOffer, verifiedInstaller } from '@/lib/standalone-install';
 import type { InstallOffer } from '@/lib/standalone-install';
 import { InstallIssue, type LinuxArch } from '@/lib/standalone-release';
@@ -63,7 +64,7 @@ function InstallSteps({ arch, user, accountName, onConnect, retry }: Props & { a
     : <p role="status" className="py-3 text-sm text-muted-foreground">正在检查安装包和服务器…</p>;
   const command = installationCommand(offer);
   async function copy() {
-    try { await navigator.clipboard.writeText(command); setCopied(true); setError(''); }
+    try { await writeClipboard(command); setCopied(true); setError(''); }
     catch { if (details.current) details.current.open = true; setError('浏览器无法复制，请手动复制下方命令。'); }
   }
   async function download(current: InstallOffer) {

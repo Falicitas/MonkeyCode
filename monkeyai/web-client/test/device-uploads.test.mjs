@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { uploadLimits, uploadFile } from "../src/lib/device-uploads.ts"
 import {
   composerDrafts,
@@ -86,6 +86,16 @@ test("附件逐块传到当前会话，确认摘要后才返回 uploadId", async
     }),
     undefined
   )
+})
+test("普通 HTTP 缺少 crypto.subtle 时仍按原始文件字节计算摘要并分片上传", async (t) => {
+  t.mock.getter(globalThis, "crypto", () => ({ randomUUID }))
+
+  const f = fixture()
+  const data = Uint8Array.of(0, 255, 128, 13, 10)
+  const result = await uploadFile(f.transport, "s", new File([data], "示例.bin"), () => {})
+  assert.equal(f.slot().sha256, createHash("sha256").update(data).digest("hex"))
+  assert.deepEqual(f.bytes, [...data])
+  assert.equal(result.uploadId, f.slot().uploadId)
 })
 test("仅附件发送收不到回执时保留待核对的原文件，不转成可自动重发的空草稿", () => {
   const d = composerDrafts(),
