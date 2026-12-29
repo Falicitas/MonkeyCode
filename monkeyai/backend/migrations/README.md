@@ -1,8 +1,30 @@
 # 数据库迁移
 
+## 版本 79：清理旧版 78 的计费类别约束
+
+为避免升级时扫描全部历史交易和流水，本次例外修订已发布的 78：仅删除交易和流水的类别 CHECK，不再重建。版本 79 为已执行原版 78 的库补做相同清理。两条路径均覆盖源表、分区父表和已有子分区，不修改业务数据、非空约束或其他 CHECK。计费类别由应用写入路径控制，直接写库不再受这两个枚举约束保护。
+
+通常直接执行 `migrate up` 即可。如果要提前手动清理，先备份，在维护窗口暂停后端及分区维护任务，确认没有其他迁移同时运行。用 `SELECT current_database(), current_schema(), version, dirty FROM schema_migrations;` 核对目标库和 schema，仅在主线版本为 78 且 `dirty=false` 时，从 backend 目录执行：
+
+```sh
+psql -X -v ON_ERROR_STOP=1 "$MONKEYAI_DATABASE_URL" -f migrations/000079_billing_drop_category_checks.up.sql
+```
+
+删除约束仍需排他锁，单次等锁上限为 2 秒。手动执行出现锁超时会回滚，先排除长事务再重试。执行后版本和脏标记应保持不变，下列查询应返回空集。不要手动修改版本或执行 `force 79`，之后照常 `migrate up`，迁移器会执行版本 79，不会再对已清理的表执行 ALTER。
+
+```sql
+SELECT conrelid::regclass, conname FROM pg_constraint
+WHERE connamespace = current_schema()::regnamespace AND contype = 'c'
+  AND conname IN ('billing_transactions_category_check', 'credit_ledger_entries_category_check');
+```
+
+回退到修订版 78 不重建类别约束；回退至 77 才会恢复并全量校验原有约束。
+
+## 版本 78：语音模型和调用计费
+
 版本 78 增加语音模型、默认设置和调用计费。移除 `models_kind_check`、`models_protocol_check` 和 `models_kind_config_check`，避免新增模型类型或协议时重复修改数据库。模型类型、协议、供应商、配置和定价由 `internal/model` 校验，语音模型仅允许管理员配置的限制也由服务端执行。
 
-升级前停止后端和分区维护任务，预留交易及流水表重建类别约束的时间。版本 78 的升级、回退脚本都可重复执行，重放不会再次重建交易和流水的类别约束。回退至 77 会恢复旧约束；存在语音配置、调用、交易、流水或旧规则不支持的模型时拒绝回退，不删除业务数据。
+升级前停止后端和分区维护任务。版本 78 的升级、回退脚本都可重复执行。回退至 77 会恢复旧约束；存在语音配置、调用、交易、流水或旧规则不支持的模型时拒绝回退，不删除业务数据。
 
 版本 76 将规则和技能的安全扫描结论扩展为安全、可疑、恶意，版本 77 为专家增加同样的扫描字段。请按顺序完成迁移后再部署新服务。
 
@@ -36,7 +58,7 @@ migrate -path migrations -database "$MONKEYAI_DATABASE_URL" up
 migrate -path migrations -database "$MONKEYAI_DATABASE_URL" version
 ```
 
-成功后 `schema_migrations` 应为 `version=78, dirty=false`，再次 `up` 返回 `no change`。可丢弃测试库执行 `down -all` 后再 `up`，应能完整重建。
+成功后 `schema_migrations` 应为 `version=79, dirty=false`，再次 `up` 返回 `no change`。可丢弃测试库执行 `down -all` 后再 `up`，应能完整重建。
 
 版本 61 新增专家与知识库的绑定。先迁移再启动新后端。回退会删除绑定并取消由专家继承的只读访问，不删除知识库、内容或已有直接授权。
 
@@ -50,7 +72,7 @@ migrate -path migrations -database "$MONKEYAI_DATABASE_URL" version
 
 新增迁移 `000004_credit_account_overdraft` 允许余额为负及冻结额超过余额，仅保留冻结额非负约束。付费调用在可用积分（余额减冻结额）大于零时获准执行，完整预留费用，按实际用量结算；零或负可用积分不再接收新的付费调用，免费调用不受影响。百智云钱包自身的预扣限制不变。回滚前需结清负余额并释放超额冻结，否则回滚会失败，不会截断余额或改写历史流水。
 
-本次单版重置是重新部署的特定安排。后续正式发布后的 schema 变更正常追加六位递增迁移版本，已发布迁移不再改写。字符串统一使用 `text`，候选值使用 `CHECK`。
+本次单版重置是重新部署的特定安排。后续正式发布后的 schema 变更正常追加六位递增迁移版本，除上述 78 的性能修订外，已发布迁移不再改写。字符串统一使用 `text`，候选值使用 `CHECK`。
 
 ## 模型统计的员工维度（版本 59）
 

@@ -87,6 +87,7 @@ func TestUpgradeFrom14(t *testing.T) {
 		"71/u client_distribution_publish", "72/u upload_chunk_size", "73/u client_distribution_online",
 		"74/u expert_resource_access", "75/u notifications_create",
 		"76/u prompt_audit_verdict", "77/u expert_prompt_audit", "78/u asr_models",
+		"79/u billing_drop_category_checks",
 	} {
 		index := strings.Index(output, migration)
 		if index <= last {
@@ -107,7 +108,7 @@ func TestUpgradeFrom14(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != latest || latest != 78 || dirty {
+	if version != latest || latest != 79 || dirty {
 		t.Fatalf("迁移状态错误: version=%d, dirty=%v", version, dirty)
 	}
 	var balance, frozen, description, origin, nameI18n string
@@ -182,17 +183,14 @@ func TestUpgradeFrom14(t *testing.T) {
 	}
 
 	run("goto", "77")
-	// 直接重放 SQL，避免 migrate 按版本号跳过已执行的脚本。
-	for _, direction := range []string{"up", "up", "down", "down"} {
-		path := "000078_asr_models." + direction + ".sql"
-		sql, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.Exec(t.Context(), string(sql)); err != nil {
-			t.Fatalf("重放 %s: %v", path, err)
-		}
+	run("goto", "78")
+	applyEnvironmentMigration(t, conn, "000078_asr_models.up.sql")
+	checkBillingCategoryCleanup(t, conn)
+	if output := run("up"); !strings.Contains(output, "79/u billing_drop_category_checks") {
+		t.Fatal("手动清理后仍应由迁移器执行版本 79")
 	}
+	run("goto", "77")
+	applyEnvironmentMigration(t, conn, "000078_asr_models.down.sql")
 
 	run("goto", "48")
 	checkRuntimeUpgradeReplay(t, conn)
@@ -233,5 +231,34 @@ func TestUpgradeFrom14(t *testing.T) {
 	}
 	if output := run("up"); !strings.Contains(output, "no change") {
 		t.Fatalf("重复 up 应无变更: %s", output)
+	}
+}
+
+func checkBillingCategoryCleanup(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
+	check := func() {
+		t.Helper()
+		var count int
+		err := conn.QueryRow(t.Context(), `SELECT count(*) FROM pg_constraint
+			WHERE connamespace = current_schema()::regnamespace AND contype = 'c'
+			AND conname IN ('billing_transactions_category_check', 'credit_ledger_entries_category_check')`).Scan(&count)
+		if err != nil || count != 0 {
+			t.Fatalf("计费类别约束未清理：剩余 %d，%v", count, err)
+		}
+	}
+	check()
+	// 模拟旧版 78 遗留的源表、分区父表约束及只存在于子分区的本地约束。
+	if _, err := conn.Exec(t.Context(), `
+		ALTER TABLE billing_transactions ADD CONSTRAINT billing_transactions_category_check CHECK (category <> '');
+		ALTER TABLE billing_transactions_partitioned ADD CONSTRAINT billing_transactions_category_check CHECK (category <> '');
+		ALTER TABLE credit_ledger_entries ADD CONSTRAINT credit_ledger_entries_category_check CHECK (category <> '');
+		ALTER TABLE credit_ledger_entries_default ADD CONSTRAINT credit_ledger_entries_category_check CHECK (category <> '');`); err != nil {
+		t.Fatal(err)
+	}
+	applyEnvironmentMigration(t, conn, "000079_billing_drop_category_checks.up.sql")
+	check()
+	var unchanged bool
+	if err := conn.QueryRow(t.Context(), "SELECT version = 78 AND NOT dirty FROM schema_migrations").Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("手动清理不应修改迁移版本或脏标记：%v", err)
 	}
 }

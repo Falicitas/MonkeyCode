@@ -12,9 +12,8 @@ DECLARE
     rel regclass;
     child regclass;
     check_name text;
-    categories text;
 BEGIN
-    -- 调用表在同一事务内最后创建，重放时无需再次校验历史交易和流水。
+    -- 调用表在同一事务内最后创建，重放时不再修改设置和计费表。
     IF to_regclass('asr_calls') IS NOT NULL THEN
         RETURN;
     END IF;
@@ -22,13 +21,12 @@ BEGIN
     ALTER TABLE settings DROP CONSTRAINT IF EXISTS settings_key_check,
         ADD CONSTRAINT settings_key_check CHECK (key IN ('branding','authentication','email','billing','session_reporting','proxies','mcp','model_network','member_resource_policy','kb_concurrency','object_storage','asr'));
 
-    FOR rel, check_name, categories IN
-        SELECT unnest(ARRAY[source_relation, target_relation]), 'billing_transactions_category_check',
-               $list$'model', 'tool', 'image', 'video', 'environment', 'asr'$list$
+    -- 类别由计费写入路径控制，避免每次扩展类别都扫描源表和全部周分区。
+    FOR rel, check_name IN
+        SELECT unnest(ARRAY[source_relation, target_relation]), 'billing_transactions_category_check'
         FROM billing_activity_partition_state WHERE table_name = 'billing_transactions'
         UNION ALL
-        SELECT unnest(ARRAY[source_relation, target_relation]), 'credit_ledger_entries_category_check',
-               $list$'model', 'tool', 'image', 'video', 'environment', 'asr', 'other'$list$
+        SELECT unnest(ARRAY[source_relation, target_relation]), 'credit_ledger_entries_category_check'
         FROM billing_ledger_partition_state
     LOOP
         EXECUTE format('ALTER TABLE %s DROP CONSTRAINT IF EXISTS %I', rel, check_name);
@@ -36,7 +34,6 @@ BEGIN
         FOR child IN SELECT relid FROM pg_partition_tree(rel) WHERE level > 0 ORDER BY level LOOP
             EXECUTE format('ALTER TABLE %s DROP CONSTRAINT IF EXISTS %I', child, check_name);
         END LOOP;
-        EXECUTE format('ALTER TABLE %s ADD CONSTRAINT %I CHECK (category IN (%s))', rel, check_name, categories);
     END LOOP;
 END $$;
 
