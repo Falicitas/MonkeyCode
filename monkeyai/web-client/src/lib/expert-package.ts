@@ -1,3 +1,4 @@
+import { fileSha256 } from "./file-sha256.ts"
 import { archive, checksum } from "./manual-skill-package.ts"
 import type { ExpertClient, ExpertForm, CatalogItem } from "./workspace-experts.ts"
 import { RefreshRequired } from "./workspace-experts.ts"
@@ -241,15 +242,14 @@ export async function parseExpertPackage(file: File, signal: AbortSignal): Promi
     check(fields && typeof fields === "object" && "name" in fields && fields.name === name && "description" in fields, invalid)
     const desc = fields.description
     check(typeof desc === "string" && desc.trim(), invalid)
-    const zip = archive(name, entries),
-      digest = await crypto.subtle.digest("SHA-256", await zip.arrayBuffer())
+    const zip = archive(name, entries)
     steps.push({
       kind: "skill",
       name,
       description: desc,
       count: entries.length,
       file: zip,
-      hash: Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join(""),
+      hash: await fileSha256(zip),
     })
   }
   for (const name of rules) {

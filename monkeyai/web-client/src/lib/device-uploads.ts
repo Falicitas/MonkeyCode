@@ -1,3 +1,5 @@
+import { fileSha256 } from "./file-sha256.ts"
+
 export type UploadLimits = { maxFileBytes: number; maxChunkBytes: number }
 export type UploadedFile = { uploadId: string; name: string }
 export type DraftFile = { id: string; name: string; size: number; file?: File }
@@ -59,10 +61,7 @@ export async function uploadFile(
   validateFile(file, transport.limits)
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(sessionId))
     throw new Error("上传目标会话无效。")
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer())
-  const sha256 = Array.from(new Uint8Array(digest), (n) =>
-    n.toString(16).padStart(2, "0")
-  ).join("")
+  const sha256 = await fileSha256(file)
   const uploadId = crypto.randomUUID(),
     ident = { sessionId, uploadId },
     request = { ...ident, name: file.name, size: file.size, sha256 }

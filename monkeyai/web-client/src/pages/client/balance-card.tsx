@@ -14,6 +14,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { writeClipboard } from "@/lib/clipboard"
 
 // 接口以定点字符串传值；用整数计算，避免大额或微额余额在展示时丢失精度。
 function creditParts(value: string) {
@@ -75,7 +76,7 @@ export function BalanceCard({
   async function copy() {
     if (balance === undefined) return
     try {
-      await navigator.clipboard.writeText(balance)
+      await writeClipboard(balance)
       showToast({ status: "success", title: "精确余额已复制" })
     } catch {
       showToast({ status: "error", title: "复制失败，请手动选择并复制余额。" })

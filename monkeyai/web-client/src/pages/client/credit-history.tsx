@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowLeft01Icon, ArrowRight01Icon, Copy01Icon, InformationCircleIcon } from '@hugeicons/core-free-icons'
 import { useAppToast } from '@/components/animated-toast-provider'
+import { writeClipboard } from '@/lib/clipboard'
 import { beginDeviceAuthorization } from '@/lib/workspace-oauth'
 import { categories, defaultBillingFilters, formatBillingDate, formatCredits, pageCount, type CreditEntry, type EntriesIssue } from '@/lib/credit-history'
 import type { useCreditHistory } from './use-credit-history'
@@ -120,7 +121,7 @@ function EntryRow({ entry }: { entry: CreditEntry }) {
             {entry.transaction_id && <Detail label={t('transaction')}>
               <bdi dir="ltr" className="font-mono">{entry.transaction_id}</bdi>
               <Button variant="ghost" size="icon-xs" className="ms-1" aria-label={t('copyTransaction')} title={t('copyTransaction')} onClick={async () => {
-                try { await navigator.clipboard.writeText(entry.transaction_id!); showToast({ status: 'success', title: t('copied') }) }
+                try { await writeClipboard(entry.transaction_id!); showToast({ status: 'success', title: t('copied') }) }
                 catch { showToast({ status: 'error', title: t('copyFailed') }) }
               }}><HugeiconsIcon icon={Copy01Icon} size={14} /></Button>
             </Detail>}

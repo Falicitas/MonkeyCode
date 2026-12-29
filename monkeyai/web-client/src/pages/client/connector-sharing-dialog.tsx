@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { writeClipboard } from "@/lib/clipboard"
 import { recipientRows, type Recipient } from "@/lib/workspace-skill-sharing"
 import {
   ConnectorRefreshRequired,
@@ -90,7 +91,7 @@ export function ReviewTicket({ id }: { id: string }) {
           aria-label={feedback || "复制审核单号"}
           onClick={async () => {
             try {
-              await navigator.clipboard.writeText(id)
+              await writeClipboard(id)
               setFeedback("已复制")
             } catch {
               setFeedback("复制失败")

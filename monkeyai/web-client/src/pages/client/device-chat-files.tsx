@@ -3,6 +3,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { AiVideo01Icon, ArrowRight01Icon, AudioWaveformIcon, Copy01Icon, Doc01Icon, DocumentCodeIcon, DocumentValidationIcon, Download04Icon, File01Icon, FileAudioIcon, FileChartPieIcon, FileCodeIcon, FileCogIcon, FileImageIcon, FileSpreadsheetIcon, FileTerminalIcon, FileTextIcon, FileVideoIcon, FileZipIcon, FolderOpenIcon, HtmlFile01Icon, Image02Icon, MoreHorizontalIcon, Pdf01Icon, Xls01Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { writeClipboard } from "@/lib/clipboard"
 import type { ChatFile } from "@/lib/device-chat-files"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 
@@ -98,7 +99,7 @@ export function ChatFileCard({ file, actions, delivery = false, userAttachment =
       </DropdownMenuTrigger><DropdownMenuContent side="bottom" align="start" className="dc-file-menu">
         <DropdownMenuItem disabled={!available} onClick={() => void run(() => actions!.open(file))}><HugeiconsIcon icon={FolderOpenIcon} size={16} />在文件面板中打开</DropdownMenuItem>
         <DropdownMenuItem disabled={!available} onClick={() => void run(() => actions!.download(file))}><HugeiconsIcon icon={Download04Icon} size={16} />下载到本地</DropdownMenuItem>
-        <DropdownMenuItem disabled={!file.target} onClick={() => void run(() => navigator.clipboard.writeText(file.target), "已复制文件路径")}><HugeiconsIcon icon={Copy01Icon} size={16} />复制路径</DropdownMenuItem>
+        <DropdownMenuItem disabled={!file.target} onClick={() => void run(() => writeClipboard(file.target), "已复制文件路径")}><HugeiconsIcon icon={Copy01Icon} size={16} />复制路径</DropdownMenuItem>
       </DropdownMenuContent></DropdownMenu>}
     </div>
     {status && <small role="status">{status}</small>}
