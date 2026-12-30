@@ -160,8 +160,7 @@ function KnowledgePanel({ knowledge, session, choice, library, selection, updati
   const overlaps = knowledge.choices && !session ? unavailablePersonalBindings(scope, known) : []
   const inherited = !session && knowledge.choices === undefined
   const options = plan && scope ? scheduleKnowledgeOptions(scope, inherited, known) : undefined
-  const searchLabel = plan ? t(onlySelected ? "knowledgePicker.searchSelected" : "knowledgePicker.search")
-    : onlySelected ? "搜索已选知识库" : "搜索知识库"
+  const searchLabel = plan ? t(onlySelected ? "knowledgePicker.searchSelected" : "knowledgePicker.search") : "搜索知识库"
   const normalize = (text: string) => plan ? text.normalize("NFKC").toLocaleLowerCase(i18n.language) : text.toLowerCase()
   const selected = ids.map((id, i) => {
     const book = visibleBooks?.get(id)
@@ -334,17 +333,16 @@ function KnowledgePanel({ knowledge, session, choice, library, selection, updati
     </div>}
     </div>
     <div ref={footer} className="flex shrink-0 flex-col gap-1.5 border-t pt-1.5 empty:hidden">
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+      {plan && <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
         {scope && !unsupported && <Button type="button" variant={onlySelected ? "secondary" : "ghost"} size="xs"
           className="min-w-16 shrink-0 tabular-nums" aria-pressed={onlySelected} disabled={busy || !ids.length} data-pending={busy}
-          onClick={() => showSelected(!onlySelected)}>{plan ? onlySelected ? t("knowledgePicker.all")
-            : t("knowledgePicker.selected", { value: badge || (ids.length ? "–" : "0") })
-            : onlySelected ? "查看全部" : "已选 " + (badge || (ids.length ? "–" : "0"))}</Button>}
-        <Button type="button" size="icon-xs" variant="ghost" className="dc-refresh" aria-label={plan ? t("refresh") : "刷新知识库"} onClick={refresh}
+          onClick={() => showSelected(!onlySelected)}>{onlySelected ? t("knowledgePicker.all")
+            : t("knowledgePicker.selected", { value: badge || (ids.length ? "–" : "0") })}</Button>}
+        <Button type="button" size="icon-xs" variant="ghost" className="dc-refresh" aria-label={t("refresh")} onClick={refresh}
           disabled={waitingForRows} data-pending={waitingForRows} aria-busy={waitingForRows && !busy && !updating}>
           <HugeiconsIcon icon={RefreshIcon} size={14} aria-hidden="true" />
         </Button>
-      </div>
+      </div>}
       {overlaps.length > 0 && <DropdownMenuItem closeOnClick={false} disabled={locked || auth || check.loading || !!failure}
         onClick={() => void choose({ releasePersonal: overlaps })}>{plan ? t("knowledgePicker.release", { value: number(overlaps.length) }) : "仅保留专家绑定"}</DropdownMenuItem>}
       {cleaned && <DropdownMenuItem closeOnClick={false} disabled={locked || auth || check.loading || !!failure || view?.review}
@@ -373,8 +371,8 @@ function KnowledgePanel({ knowledge, session, choice, library, selection, updati
         <DropdownMenuItem className="flex-1" data-pending={waitingForRows} disabled={busy || !!readOnlyHint || view?.loading} onClick={onManage}>管理知识库</DropdownMenuItem>
         {(cleaned ?? ids).some(id => !required.includes(id)) && <DropdownMenuItem closeOnClick={false} disabled={locked} data-pending={waitingForRows}
           onClick={() => void choose(required)}>{required.length ? "清空非必选项" : "清空选择"}</DropdownMenuItem>}
-        {(canInherit || (inherited && scope)) && <DropdownMenuItem closeOnClick={false} disabled={inherited || locked || auth} data-pending={!inherited && waitingForRows}
-          aria-description="保留专家必选项" onClick={() => void choose("inherit")}>{inherited ? "跟随设备默认" : "恢复默认"}</DropdownMenuItem>}
+        {canInherit && <DropdownMenuItem closeOnClick={false} disabled={locked || auth} data-pending={waitingForRows}
+          aria-description="保留专家必选项" onClick={() => void choose("inherit")}>恢复默认</DropdownMenuItem>}
       </div>}
     </div>
   </>

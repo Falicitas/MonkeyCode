@@ -1793,7 +1793,6 @@ export function DeviceConnectionPage({
       onResumeConnector={resumeConnector}
       onConnector={(connector,requiredTool,current) => changeOption({connector,requiredTool,current},true)}
       onClearConnectors={()=>{if(!session&&!lock.current&&!configRequest.current){update({connectorChoices:undefined});setNotice("")}}}
-      onClearRules={() => { if (!session && !lock.current) { update({ ruleChoices: undefined }); setNotice("") } }}
       knowledge={{ user, choices: knowledgeIds, onChange: changeKnowledge, sendIssue: holdPrompt ? knowledgeIssue : "" }}
       onSkillChoice={(id, enabled) => update({ skillChoices: { ...drafts.read(key).skillChoices, [id]: enabled } })}
       onAuthorizeSkills={() => void authorize()}

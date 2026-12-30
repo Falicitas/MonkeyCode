@@ -162,7 +162,6 @@ export function DeviceComposer({
   onAuthorizeSkills,
   skillChoices,
   ruleChoices,
-  onClearRules,
   connectorApi,
   connectorChoices,
   connectorRequest,
@@ -229,7 +228,6 @@ export function DeviceComposer({
   onAuthorizeSkills: () => void
   skillChoices?: SkillChoices
   ruleChoices?: RuleChoices
-  onClearRules: () => void
   connectorApi: ConnectorClient
   connectorChoices?: ConnectorChange[]
   onConnector: ChangeConnector
@@ -1067,7 +1065,6 @@ export function DeviceComposer({
                 library={library} session={session} updating={updatingResources}
                 view={menuRules}
                 onRefresh={refreshRules} onChange={(ruleId, enabled) => onOption({ruleId, enabled})}
-                onClear={hasDraftRules ? onClearRules : undefined}
                 onManage={() => { close(); setManageSkills(false); setDismissed(true); setSettings("rules") }}
                 onAuthorize={() => { close(); onAuthorizeSkills() }}
               /> : undefined}

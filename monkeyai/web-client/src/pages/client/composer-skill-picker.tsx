@@ -226,8 +226,8 @@ export function ComposerSkillPicker({ embedded = false, updating = false, id, ke
         {onUseCommand && <DropdownMenuItem disabled={!!preparing || actionsDisabled} data-pending={updating || !!preparing} onClick={onUseCommand}>{labels?.use ?? "使用技能…"} <span className="ms-auto text-xs text-muted-foreground">/</span></DropdownMenuItem>}
         <div className="flex items-center gap-1">
           <DropdownMenuItem className="flex-1" disabled={!!preparing || actionsDisabled} data-pending={updating || !!preparing} onClick={onManage}>{labels?.manage ?? "管理技能"}</DropdownMenuItem>
-          <DropdownMenuItem className="dc-refresh" closeOnClick={false} aria-label={labels?.refresh ?? "刷新技能"} aria-busy={loading && !preparing}
-            disabled={busy} data-pending={busy} onClick={() => { setError(""); library?.refresh(session) }}><RefreshCw size={15} /></DropdownMenuItem>
+          {labels && <DropdownMenuItem className="dc-refresh" closeOnClick={false} aria-label={labels.refresh} aria-busy={loading && !preparing}
+            disabled={busy} data-pending={busy} onClick={() => { setError(""); library?.refresh(session) }}><RefreshCw size={15} /></DropdownMenuItem>}
         </div>
       </div> : manage && <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t px-2 pt-1 text-xs text-muted-foreground">
         <Button type="button" size="xs" variant="ghost" disabled={!!preparing || actionsDisabled} onClick={onUseCommand}>{labels?.use ?? "使用技能…"} <kbd>/</kbd></Button>

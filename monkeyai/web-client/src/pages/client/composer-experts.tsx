@@ -295,18 +295,18 @@ export function ComposerExpertPanel({
           >
             {order ? t("expertPicker.manage") : "管理专家"}
           </DropdownMenuItem>
-          {onRefresh && (
+          {onRefresh && (order || failure) && (
             <DropdownMenuItem
-              className="dc-refresh shrink-0"
-              aria-label={order ? t("expertPicker.refresh") : "刷新专家"}
+              className={order ? "dc-refresh shrink-0" : "shrink-0"}
+              aria-label={order ? t("expertPicker.refresh") : undefined}
               closeOnClick={false}
               disabled={loading}
               data-pending={loading}
               aria-busy={loading}
               onClick={onRefresh}
             >
-              {loading ? <Spinner small /> : <HugeiconsIcon icon={RefreshIcon} size={15} />}
-              {failure && (order ? t("retry") : "重试")}
+              {order && (loading ? <Spinner small /> : <HugeiconsIcon icon={RefreshIcon} size={15} />)}
+              {failure && t("retry")}
             </DropdownMenuItem>
           )}
         </div>
