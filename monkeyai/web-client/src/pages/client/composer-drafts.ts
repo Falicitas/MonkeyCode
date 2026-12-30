@@ -137,6 +137,21 @@ function metadata(value: unknown): DraftFile[] | undefined {
   )
 }
 
+const clearedReceipt = {
+  pending: undefined,
+  pendingSkill: undefined,
+  pendingOperation: undefined,
+  pendingServer: undefined,
+  pendingCreatorTimeZone: undefined,
+  invalidRecovery: undefined,
+  quickSession: undefined,
+  pendingScheduleRun: undefined,
+  uploads: undefined,
+  receiptState: undefined,
+  pendingQuotes: undefined,
+  pendingFiles: undefined,
+}
+
 export function composerDrafts() {
   const memory = new Map<string, Draft>()
   function read(key: string): Draft {
@@ -203,6 +218,8 @@ export function composerDrafts() {
           pendingQuotes: validQuotes(value.pendingQuotes, session)
             ? value.pendingQuotes
             : undefined,
+          // 旧版会保留已确认的消息；快捷追问的 completed 可能只是建好了会话。
+          ...(kind === "session" && value.receiptState === "completed" && clearedReceipt),
         }
       }
     } catch {
@@ -371,21 +388,7 @@ export function composerDrafts() {
       )
     },
     settle(key: string, accepted: boolean) {
-      if (accepted)
-        update(key, {
-          pending: undefined,
-          pendingSkill: undefined,
-          pendingOperation: undefined,
-          pendingServer: undefined,
-          pendingCreatorTimeZone: undefined,
-          invalidRecovery: undefined,
-          quickSession: undefined,
-          pendingScheduleRun: undefined,
-          uploads: undefined,
-          receiptState: undefined,
-          pendingQuotes: undefined,
-          pendingFiles: undefined,
-        })
+      if (accepted) update(key, clearedReceipt)
       else update(key, { receiptState: "outcome_unknown" })
     },
   }

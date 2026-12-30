@@ -178,6 +178,7 @@ export function resultReplies(drafts: Drafts, user: string, machine: string, cha
       if (ref && state === "completed") channel.followUpInputs?.remember(session, id)
       if (created) drafts.update(key, { receiptState: state, quickSession: created }, true)
       else if (quick && state === "completed") complete(channel, key, id, session, row)
+      else if (state === "completed") drafts.settle(key, true)
       else {
         drafts.update(key, { receiptState: state })
         if (state === "failed") owners.delete(id)

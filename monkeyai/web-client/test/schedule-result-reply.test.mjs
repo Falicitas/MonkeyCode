@@ -859,6 +859,17 @@ test("再次追问结果未知只能核对原编号，确认时不收走后来�
   assert.equal(later.results.snapshot(), before)
 })
 
+test("旧版已确认消息不再占用输入框或显示提交记录，保留当前草稿", t => {
+  storage(t)
+  const key = draftKey("user", "device", "chat", "")
+  localStorage.setItem(key, JSON.stringify({ text: "下一条", pending: text,
+    pendingOperation: crypto.randomUUID(), receiptState: "completed" }))
+  const drafts = composerDrafts()
+  assert.deepEqual(drafts.records("user", "device"), [])
+  assert.equal(drafts.read(key).pending, undefined)
+  assert.equal(drafts.read(key).text, "下一条")
+})
+
 for (const quick of [false, true]) test((quick ? "快捷" : "聊天") + "追问只在同实例核对原操作，缺失标识、旧连接和身份变化都不能触发查证", async t => {
   storage(t)
   const { drafts, channel, row, key: result } = setup()
@@ -895,7 +906,9 @@ for (const quick of [false, true]) test((quick ? "快捷" : "聊天") + "追问�
   await Promise.all([check(), check()])
   assert.deepEqual(calls, [["_monkeyai/operations/get", { operationId: id }]])
   assert.equal(confirmed.length, quick ? 1 : 0)
-  assert.equal(restored.read(key).receiptState, quick ? undefined : "completed")
+  assert.equal(restored.read(key).receiptState, undefined)
+  assert.equal(restored.read(key).pending, undefined)
+  assert.equal(restored.read(key).pendingOperation, undefined)
   assert.deepEqual(remembered, [["chat", id]])
   assert.equal(original.results.snapshot().includes(row), !quick)
 })
