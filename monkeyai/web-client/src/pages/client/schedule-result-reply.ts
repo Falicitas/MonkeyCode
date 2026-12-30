@@ -5,7 +5,7 @@ import { readScheduleRunRef, type ScheduleRunRef } from "../../lib/schedule-chat
 import { noticeTarget } from "../../lib/schedule-notices.ts"
 import { replyNeedsReview, type ReplyActivity, type ReplySource, type RunningRow } from "./schedule-reply-progress.ts"
 import { createReplyChat, creationReceipt, replyChatId } from "../../lib/schedule-reply-destination.ts"
-import { draftKey, resultDraftKey, type composerDrafts, type FollowUpRetry } from "./composer-drafts.ts"
+import { draftKey, receiptAction, resultDraftKey, type composerDrafts, type FollowUpRetry } from "./composer-drafts.ts"
 
 type Drafts = ReturnType<typeof composerDrafts>
 type Submission = ReturnType<Drafts["read"]>
@@ -180,7 +180,7 @@ export function resultReplies(drafts: Drafts, user: string, machine: string, cha
       else if (quick && state === "completed") complete(channel, key, id, session, row)
       else if (state === "completed") drafts.settle(key, true)
       else {
-        drafts.update(key, { receiptState: state })
+        if (drafts.read(key).receiptState !== state) drafts.update(key, { receiptState: state })
         if (state === "failed") owners.delete(id)
       }
       return state
@@ -191,6 +191,60 @@ export function resultReplies(drafts: Drafts, user: string, machine: string, cha
     checks.set(id, { channel, key, promise })
     changed()
     return promise
+  }
+
+  // 只查原操作，不重发。快捷追问有自己的核对入口；普通消息未决时在前台退避复查。
+  function watchReceipts(channel: DeviceChannel, rows: ReturnType<Drafts["records"]>, page: Document) {
+    const signal = channel.connectionSignal
+    if (!rows.length || signal?.aborted) return
+    const pending = new Set(rows)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stopped = false, running = false, delay = 2000
+    function stop() {
+      stopped = true
+      clearTimeout(timer)
+      page.removeEventListener("visibilitychange", visibilityChanged)
+      signal?.removeEventListener("abort", stop)
+    }
+    function visibilityChanged() {
+      clearTimeout(timer)
+      if (!page.hidden) void run()
+    }
+    async function run() {
+      if (stopped || running || page.hidden) return
+      running = true
+      for (const row of pending) {
+        if (stopped || page.hidden) break
+        const { key, session, quick, entry: { pendingOperation: id } } = row
+        const live = drafts.read(key)
+        if (!id || live.pendingOperation !== id || receiptAction({ entry: live, quick }) !== "check" ||
+            (session && channel.interactions.deleted(session)) ||
+            submissionIssue(channel, user, machine, live, quick)) {
+          pending.delete(row)
+          continue
+        }
+        try {
+          const state = await check(channel, key, session, id)
+          if (state === "completed" || state === "failed" || state === "not_found") pending.delete(row)
+        } catch (error) {
+          // 权限或协议不兼容时停止轮询；临时失败保留原编号，下轮只读核对。
+          if (isRecord(error) && error.rejected === true &&
+              (error.configAccessDenied || error.code === -32600 || error.code === -32601 || error.code === -32602))
+            pending.delete(row)
+        }
+        if (quick) pending.delete(row)
+      }
+      running = false
+      if (!pending.size) return stop()
+      if (!stopped && !page.hidden) {
+        timer = setTimeout(run, delay)
+        delay = Math.min(delay * 2, 30_000)
+      }
+    }
+    signal?.addEventListener("abort", stop, { once: true })
+    page.addEventListener("visibilitychange", visibilityChanged)
+    void run()
+    return stop
   }
 
   // 只在用户再次发送原追问时核对。恢复草稿后迟到的确认不应再产生一次写入。
@@ -336,7 +390,7 @@ export function resultReplies(drafts: Drafts, user: string, machine: string, cha
   }
 
   return {
-    read, initialDestination, edit, submit, check, prepareRetry, unsent, restore, forget,
+    read, initialDestination, edit, submit, check, watchReceipts, prepareRetry, unsent, restore, forget,
     onQueued(listener: (key: string, operation: string) => void) {
       queued.add(listener)
       return () => { queued.delete(listener) }

@@ -5,7 +5,7 @@ import { scheduleNoticeFeed } from "../src/lib/schedule-notices.ts"
 import { sidebarActivity } from "../src/lib/device-sidebar-activity.ts"
 import { sendMessage } from "../src/lib/device-workspace.ts"
 import { quickCreationSupported, recentReplyChats, replyChatNames } from "../src/lib/schedule-reply-destination.ts"
-import { composerDrafts, draftKey, resultDraftKey } from "../src/pages/client/composer-drafts.ts"
+import { composerDrafts, draftKey, receiptAction, resultDraftKey } from "../src/pages/client/composer-drafts.ts"
 import { replyTarget, resultReplies, submissionIssue } from "../src/pages/client/schedule-result-reply.ts"
 
 const plan = crypto.randomUUID(), run = crypto.randomUUID(), ref = { plan, run }
@@ -935,6 +935,115 @@ test("主聊天的未找到错误没有设备标识：切换实例、断线或�
 const chatKey = draftKey("user", "device", "chat", "")
 const quote = { sessionId: "chat", messageId: "m", role: "user", at: 1, text: "来源" }
 function missing() { throw Object.assign(new Error("未找到"), { code: -32002 }) }
+
+function observeChat(t, s, response) {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const page = Object.assign(new EventTarget(), { hidden: false })
+  const id = crypto.randomUUID(), calls = []
+  s.drafts.begin(chatKey, text, [quote], [], id)
+  s.drafts.settle(chatKey, false)
+  s.channel.request = async (method, params) => {
+    calls.push([method, params])
+    return response(id, calls.length)
+  }
+  const records = () => s.drafts.records("user", "device")
+  const stop = s.replies.watchReceipts(s.channel, records(), page)
+  t.after(stop)
+  t.after(() => assert.deepEqual(calls, calls.map(() => ["_monkeyai/operations/get", { operationId: id }])))
+  const advance = async ms => { t.mock.timers.tick(ms); await new Promise(resolve => setImmediate(resolve)) }
+  function hide(hidden) {
+    page.hidden = hidden
+    page.dispatchEvent(new Event("visibilitychange"))
+  }
+  return { id, calls, records, advance, hide, stop }
+}
+
+test("同连接按原操作号复查已受理、执行中、超时和未知结果，确认后释放发送锁且保留新输入", async t => {
+  storage(t)
+  const s = setup(), { drafts } = s
+  const { advance, calls } = observeChat(t, s, (id, attempt) => {
+    if (attempt === 3) throw new Error("超时")
+    return record(id, ["accepted", "running", "", "outcome_unknown", "completed"][attempt - 1])
+  })
+  drafts.update(chatKey, { text: "下一条" })
+  await advance(0)
+  for (const [i, delay] of [2000, 4000, 8000, 16000].entries()) {
+    await advance(delay - 1)
+    assert.equal(calls.length, i + 1)
+    assert.equal(drafts.read(chatKey).pending, text)
+    await advance(1)
+  }
+  assert.equal(drafts.read(chatKey).pending, undefined)
+  assert.equal(drafts.read(chatKey).text, "下一条")
+  await advance(60000)
+  assert.equal(calls.length, 5)
+})
+
+for (const state of ["failed", "not_found"]) test("新输入清空后原消息才进入恢复列表：" + state, async t => {
+  storage(t)
+  const s = setup(), { drafts } = s
+  const { id, advance, calls, records } = observeChat(t, s, (id, attempt) => {
+    if (attempt === 1) throw new Error("回执中断")
+    return state === "failed" ? record(id, state) : missing()
+  })
+  drafts.update(chatKey, { text: "新草稿" })
+  await advance(0); await advance(2000)
+  assert.equal(drafts.read(chatKey).text, "新草稿")
+  assert.equal(drafts.read(chatKey).receiptState, state)
+  const restoreIds = () => records().filter(row => receiptAction(row) === "restore").map(row => row.entry.pendingOperation)
+  for (const change of [{}, { text: "", quotes: [quote] }, { quotes: [], files: [{ name: "a", size: 1 }] }, { files: [], goalArmed: true }]) {
+    drafts.update(chatKey, change)
+    assert.deepEqual(restoreIds(), [])
+  }
+  drafts.update(chatKey, { goalArmed: false })
+  assert.deepEqual(restoreIds(), [id])
+  assert.equal(drafts.restore(chatKey, id), undefined)
+  assert.equal(drafts.read(chatKey).text, text)
+  assert.deepEqual(drafts.read(chatKey).quotes, [quote])
+  assert.equal(drafts.read(chatKey).pending, undefined)
+  await advance(60000)
+  assert.equal(calls.length, 2)
+})
+
+test("同连接核对不并发，页面隐藏暂停，回前台立即核对，断线后取消定时器", async t => {
+  storage(t)
+  const s = setup(), first = Promise.withResolvers()
+  const { id, advance, calls, hide } = observeChat(t, s, (id, n) => n === 1 ? first.promise : record(id, "running"))
+  hide(true); hide(false); await advance(60000)
+  assert.equal(calls.length, 1)
+  first.resolve(record(id, "accepted")); await advance(0)
+  hide(true); await advance(60000)
+  assert.equal(calls.length, 1)
+  hide(false); await advance(0)
+  assert.equal(calls.length, 2)
+  s.connection.abort(); hide(true); hide(false); await advance(60000)
+  assert.equal(calls.length, 2)
+  assert.equal(s.drafts.read(chatKey).pendingOperation, id)
+})
+
+test("设备不支持回执查询时停止轮询，不将请求被拒当成投递失败", async t => {
+  storage(t)
+  const s = setup()
+  const { advance, calls, id } = observeChat(t, s, () => {
+    throw Object.assign(new Error("不支持此方法"), { rejected: true, code: -32601 })
+  })
+  await advance(0); await advance(60000)
+  assert.equal(calls.length, 1)
+  assert.equal(s.drafts.read(chatKey).pendingOperation, id)
+  assert.equal(s.drafts.read(chatKey).receiptState, "outcome_unknown")
+})
+
+for (const reason of ["离开页面", "操作被替换", "删除聊天"]) test(reason + "后不再查询旧操作", async t => {
+  storage(t)
+  const s = setup()
+  const { calls, advance, stop } = observeChat(t, s, id => record(id, "accepted"))
+  await advance(0)
+  if (reason === "离开页面") stop()
+  if (reason === "操作被替换") s.drafts.begin(chatKey, "后来的消息", [], [], crypto.randomUUID())
+  if (reason === "删除聊天") s.channel.interactions.deleted = () => true
+  await advance(60000)
+  assert.equal(calls.length, 1)
+})
 
 function recoveredFollowUp({ drafts, channel }, { files, uploads, zone, state = "not_found" } = {}) {
   const id = crypto.randomUUID()

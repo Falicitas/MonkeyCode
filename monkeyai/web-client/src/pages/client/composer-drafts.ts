@@ -152,6 +152,18 @@ const clearedReceipt = {
   pendingFiles: undefined,
 }
 
+function draftOccupied(draft: Draft) {
+  return !!(draft.text || draft.files?.length || draft.quotes?.length || draft.goalArmed)
+}
+
+// 失败消息在新草稿腾空后才进入恢复列表；快捷追问只能从原入口手动回填。
+export function receiptAction({ entry, quick }: { entry: Draft; quick: boolean }) {
+  if (!entry.pendingOperation || entry.receiptState === "completed") return
+  if (entry.receiptState === "failed" || (!quick && entry.receiptState === "not_found"))
+    return !quick && !draftOccupied(entry) ? "restore" : undefined
+  return "check"
+}
+
 export function composerDrafts() {
   const memory = new Map<string, Draft>()
   function read(key: string): Draft {
@@ -334,7 +346,7 @@ export function composerDrafts() {
       const d = read(key)
       if (!operation || d.pendingOperation !== operation || typeof d.pending !== "string" ||
           (d.receiptState !== "failed" && d.receiptState !== "not_found")) return "checkReplyFailed"
-      if (d.text || d.files?.length || d.quotes?.length || d.goalArmed) return "draftOccupied"
+      if (draftOccupied(d)) return "draftOccupied"
       const [, , kind, session] = JSON.parse(key.slice("monkeyai.web.draft:".length))
       if (kind !== "session" || (d.pendingServer !== undefined && d.pendingServer !== server)) return "checkReplyFailed"
       const retry = d.receiptState === "not_found" && d.pendingScheduleRun
