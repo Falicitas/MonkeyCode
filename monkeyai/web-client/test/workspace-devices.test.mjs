@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import test from "node:test"
 import { connectWorkspaceDevice, maintainDeviceConnection } from "../src/lib/device-connection.ts"
+import { resolveChatFile } from "../src/lib/device-chat-files.ts"
 import { chatFork, forkMenuState } from "../src/lib/device-chat-fork.ts"
 import { deviceSkillLibrary } from "../src/lib/device-skill-library.ts"
 import { deviceConfigStore, loadDeviceModels } from "../src/lib/device-config-store.ts"
@@ -194,6 +195,7 @@ async function connectedDevice(t, responses, lifetime = 900, resources = false, 
       this.messages.push(JSON.parse(data))
       const meta = {
         ...(folders?.sessionQueries && { sessionQueries: folders.sessionQueries }),
+        ...(folders?.fileLinks && { fileLinks: folders.fileLinks }),
         ...(folders && { directories: folders.support }),
         ...(resources && { configReads: { version: 1, ...(typeof resources === "object" && { resources: resources.version }) } }),
         ...((schedules || reminders || typeof resources === "object") && { sessionReads: { version: 1, maxBytes: 1024, ...(typeof resources === "object" && { state: resources.state }) } }),
@@ -592,6 +594,37 @@ test("ACP 详情流大回包独立计量，主通道断开时可观察尚未返�
   const closed = warn.mock.calls[0].arguments[1]
   assert.deepEqual(closed.slowestRead, { category: "summary", elapsedMs: 5200 })
   assert.doesNotMatch(JSON.stringify([closed, log]), /private|fixture/)
+})
+
+test("聊天图片预览只在 ACP 解析引用和申请链接，正文走 HTTP，超限不回退或重连", async t => {
+  const { channel, machine, sockets, states } = await connectedDevice(t, [200], 900, "compact", false, false, {
+    grant: { canReadFiles: true }, fileLinks: { version: 1, purposes: ["download"] },
+  })
+  const [socket] = sockets, sent = [], downloads = []
+  const sessionId = "s", path = "previews/封面.webp", token = "fg1.test." + "a".repeat(86)
+  const fileRef = { serverId: "server", userId: "alice", machineId: machine, sessionId, path }
+  socket.send = raw => {
+    const { id, method, params } = JSON.parse(raw)
+    sent.push([method, params])
+    const result = method === "_monkeyai/workspace/resolve"
+      ? { sessionId, items: [{ input: path, path, status: "resolved", kind: "file", fileRef }] }
+      : { fileRef, url: origin + "/files/" + token + "/" + path }
+    socket.onmessage({ data: JSON.stringify({ jsonrpc: "2.0", id, result }) })
+  }
+  fetch.mock.mockImplementation(async url => {
+    downloads.push(url)
+    return new Response(new Uint8Array(128 * 1024))
+  })
+  const resolved = await resolveChatFile(channel, sessionId, { fileRef })
+  const image = await channel.download(sessionId, resolved, 12 * 1024 * 1024)
+  assert.equal(image.size, 128 * 1024)
+  await assert.rejects(channel.download(sessionId, resolved, 1024), /文件过大/)
+  const proxy = "/api/v1/endpoints/" + machine + "/proxy/files/" + token + "/previews/" + encodeURIComponent("封面.webp")
+  assert.deepEqual(downloads, [proxy, proxy])
+  const link = ["_monkeyai/workspace/link", { sessionId, path, purpose: "download" }]
+  assert.deepEqual(sent, [["_monkeyai/workspace/resolve", { sessionId, paths: [path] }], link, link])
+  assert.equal(sockets.length, 1)
+  assert.equal(states.at(-1).phase, "connected")
 })
 
 test("ACP 主动停止不报告断连", async t => {

@@ -177,6 +177,7 @@ html:has(.dw-shell), body:has(.dw-shell) {
 .dc-artwork { position: absolute; }
 .dc-whiteboard .tiptap { min-height: 100%; padding: 24px; outline: none; font-size: 16px; line-height: 1.7; overflow-wrap: anywhere; }
 :is(.dc-board-body, .dc-whiteboard) :is(p, pre, blockquote) { margin-bottom: .65em; }
+:is(.dc-board-body, .dc-whiteboard) pre { font: var(--code-block-font); font-variant-ligatures: none; tab-size: 2; }
 :is(.dc-board-body, .dc-whiteboard) :is(h1,h2,h3) { margin-bottom: .6em; font-weight: var(--font-weight-semibold); line-height: 1.5; }
 :is(.dc-board-body, .dc-whiteboard) h1 { font-size: 1.4em; }
 :is(.dc-board-body, .dc-whiteboard) h2 { font-size: 1.2em; }

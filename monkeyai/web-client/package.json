@@ -11,8 +11,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@automann/maple-mono-cn": "7.9.2",
     "@base-ui/react": "^1.7.0",
-    "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/noto-sans-arabic": "^5.3.0",
     "@fontsource-variable/noto-sans-sc": "^5.3.0",
     "@hugeicons/core-free-icons": "^4.3.0",

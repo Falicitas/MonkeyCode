@@ -219,7 +219,7 @@ function ToolItem({ tool }: { tool: ConnectorTool }) {
               <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <code
                   title={tool.name}
-                  className="inline-flex min-w-0 max-w-full items-baseline font-mono font-normal group-open/tool:block group-open/tool:select-text"
+                  className="inline-flex min-w-0 max-w-full items-baseline font-mono group-open/tool:block group-open/tool:select-text"
                 >
                   {prefix && (
                     <span

@@ -609,7 +609,7 @@ export function Editor({
               if (!event.repeat) format(item.mark)
             }}
             onChange={(e) => replaceSource(e.target.value)}
-            className={"leading-7 [&[hidden]]:hidden " +
+            className={"code-grid [&[hidden]]:hidden " +
               (fill
                 ? "!h-0 min-h-40 flex-1 resize-none"
                 : reviewing ? "h-[22dvh] resize-y" : "h-[40dvh] resize-y")}
@@ -1232,7 +1232,7 @@ export function Reader({
                 ) : markdown && display === "preview" ? (
                   <Markdown text={node.content} kb={kb} client={client} />
                 ) : (
-                  <div className={markup ? "whitespace-pre-wrap font-mono text-sm leading-6" : "whitespace-pre-wrap"}>
+                  <div className={markup ? "whitespace-pre-wrap code-grid" : "whitespace-pre-wrap"}>
                     <PlainText text={node.content} />
                   </div>
                 )}

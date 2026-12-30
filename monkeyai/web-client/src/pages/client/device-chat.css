@@ -431,6 +431,11 @@
 }
 .dc-message[data-role="assistant"] .dc-markdown {
   color: var(--chat-prose-color, #000000eb);
+
+  & blockquote { --dc-inline-code-weight: 400; }
+  & :not(pre) > code {
+    font-weight: var(--dc-inline-code-weight, var(--weight-code-block));
+  }
 }
 .dark .dc-message[data-role="assistant"] .dc-markdown {
   color: var(--chat-prose-color, var(--foreground));
@@ -565,7 +570,6 @@
   & .dc-code-scroll {
     direction: ltr;
     padding: 8px 16px 16px;
-    tab-size: 2;
   }
   & .dc-code-scroll .dc-lines {
     flex: none;
@@ -630,8 +634,11 @@
   padding-block: 4px;
 }
 .dc-code-scroll .dc-lines,
-.dc-code-scroll pre {
-  font: 400 14px/22px var(--font-mono);
+.dc-user-bubble .dc-markdown pre,
+.dc-markdown .dc-code-scroll pre {
+  font: var(--code-block-font);
+  font-variant-ligatures: none;
+  tab-size: 2;
   white-space: pre;
 }
 .dc-code-scroll .dc-lines {
@@ -647,7 +654,6 @@
   max-width: none;
   overflow: visible;
   background: transparent;
-  font-size: 14px;
 }
 .dc-message[data-user-files] { width: 100%; }
 .dc-user-files, .dc-assistant-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; width: 100%; min-width: 0; }

@@ -1,7 +1,24 @@
-@import "@fontsource-variable/jetbrains-mono";
+@import "@automann/maple-mono-cn/light.css";
+@import "@automann/maple-mono-cn/regular.css";
 @import "@fontsource-variable/noto-sans-sc";
 @import "@fontsource-variable/noto-sans-arabic";
 @import "misans/lib/Normal/MiSansVF.min.css";
+
+/* 复用 MonkeyAIX 的基础分片，后声明的 ASCII、箭头和框线优先，汉字仍按需加载。 */
+@font-face {
+  font-family: "Maple Mono CN";
+  font-weight: 300;
+  font-display: swap;
+  src: url("./assets/fonts/maple/light-core.woff2") format("woff2");
+  unicode-range: U+0020-007E, U+00A0, U+2190-21FF, U+2500-25FF, U+27A1, U+2B05-2B07;
+}
+@font-face {
+  font-family: "Maple Mono CN";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/maple/regular-core.woff2") format("woff2");
+  unicode-range: U+0020-007E, U+00A0, U+2190-21FF, U+2500-25FF, U+27A1, U+2B05-2B07;
+}
 
 @tailwind base;
 @tailwind components;
@@ -156,9 +173,12 @@ body > :not(#root) :is(
   --radius-4xl: calc(var(--radius) * 2.6);
   --font-sans: "MiSans VF", "Noto Sans SC Variable", system-ui, sans-serif;
   --font-heading: var(--font-sans);
-  --font-mono: "JetBrains Mono Variable", "MiSans VF", monospace;
+  --font-mono: "Maple Mono CN", monospace;
+  --weight-code-block: 300;
+  --code-line-height: 1.5em;
+  --code-block-font: var(--weight-code-block) 14px/var(--code-line-height) var(--font-mono);
   --device-permission-font: var(--font-sans);
-  /* MiSans 的 Regular 是 330；JetBrains Mono 保留标准字重 400。 */
+  /* MiSans 的 Regular 是 330，Maple Mono CN 使用标准字重。 */
   --font-weight-normal: 330;
   --font-weight-medium: 380;
   --font-weight-strong: 415;
@@ -350,7 +370,17 @@ body > :not(#root) :is(
   }
   code, kbd, samp, pre, .font-mono {
     font-weight: 400;
+    font-variant-ligatures: none;
   }
+  pre > code { font: inherit; }
+}
+
+/* 源码编辑框也保留 14/21 网格，不让 Textarea 的响应式字号重置行高。 */
+.code-grid,
+textarea.code-grid {
+  font: var(--code-block-font);
+  font-variant-ligatures: none;
+  tab-size: 2;
 }
 
 /* Chrome 86 has no aspect-ratio. Keep chart and illustration boxes measurable

@@ -192,15 +192,17 @@
     overflow-x: auto;
   }
   & :is(code, pre) {
-    font-size: 0.9em;
     background: var(--muted);
     border-radius: var(--radius-md);
     padding: 0.125em 0.25em;
   }
+  & :not(pre) > code { font-size: 0.9em; }
   & pre {
     min-width: max-content;
     padding: 0.75rem;
-    line-height: 1.6;
+    font: var(--code-block-font);
+    font-variant-ligatures: none;
+    tab-size: 2;
   }
   & [data-block]:has([data-kb-wrap][aria-pressed="true"]) > pre {
     min-width: 0;

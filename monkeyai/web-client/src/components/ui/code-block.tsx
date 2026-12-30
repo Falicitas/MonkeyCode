@@ -66,13 +66,13 @@ function CodeBlockContent({
       dir="ltr"
       tabIndex={0}
       className={cn(
-        "min-h-0 min-w-0 overflow-auto p-[var(--code-block-spacing)] text-start font-mono leading-relaxed focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted-foreground [[data-slot=code-block-header]+&]:pt-1.5",
+        "code-grid min-h-0 min-w-0 overflow-auto p-[var(--code-block-spacing)] text-start focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted-foreground [[data-slot=code-block-header]+&]:pt-1.5",
         wrap && "whitespace-pre-wrap [overflow-wrap:anywhere]",
         className
       )}
       {...props}
     >
-      <code data-slot="code-block-code" className="block min-h-[1.625em]">{children}</code>
+      <code data-slot="code-block-code" className="block min-h-[var(--code-line-height)]">{children}</code>
     </pre>
   )
 }

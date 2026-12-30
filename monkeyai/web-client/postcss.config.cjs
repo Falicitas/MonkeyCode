@@ -14,6 +14,16 @@ module.exports = {
     require("tailwindcss"),
     require("./scripts/postcss-logical-fallbacks.cjs"),
     legacySelectors,
+    {
+      postcssPlugin: "web-client-maple-font-shards",
+      Declaration: {
+        src(decl) {
+          // 小分片也应按 unicode-range 请求，避免 Vite 将它们转成首屏 CSS 里的 base64。
+          if (!/[\\/]@automann[\\/]maple-mono-cn[\\/]/.test(decl.source?.input.file)) return
+          decl.value = decl.value.replace(/\.woff2(?=["']?\))/g, ".woff2?no-inline")
+        },
+      },
+    },
     require("postcss-preset-env")({
       browsers: ["Chrome >= 86"],
       stage: false,

@@ -45,9 +45,7 @@
 .da-heading { gap: 12px; }
 .da-heading > span, .da-details .dc-copy { flex-shrink: 0; }
 .da-heading code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.da-details code,
-.da-details pre,
-.da-details .da-fields dd > span { font-family: "JetBrains Mono Variable", "MiSans VF", monospace; font-weight: 400; }
+.da-details .da-fields dd > span { font-family: var(--font-mono); font-weight: 400; font-variant-ligatures: none; }
 .da-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 8px 0; }
 .da-identity { gap: 8px; }
 .da-identity code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
@@ -64,6 +62,7 @@
 .da-section[data-command] .da-section-heading { margin-bottom: 8px; }
 .da-section[data-command] .da-section-heading > span { color: var(--foreground); font-size: .875rem; }
 .da-details pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; user-select: text; }
+.da-details pre:not(.da-prose) { font: var(--code-block-font); font-variant-ligatures: none; tab-size: 2; }
 .da-details pre.da-prose { font-family: inherit; line-height: 1.8; }
 .da-change-heading { display: flex; gap: 8px; margin-bottom: 5px; font-size: .75rem; }
 .da-change-heading span { color: var(--muted-foreground); }
