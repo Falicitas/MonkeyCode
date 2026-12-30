@@ -2623,6 +2623,22 @@ test("首屏一次轻量读取；上翻、展开步骤和工具详情各自按�
   assert.deepEqual(calls[3], { method: "_monkeyai/session/tool_output", params: { sessionId: "s", toolCallId: "t", _meta: { reading: "detail" } } })
 })
 
+test("短首屏补页只读 4 条，正常上翻仍读 20 条", async t => {
+  const { channel, calls } = await sessionReader(t, ({ cursor }) => ({
+    session: { id: "s" }, messages: [], olderCursor: cursor ? "before" : "short",
+  }))
+  const signal = new AbortController().signal
+  const first = await readJoinedHistory(channel, "s", undefined, signal, assert.fail)
+  assert.equal(calls.length, 1)
+  const extra = await readHistory(channel, "s", first.older, signal, { smallPage: true })
+  await readHistory(channel, "s", extra.older, signal)
+  assert.deepEqual(calls.map(({ params: p }) => [p._meta.reading, p.direction, p.cursor, p.limit]), [
+    ["open", undefined, undefined, 20],
+    ["page", "older", "short", 4],
+    ["page", "older", "before", 20],
+  ])
+})
+
 test("定时定位按消息编号读取前后文，不走单条步骤或轻量末页；前后翻页分别使用对应游标", async t => {
   const session = { id: "chat", status: "running" }
   const message = id => ({ id, role: "user", parts: [{ type: "text", text: id }] })

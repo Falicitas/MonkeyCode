@@ -239,7 +239,7 @@ export interface DeviceChannel {
   request(method: string, params?: Record<string, unknown>, readSignal?: AbortSignal): Promise<unknown>
   history(sessionId: string, cursor?: string, options?: {
     reading?: "open" | "tail" | "page" | "jump" | "result"
-    resume?: boolean
+    smallPage?: boolean
     direction?: "older" | "newer"
     messageId?: string
     signal?: AbortSignal
@@ -1080,7 +1080,7 @@ export function connectWorkspaceDevice(
       const jump = reading === "jump" || reading === "result"
       const params = {
         sessionId,
-        limit: reading === "result" || options.resume ? 4 : messageId && !jump ? 2 : 20,
+        limit: reading === "result" || options.smallPage ? 4 : messageId && !jump ? 2 : 20,
         ...(!jump && { _meta: { reading: messageId ? "steps" : reading } }),
         ...(messageId ? { messageId } : cursor ? { cursor, direction: options.direction ?? "older" } : {}),
       }

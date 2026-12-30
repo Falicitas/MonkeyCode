@@ -476,16 +476,16 @@ export function DeviceConversation({
     if (!el || revealed || !ready) return
     return revealChatHistory(() => bottom.follow(el), () => setRevealed(true))
   }, [timeline, bottom, revealed, ready])
-  const earlier = useCallback(async (manual = false) => {
+  const earlier = useCallback(async (source: "scroll" | "manual" | "prefill") => {
     if (!live || !channel || !older || busy.current) return
     const current = generation.current
     busy.current = true
     setLoadingOlder(true)
     try {
-      const page = await readHistory(channel, session, older, readSignal.current)
+      const page = await readHistory(channel, session, older, readSignal.current, { smallPage: source === "prefill" })
       if (current !== generation.current) return
       // 短会话也可手动上翻，不强制跳回底部。
-      if (manual) bottom.release()
+      if (source === "manual") bottom.release()
       remember()
       setHistory((prior) =>
         prior.older !== older
@@ -511,10 +511,15 @@ export function DeviceConversation({
       }
     }
   }, [live, channel, older, remember, session, bottom])
+  useEffect(() => {
+    const el = timeline.current
+    if (!el || !live || opening || !bottom.takeOpeningPrefill(el)) return
+    if (older && !jump && !error && !olderError) void earlier("prefill")
+  }, [timeline, live, opening, bottom, older, jump, error, olderError, earlier])
   const hasOlder = located.view ? located.older : older
   const readOlder = useCallback((manual = false) => {
     if (located.view) located.page("older")
-    else void earlier(manual)
+    else void earlier(manual ? "manual" : "scroll")
   }, [located.view, located.page, earlier])
   useEffect(() => {
     const el = timeline.current,

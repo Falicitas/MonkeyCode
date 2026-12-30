@@ -419,11 +419,10 @@ export async function readHistory(
   id: string,
   cursor?: string,
   signal?: AbortSignal,
-  onPreview?: (lines: OpeningLine[]) => void,
-  refresh = false
+  { onPreview, smallPage }: { onPreview?: (lines: OpeningLine[]) => void; smallPage?: boolean } = {}
 ): Promise<HistoryPage> {
-  const reading = cursor || refresh ? "page" : onPreview ? "open" : "tail"
-  let page = await ch.history(id, cursor, { reading, signal, ...(refresh && !cursor && { resume: true }) })
+  const reading = cursor || smallPage ? "page" : onPreview ? "open" : "tail"
+  let page = await ch.history(id, cursor, { reading, signal, smallPage })
   signal?.throwIfAborted()
   if (onPreview && reading === "open" && record(page) && record(page.session) && page.session.id === id && Array.isArray(page.readingPreview)) {
     // 预览可能截断正文，不能作为真实消息参与引用、已读、队列和增量合并。
@@ -653,7 +652,7 @@ export async function readJoinedHistory(
   signal: AbortSignal,
   onPreview?: (lines: OpeningLine[]) => void
 ) {
-  const latest = await readHistory(ch, id, undefined, signal, onPreview, !!known)
+  const latest = await readHistory(ch, id, undefined, signal, { onPreview, smallPage: !!known })
   let page = latest
   const pages = [latest.messages],
     seen = new Set<string>()
