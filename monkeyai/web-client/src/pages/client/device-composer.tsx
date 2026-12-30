@@ -285,6 +285,7 @@ export function DeviceComposer({
   const skillList = useId()
   const library = useMemo(() => controlsChannel?.skillConfig && controlsChannel.canWrite ? deviceSkillLibrary(controlsChannel) : undefined, [controlsChannel])
   const skillVersion = useSyncExternalStore(library?.subscribe ?? noSkillUpdates, library?.snapshot ?? noSkillVersion)
+  const savingSkills = !!library?.pendingSkills(session)?.size
   const [actionsOpen, setActionsOpen] = useState(false)
   const connectors = useMemo(() => library?.connectors(session,choice?.expertId??"",connectorChoices,choice?.revision),[library,session,choice?.expertId,choice?.revision,connectorChoices,skillVersion])
   const experts = useComposerExperts(library, session, choice?.expertId ?? "", choice?.revision, connectors)
@@ -434,7 +435,7 @@ export function DeviceComposer({
   const reply = !armed && !edit && (pending === undefined || runContext?.protected) ? runContext : undefined
   const canSend = !syncing && !inputBlocked && !experts.blocked && !access.blocked && !reply?.blocked &&
     !connectors?.writing && !connectors?.unconfirmed && !rules?.writing && !rules?.unconfirmed &&
-    !modelBusy && !configuring && !queueState?.editingBusy &&
+    !modelBusy && !configuring && !savingSkills && !queueState?.editingBusy &&
     (edit ? !!queueState?.canSaveEdit : !disabled && !knowledge.sendIssue)
   function submit(fromPlainEnter = false) {
     if (!canSend || composing.current || (skillOpen && !fromPlainEnter)) return
@@ -465,10 +466,12 @@ export function DeviceComposer({
       )
     )
   const updating = !!(configuring || modelBusy || syncing) && !displayRunning && !running && !awaiting && !sending
+  const updatingResources = updating || savingSkills
   const skillReadOnlyHint = displayRunning ? "本轮回复结束或停止后，可修改设置。"
     : configuring || modelBusy ? "正在应用设置，完成后可修改。"
     : !skillsAllowed || compacting || queueState?.editingBusy ? "当前操作完成后，可修改设置。" : undefined
-  const canSelectResources = !skillReadOnlyHint && !running && !syncing
+  // 临时写锁交给面板内的控件；撤掉 panel 会连同搜索、滚动位置和连接器详情一起卸载。
+  const canSelectResources = canBrowseSkills && !running && (updating || (!skillReadOnlyHint && !syncing))
   const recallEnabled = !!(
     queueChannel?.canWrite &&
     inputHistory?.length &&
@@ -618,7 +621,7 @@ export function DeviceComposer({
   const permission = (
     <PermissionControl
       mode={choice?.mode}
-      disabled={optionsDisabled || configuring || modelBusy}
+      disabled={optionsDisabled || configuring || savingSkills || modelBusy}
       home={home}
       onChange={(mode) => onOption({ mode })}
     />
@@ -1054,14 +1057,14 @@ export function DeviceComposer({
               connectorCount={menuConnectors && !menuConnectors.error ? counts?.connectors ?? menuConnectors.connections.filter(c=>c.selected).length : undefined}
               connectorPanel={canSelectResources ? close => <ComposerConnectors
                 cached={cached}
-                key={JSON.stringify([session,project,choice?.expertId])} view={menuConnectors} library={library} session={session} api={connectorApi} updating={updating}
+                key={JSON.stringify([session,project,choice?.expertId])} view={menuConnectors} library={library} session={session} api={connectorApi} updating={updatingResources}
                 onChange={onConnector} onConfigure={item=>{close();access.configure(item)}}
                 onClear={!session && connectorChoices?.length ? onClearConnectors : undefined}
                 onAuthorize={()=>{close();onAuthorizeSkills()}} onManage={()=>{close();setSettings("connectors")}}/> : undefined}
               ruleCount={menuRules && !menuRules.error ? counts?.rules ?? menuRules.items.filter(item => item.selected).length : undefined}
               rulePanel={canSelectResources ? close => <ComposerRules
                 key={JSON.stringify([session, project, choice?.expertId])}
-                library={library} session={session} updating={updating}
+                library={library} session={session} updating={updatingResources}
                 view={menuRules}
                 onRefresh={refreshRules} onChange={(ruleId, enabled) => onOption({ruleId, enabled})}
                 onClear={hasDraftRules ? onClearRules : undefined}
@@ -1071,8 +1074,8 @@ export function DeviceComposer({
               expertPicker={{
                 id: choice ? experts.view.id : undefined, view: experts.view, client: experts.client, loading: experts.loading,
                 watchOpen: watchExpertMenu,
-                updating, onRecover: expertSwitchPending && !sendBusy && !sending && controlsChannel?.canWrite ? onRecoverExpert : undefined,
-                disabled: optionsDisabled || modelBusy || configuring || displayRunning || running || inputBlocked || compacting || !!edit || pending !== undefined,
+                updating: updatingResources, onRecover: expertSwitchPending && !sendBusy && !sending && controlsChannel?.canWrite ? onRecoverExpert : undefined,
+                disabled: optionsDisabled || modelBusy || configuring || savingSkills || displayRunning || running || inputBlocked || compacting || !!edit || pending !== undefined,
                 onRefresh: library ? experts.refresh : undefined,
                 onAuthorize: !library && controlsChannel?.canWrite ? onAuthorizeSkills : undefined,
                 onSelect: expertId => { onOption({expertId}); requestAnimationFrame(() => input.current?.focus({preventScroll:true})) },
@@ -1091,7 +1094,7 @@ export function DeviceComposer({
               skillCount={menuSkills?.catalog?.catalog.filter(s => !s.fixed && s.enabled).length ?? skillCount}
               knowledgeMenu={close => ({
                 scopeKey: JSON.stringify([knowledge.user, session, project, choice?.expertId]),
-                knowledge, library, session, choice, preview: preview?.knowledge, updating,
+                knowledge, library, session, choice, preview: preview?.knowledge, updating: updatingResources,
                 readOnlyHint: !controlsChannel ? "正在连接设备，暂时只能浏览。" : !controlsChannel.canWrite ? "当前连接只读，无法修改选库。"
                   : expertSwitchPending ? "正在确认专家切换，暂时不能修改选库。" : running || syncing ? "当前操作完成后，可修改选库。" : skillReadOnlyHint,
                 onAuthorize: controlsChannel && !sending && !configuring && !edit ? () => { close(); onAuthorizeSkills() } : undefined,
@@ -1131,6 +1134,7 @@ export function DeviceComposer({
                       ? "running"
                       : sending ||
                           configuring ||
+                          savingSkills ||
                           pending !== undefined ||
                           target
                         ? "readonly"

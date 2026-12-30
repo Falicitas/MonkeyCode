@@ -543,6 +543,112 @@ test("已知命令的选择、启用和发送共用已确认的状态；目录�
   close()
 })
 
+test("会话连续勾选不同技能只锁各自行，按回执版本串行，取消选择不重拉目录", async t => {
+  const ids = [key, "skill/local/a", "skill/local/b", "skill/local/c"]
+  const config = { ...directory(), resourceSkills: ids.slice(1).map(id => ({ id, name: id })) }
+  const writes = [], first = Promise.withResolvers()
+  let revision = 1, enabled = {}, configs = 0, reads = 0
+  const ch = { canWrite: true, skillConfig: async () => { configs++; return config }, request: async (method, params) => {
+    if (method === "_monkeyai/session/resources") { reads++; return state("s") }
+    assert.equal(method, "_monkeyai/session/resources/set")
+    const { id, enabled: selected } = params.change
+    writes.push([id, selected, params._meta.expectedRevision])
+    if (writes.length === 1) await first.promise
+    enabled = { ...enabled, [id]: selected }
+    return { ...state("s", ++revision), preferences: { enabled } }
+  } }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("s", 1)); await flushed()
+  const changes = ids.map(id => lib.change("s", { id, enabled: true }))
+  await flushed()
+  assert.deepEqual([...lib.pendingSkills("s")], ids)
+  assert.equal(lib.pendingSkills("other"), undefined)
+  assert.deepEqual(writes, [[key, true, 1]])
+  await assert.rejects(lib.change("s", { id: key, enabled: true }), /保存/)
+  first.resolve(); await Promise.all(changes)
+  assert.deepEqual(writes, ids.map((id, i) => [id, true, i + 1]))
+  assert.equal(lib.pendingSkills("s"), undefined)
+  assert.equal(lib.view("s", "").catalog.catalog.filter(s => s.enabled).length, ids.length)
+  await lib.change("s", { id: key, enabled: false })
+  assert.deepEqual(writes.at(-1), [key, false, 5])
+  assert.equal(lib.view("s", "").catalog.catalog.filter(s => s.enabled).length, ids.length - 1)
+  assert.equal(configs, 1); assert.equal(reads, 1)
+})
+
+test("轻量摘要在技能回执前到达：下一项等详情核对，不拿预览版本写入", async t => {
+  const other = "skill/local/b", first = Promise.withResolvers(), detail = Promise.withResolvers()
+  const summary = n => ({ sessionId: "s", instance: 1, configurationRevision: n, summarySeq: n, status: "ready" })
+  const writes = []
+  let reads = 0
+  const ch = { canWrite: true, resourceViews: true, skillConfig: async () => ({ ...directory(), resourceSkills: [{ id: other, name: "B" }] }),
+    request: async (method, params) => {
+      if (method === "_monkeyai/session/subscribe") return summary(1)
+      if (method === "_monkeyai/session/resources") return ++reads === 1 ? state("s") : detail.promise
+      writes.push([params.change.id, params._meta.expectedRevision])
+      return writes.length === 1 ? first.promise : { ...state("s", 3), preferences: { enabled: { [key]: true, [other]: true } } }
+    } }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("s", 1)); await flushed()
+  const a = lib.change("s", { id: key, enabled: true }); await flushed()
+  receiveDeviceSkills(ch, "_monkeyai/session/resources/changed", summary(2)); await flushed()
+  assert.equal(lib.checkingSkillSelection("s"), true)
+  assert.equal(lib.menuPreview("s", "").skills.state.revision, 1)
+  const b = lib.change("s", { id: other, enabled: true })
+  first.resolve(state("s", 2, true)); await a
+  assert.deepEqual(writes, [[key, 1]])
+  assert.deepEqual([...lib.pendingSkills("s")], [other])
+  detail.resolve(state("s", 2, true)); await b
+  assert.deepEqual(writes, [[key, 1], [other, 2]])
+  assert.equal(lib.checkingSkillSelection("s"), false)
+  assert.equal(lib.pendingSkills("s"), undefined)
+  assert.equal(reads, 2)
+})
+
+for (const switched of [false, true]) test("技能写入结果不明只重读不重放，" + (switched ? "会话实例变化取消后续项" : "核对后继续其他项"), async t => {
+  const other = "skill/local/b", writes = []
+  let reads = 0
+  const ch = { canWrite: true, skillConfig: async () => ({ ...directory(), resourceSkills: [{ id: other, name: "B" }] }),
+    request: async (method, params) => {
+      if (method === "_monkeyai/session/resources") return ++reads === 1 ? state("s") : { ...state("s", 4, true), instance: switched ? 2 : 1 }
+      writes.push([params.change.id, params._meta.expectedRevision])
+      if (writes.length === 1) throw new Error("回执超时")
+      return { ...state("s", 5), preferences: { enabled: { [key]: true, [other]: true } } }
+    } }
+  const lib = deviceSkillLibrary(ch)
+  t.after(lib.watch("s", 1)); await flushed()
+  const a = lib.change("s", { id: key, enabled: true }), b = lib.change("s", { id: other, enabled: true })
+  const results = await Promise.allSettled([a, b])
+  assert.deepEqual(results.map(r => r.status), ["rejected", switched ? "rejected" : "fulfilled"])
+  assert.deepEqual(writes, switched ? [[key, 1]] : [[key, 1], [other, 4]])
+  assert.equal(lib.pendingSkills("s"), undefined)
+  assert.equal(reads, 2)
+})
+
+test("草稿连选技能立即保留每项选择，同批准备只刷新一次目录，单项失败不重试", async t => {
+  const packages = new Map(["a", "b", "c"].map(id => [id, Promise.withResolvers()]))
+  const choices = {}, requests = []
+  let reads = 0
+  const lib = deviceSkillLibrary({ canWrite: true, skillConfig: async () => { reads++; return directory() },
+    request: async (method, { id }) => {
+      assert.equal(method, "_monkeyai/resources/skills/prepare")
+      requests.push(id)
+      return packages.get(id).promise
+    } })
+  t.after(lib.watch("")); await flushed()
+  const save = (id, enabled) => { choices[id] = enabled }
+  const changes = Promise.allSettled([...packages.keys()].map(id => lib.changeDraft({ id, prepareId: id }, true, save)))
+  assert.deepEqual(choices, { a: true, b: true, c: true })
+  packages.get("a").resolve(); await flushed()
+  packages.get("b").reject(new Error("未准备好")); await flushed()
+  assert.equal(reads, 1)
+  packages.get("c").resolve()
+  assert.deepEqual((await changes).map(r => r.status), ["fulfilled", "rejected", "fulfilled"])
+  await lib.changeDraft({ id: "a", prepareId: "a" }, false, save)
+  assert.deepEqual(choices, { a: false, b: true, c: true })
+  assert.deepEqual(requests, ["a", "b", "c"])
+  assert.equal(reads, 2)
+})
+
 test("历史先报告新配置修订时仅补读会话选择，不接受落后的回执", async () => {
   let configReads = 0, reads = 0
   const ch = { canWrite: true, skillConfig: async () => { configReads++; return directory() },

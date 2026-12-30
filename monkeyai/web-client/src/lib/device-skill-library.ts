@@ -34,6 +34,7 @@ type SessionEntry = {
   schedule?: { target: ScheduleConnectorTarget; controller?: AbortController; menu?: ScheduleConnector | null; failed?: boolean }
   state?: SkillState; pending?: Promise<void>; error?: string; wanted: number; read: number; observed?: number
   ruleWriting?: string; ruleUnknown?: boolean; connectorUnknown?: boolean
+  skillWrites?: { ids: Set<string>; tail: Promise<void> }
   invalidated?: ResourceVersion
   savingKnowledge?: boolean
   knowledgeReview?: { target?: { base: KnowledgeScope; ids: string[] }; manual?: boolean; prior?: SkillState }
@@ -1556,23 +1557,70 @@ class DeviceSkillLibrary {
     await this.loadDirectory()
     if (!this.config || this.configError) throw new Error(this.configError || "未能确认设备技能。")
   }
+  pendingSkills(id: string): ReadonlySet<string> | undefined {
+    return this.sessions.get(id)?.skillWrites?.ids
+  }
+  checkingSkillSelection(id: string) {
+    const entry = this.sessions.get(id)
+    return !!entry?.pending && !!entry.state && !entry.invalidated && !this.pending
+  }
   async change(id: string, change: { id: string; enabled: boolean } | "confirm") {
-    const entry = this.entry(id)
-    if (!entry.state || this.ch.connectionSignal?.aborted) throw new Error("无法确认当前会话的技能。")
-    try {
-      const next = await changeSessionSkills(this.ch, id, entry.state, change)
-      this.accept(entry, next); this.emit()
-    } catch (err) {
-      // 写入结果不明时只重读，不重放写入。
-      entry.wanted++; this.schedule(); throw err
+    const entry = this.entry(id), before = entry.state
+    if (!before || this.ch.connectionSignal?.aborted) throw new Error("无法确认当前会话的技能。")
+    // 只锁正在保存的行。同一会话共用配置版本，下一项必须等上一项确认后再取版本。
+    const queue = entry.skillWrites ??= { ids: new Set<string>(), tail: Promise.resolve() }
+    const key = change === "confirm" ? change : change.id
+    if (queue.ids.has(key)) throw new Error("该技能正在保存。")
+    queue.ids.add(key)
+    const write = queue.tail.then(async () => {
+      const current = () => this.sessions.get(id) === entry && !this.ch.connectionSignal?.aborted
+      if (!current()) throw new Error("会话已切换。")
+      if (entry.pending || entry.read !== entry.wanted) await this.loadSession(id)
+      if (this.pending) await this.pending
+      const state = entry.state
+      if (!current() || !state || entry.invalidated || entry.pending || entry.read !== entry.wanted || state.instance !== before.instance ||
+          state.expert?.id !== before.expert?.id || state.revision < (entry.observed ?? 0)) throw new Error("无法确认当前会话的技能。")
+      if (change !== "confirm") {
+        const view = this.view(id, "")
+        const skill = view.catalog?.catalog.find(item => item.id === change.id)
+        if (view.loading || view.error || !skill || skill.fixed || state.review) throw new Error("技能已变化，请重新选择。")
+        if (skill.enabled === change.enabled) return
+      }
+      try {
+        const next = await changeSessionSkills(this.ch, id, state, change)
+        if (!current() || next.instance !== state.instance) throw new Error("会话已切换。")
+        this.accept(entry, next)
+        if (!entry.state || entry.state.instance !== before.instance || entry.state.revision < (entry.observed ?? 0) ||
+            (change === "confirm" ? entry.state.review : (entry.state.enabled[key] === true) !== change.enabled))
+          throw new Error("设备未确认本次选择。")
+      } catch (err) {
+        // 结果不明时只补读本会话，不重放写入，也不重拉设备目录。
+        if (current()) { entry.wanted++; this.schedule(false) }
+        throw err
+      }
+    })
+    queue.tail = write.catch(() => {})
+    this.emit()
+    try { await write } finally {
+      queue.ids.delete(key)
+      if (!queue.ids.size) entry.skillWrites = undefined
+      this.emit()
     }
   }
+  private draftPackages = new Set<Promise<unknown>>()
+  private draftReload?: Promise<void>
   async changeDraft(skill: ComposerSkill, enabled: boolean, save: (id: string, enabled: boolean) => void) {
     if (!this.ch.canWrite || !this.ch.skillConfig || this.ch.connectionSignal?.aborted || skill.fixed) throw new Error("当前连接不能更改技能。")
     save(skill.id, enabled)
     if (enabled && skill.prepareId) {
-      await this.ch.request("_monkeyai/resources/skills/prepare", { id: skill.prepareId })
-      await this.reloadPackages()
+      const ready = this.ch.request("_monkeyai/resources/skills/prepare", { id: skill.prepareId })
+      this.draftPackages.add(ready)
+      try { await ready } finally { this.draftPackages.delete(ready) }
+      // 同批准备的包共用一次目录刷新。刷新开始后才就绪的包不能复用这次读取。
+      await (this.draftReload ??= Promise.allSettled(this.draftPackages).then(() => {
+        this.draftReload = undefined
+        return this.reloadPackages()
+      }))
     }
   }
   async prepare(id: string, expert: string, choices: SkillChoices | undefined, picked: ComposerSkill, draftEnable: (key: string, enabled: boolean) => void, current: () => boolean, replaceDefaults = false, expectedVersion?: string) {
