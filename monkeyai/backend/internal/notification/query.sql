@@ -93,7 +93,8 @@ GROUP BY n.id;
 -- name: Recipients :many
 SELECT r.user_id, u.name AS user_name, u.email AS user_email, r.read_at
 FROM notification_recipients r JOIN users u ON r.user_id = u.id
-WHERE r.notification_id = $1 ORDER BY r.id ASC
+WHERE r.notification_id = $1
+ORDER BY r.read_at DESC NULLS LAST, r.id ASC
 LIMIT sqlc.arg(page_limit)::int OFFSET sqlc.arg(page_offset)::int;
 
 -- name: ListMine :many

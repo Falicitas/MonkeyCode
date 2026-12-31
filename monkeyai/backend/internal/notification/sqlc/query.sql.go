@@ -522,7 +522,8 @@ func (q *Queries) ReadAll(ctx context.Context, userID string) (int64, error) {
 const recipients = `-- name: Recipients :many
 SELECT r.user_id, u.name AS user_name, u.email AS user_email, r.read_at
 FROM notification_recipients r JOIN users u ON r.user_id = u.id
-WHERE r.notification_id = $1 ORDER BY r.id ASC
+WHERE r.notification_id = $1
+ORDER BY r.read_at DESC NULLS LAST, r.id ASC
 LIMIT $3::int OFFSET $2::int
 `
 

@@ -491,3 +491,19 @@
 [data-markdown-editor] .tiptap.ProseMirror table th {
   background-color: var(--table-head-background-color);
 }
+
+/* Tiptap uses the primary color for list markers. StarterKit emits plain links. */
+[data-markdown-editor="notification"] .tiptap.ProseMirror {
+  --mui-palette-primary-main: theme("colors.blue.600");
+}
+
+.dark [data-markdown-editor="notification"] .tiptap.ProseMirror {
+  --mui-palette-primary-main: theme("colors.blue.400");
+}
+
+[data-markdown-editor="notification"] .tiptap.ProseMirror a[href] {
+  color: var(--mui-palette-primary-main);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  overflow-wrap: anywhere;
+}

@@ -282,11 +282,11 @@ func TestNotificationCenter(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		out := call("GET", recipients+fmt.Sprintf("&page_size=1&page=%d", i), "admin", nil, 200)
 		member := out["items"].([]any)[0].(map[string]any)
-		if member["user_id"] == ids["bob"] {
-			if member["read_at"] != firstRead {
+		if i == 1 {
+			if member["user_id"] != ids["bob"] || member["read_at"] != firstRead {
 				t.Fatalf("read timestamp: %v", member)
 			}
-		} else if member["read_at"] != nil {
+		} else if member["user_id"] != ids["alice"] || member["read_at"] != nil {
 			t.Fatalf("admin detail must not mark recipient read: %v", member)
 		}
 	}
@@ -301,8 +301,9 @@ func TestNotificationCenter(t *testing.T) {
 	}
 	all := input([]string{}, []string{rootgroup.ID})
 	all["request_id"] = "everyone"
-	if got := call("POST", admin+"create", "admin", all, 201); got.Int("recipient_count") != 4 {
-		t.Fatal(got)
+	everyone := call("POST", admin+"create", "admin", all, 201)
+	if everyone.Int("recipient_count") != 4 {
+		t.Fatal(everyone)
 	}
 	if got := call("PUT", mine+"read-all", "bob", nil, 200); got.Int("updated_count") != 1 {
 		t.Fatal(got)
@@ -328,6 +329,13 @@ func TestNotificationCenter(t *testing.T) {
 	}
 	if got := call("PUT", mine+"read-all", "alice", nil, 200); got.Int("updated_count") != 1 {
 		t.Fatal(got)
+	}
+	out := call("GET", admin+"recipients/list?id="+everyone.String("id"), "admin", nil, 200)
+	for i, name := range []string{"alice", "bob"} {
+		member := out["items"].([]any)[i].(map[string]any)
+		if member["user_id"] != ids[name] || member["read_at"] == nil {
+			t.Fatalf("expected latest readers first: %v", out)
+		}
 	}
 	if got := call("GET", mine+"list", "alice", nil, 200); got.Int("total") != 1 {
 		t.Fatal(got)

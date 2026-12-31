@@ -37,7 +37,7 @@ flowchart TD
 - **分组范围**　选中父组时递归包含所有后代分组。选中虚拟根分组（`00000000-0000-0000-0000-000000000000`）表示全部启用成员。全员发布沿用普通发布流程，无需额外提示。
 - **发布**　填写正文并选择成员、分组后，点击「确认发布」直接提交，不再进入独立预览步骤；正文保留编辑器实时预览。上传期间禁止提交，提交期间禁用重复点击。
 - **名单**　后端在发布事务内合并指定成员与分组展开的启用成员，按用户 ID 去重，每人仅收一条。指定成员无效或停用、分组无效或最终无人接收时整单拒绝。发布后入组不补发，退组不撤回。
-- **列表**　按发布时间倒序，支持输入标题后按回车搜索，不显示搜索按钮；类型右侧支持搜索并单选接收人。切换通知类型（含「全部」）或更改接收人时，立即按当前标题、类型和接收人请求第一页，翻页保留筛选。展示标题、类型、接收情况（已读人数 / 总人数）、发布人和发布时间。详情显示正文，接收人名单按接收记录 ID 升序分页展示，不区分成员来源。
+- **列表**　按发布时间倒序，支持输入标题后按回车搜索，不显示搜索按钮；类型右侧支持搜索并单选接收人。切换通知类型（含「全部」）或更改接收人时，立即按当前标题、类型和接收人请求第一页，翻页保留筛选。展示标题、类型、接收情况（已读人数 / 总人数）、发布人和发布时间。详情显示正文，接收人名单分页展示，已读成员显示本地已读时间，未读成员显示「未读」，不区分成员来源。
 - **来源筛选**　下拉单选「全部」（默认）、「公告」、「审核通知」或「反馈通知」，可与标题搜索组合使用。
 - **分页**　沿用管理端标准分页，默认每页 20 条，可选 10、20、50、100。发布、筛选或切换条数后回到首页，保留筛选。
 
@@ -136,6 +136,7 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | `/api/admin/v1/notifications/list` | GET | 查看接收情况 | 新增可选 Query `recipient_id`（单个用户 UUID），按发布时接收记录与标题、类型取交集，重复或格式错误返回 400。省略时不限制接收人。列表项的 `read_count` 和 `recipient_count` 统计全部接收人。复用现有索引，无数据库变更。 |
 | `/api/admin/v1/notifications/detail` | GET | 查看通知正文和统计 | 仅需 Query `id`（通知 UUID），返回通知列表项字段及 `body`，移除 `recipients` 和分页参数。通知不存在或已删除返回 404。 |
+| `/api/admin/v1/notifications/recipients/list` | GET | 分页查询接收人 | 默认按 `read_at DESC NULLS LAST, id ASC` 排序，最近已读在前，未读在后，同一时间按接收记录 ID 升序。管理员必填 Query `id`（通知 UUID），`page` 默认 1，`page_size` 默认 20、范围 1–100。返回 `items,total,page,page_size`，每项包含 `user_id,user_name,user_email,read_at`，未读时 `read_at` 为 null。通知不存在或已删除返回 404。 |
 
 **Breaking Changes**　依赖详情中 `recipients` 的管理端调用方须改用名单接口。前后端同步部署，回滚时一并回退。客户端接口、数据库和部署配置不变。
 
@@ -151,7 +152,6 @@ sequenceDiagram
 | `/api/notifications/images/{name}` | GET | 读取正文图片 | Cookie/交互式 Bearer 鉴权，管理员或通知接收人可读取，返回图片字节；不标记已读 |
 | `/notifications/create` | POST | 发布公告 | 提交 `request_id`、`title`、`body`、`user_ids` 和 `group_ids`。两个 UUID 数组均必传，允许混选，至少一个非空。成功或同一请求重试返回 201 和 `id`、`recipient_count`、`created_at` |
 | `/notifications/list` | GET | 查询通知列表 | 按 `keyword`、`kind`、`recipient_id`、`page`、`page_size` 查询通知，省略 `kind` 时查询全部来源，返回 `items,total,page,page_size` |
-| `/notifications/recipients/list` | GET | 分页查询接收人 | 管理员必填 Query `id`（通知 UUID），`page` 默认 1，`page_size` 默认 20、范围 1–100。返回 `items,total,page,page_size`，每项包含 `user_id,user_name,user_email,read_at`，未读时 `read_at` 为 null。通知不存在或已删除返回 404。 |
 | `/notifications/edit` | PATCH | 编辑通知 | JSON 请求体必填 `id`（UUID），`title` 和 `body` 至少提供一项，未提供的字段保持原值。成功返回 204，无响应体。无管理权限返回 403，通知不存在或已删除返回 404 |
 | `/notifications/delete` | DELETE | 删除通知 | JSON 请求体必填 `id`（UUID）。删除指定通知，成功或重复删除返回 204。无管理权限返回 403，通知不存在返回 404 |
 

@@ -200,7 +200,7 @@ export function MarkdownEditor({
     <ThemeProvider theme={theme}>
       <div
         ref={container}
-        data-markdown-editor
+        data-markdown-editor={notification ? "notification" : "knowledge"}
         onPasteCapture={pasteImage}
         onKeyDownCapture={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key === "s") {

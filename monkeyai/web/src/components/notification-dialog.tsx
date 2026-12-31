@@ -271,7 +271,11 @@ function Details({ item }: { item: NotificationSummary }) {
 }
 
 function RecipientList({ id }: { id: string }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const readTime = new Intl.DateTimeFormat(
+    i18n.resolvedLanguage ?? i18n.language,
+    TABLE_DATE_TIME_OPTIONS
+  )
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const load = useCallback(
@@ -309,21 +313,31 @@ function RecipientList({ id }: { id: string }) {
                 {member.user_email || member.user_id}
               </span>
             </div>
-            <Badge
-              variant="secondary"
-              className={cn(
-                "h-7 px-3 text-sm",
-                member.read_at
-                  ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"
-                  : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+            <div className="flex flex-col items-end gap-1">
+              <Badge
+                variant="secondary"
+                className={cn(
+                  "h-7 px-3 text-sm",
+                  member.read_at
+                    ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"
+                    : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+                )}
+              >
+                {t(
+                  member.read_at
+                    ? "pages.notifications.read"
+                    : "pages.notifications.unread"
+                )}
+              </Badge>
+              {member.read_at && (
+                <time
+                  dateTime={member.read_at}
+                  className="text-xs tabular-nums text-muted-foreground"
+                >
+                  {readTime.format(new Date(member.read_at))}
+                </time>
               )}
-            >
-              {t(
-                member.read_at
-                  ? "pages.notifications.read"
-                  : "pages.notifications.unread"
-              )}
-            </Badge>
+            </div>
           </li>
         ))}
       </ul>
