@@ -1,6 +1,7 @@
 import { Marked, Renderer, type Token, type Tokens } from "marked"
 
 import { chatMath } from "./device-chat-math.ts"
+import { documentImage } from "./canvas-pages.ts"
 
 const markdown = new Marked({ breaks: true, extensions: chatMath })
 const escape = (text: string) =>
@@ -56,10 +57,54 @@ export class ChatRenderer extends Renderer {
   }
 }
 
-export function parseChatMarkdown(text: string) {
-  const renderer = new ChatRenderer()
+export type MarkdownFile = { target: string; line?: number; imageAlt?: string }
+
+// 仅分流显式文件引用。网址、服务端口和未知协议都不交给工作区解析。
+function fileReference(raw: string): MarkdownFile | undefined {
+  if (!raw || raw.length > 4096 || /[\p{Cc}]/u.test(raw)) return
+  const fileUri = /^file:\//i.test(raw)
+  let target = raw.split(/[?#]/, 1)[0]
+  if (!fileUri) {
+    try { target = decodeURIComponent(target) } catch { return }
+  }
+  if (!target || /[\p{Cc}]/u.test(target) || /^(?:[\\/]{2}|\[[\da-f:]+\]:|(?:\d+\.){3}\d+:)/i.test(target)) return
+  // 无协议的 host:port 与裸文件名的行号有歧义，保留给浏览器，裸名可用 #L 行号。
+  if (!fileUri && /^[a-z][a-z\d+.-]*:/i.test(target) && !/^[a-z]:[\\/]/i.test(target)) return
+  const suffix = /:([1-9]\d*)(?::[1-9]\d*)?$/.exec(target)
+  const line = Number(suffix?.[1] ?? /#L([1-9]\d*)(?:C\d+|-L?\d+)?$/i.exec(raw)?.[1])
+  if (suffix) target = target.slice(0, suffix.index)
+  return target ? { target, ...(Number.isSafeInteger(line) && { line }) } : undefined
+}
+
+class MessageRenderer extends ChatRenderer {
+  files: MarkdownFile[] = []
+  source?: string
+  images = 0
+
+  image(token: Tokens.Image) {
+    // 只有用户主动打开的文档允许加载同目录图片，消息和历史记录不预读资源。
+    const image = this.source && documentImage(this.source, token.href)
+    if (!image || this.images >= 32) return super.image(token)
+    this.images++
+    const index = this.files.push({ target: image.path, imageAlt: token.text }) - 1
+    return '<span data-file="' + index + '">' + super.image(token) + '</span>'
+  }
+
+  link(token: Tokens.Link) {
+    if (/^(?:https?:\/\/|mailto:)/i.test(token.href)) return super.link(token)
+    const file = fileReference(token.href)
+    const label = this.parser.parseInline(token.tokens)
+    if (!file) return label
+    // 文件地址不进入 href，也不放宽 DOMPurify 的网页协议白名单。
+    return '<span data-file="' + (this.files.push(file) - 1) + '">' + label + '</span>'
+  }
+}
+
+export function parseChatMarkdown(text: string, source?: string) {
+  const renderer = new MessageRenderer()
+  renderer.source = source
   const html = markdown.parse(text, { renderer, async: false })
-  return { html, blocks: renderer.blocks }
+  return { html, blocks: renderer.blocks, ...(renderer.files.length > 0 && { files: renderer.files }) }
 }
 
 // 折叠的回答只显示可读文字，不创建链接、加载图片或把链接目标当成摘要。

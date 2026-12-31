@@ -29,7 +29,7 @@ import {
   type UserMarkdownInline,
 } from "@/lib/device-user-markdown"
 import { errorSummary, friendlyError, isModelAuthError } from "@/lib/device-chat-errors"
-import { parseChatMarkdown, writeMarkdownClipboard, type MarkdownBlock } from "@/lib/device-chat-markdown"
+import { parseChatMarkdown, writeMarkdownClipboard, type MarkdownBlock, type MarkdownFile } from "@/lib/device-chat-markdown"
 import { typesetChatMath } from "@/lib/device-chat-math"
 import "katex/dist/katex.min.css"
 import { useUserMarkdown } from "./user-markdown-preference"
@@ -81,6 +81,7 @@ import {
 } from "@hugeicons/core-free-icons"
 
 const inlineTags = ["br", "strong", "em", "del", "a", "code", "span"]
+const noFiles: MarkdownFile[] = []
 const safeLink = /^(?:https?:\/\/|mailto:)/i
 
 function inline(parts: UserMarkdownInline[]): ReactNode {
@@ -168,17 +169,41 @@ function UserBubble({ text }: { text: string }) {
 }
 type BlockDisplay = { answer: boolean; streaming: boolean }
 
+export const MarkdownFileOpen = createContext<ChatFileActions["open"] | undefined>(undefined)
+export const MarkdownImage = createContext<((path: string, alt: string) => ReactNode) | undefined>(undefined)
+
+function FileLink({ file, children }: { file: MarkdownFile; children: ReactNode }) {
+  const open = useContext(MarkdownFileOpen)
+  const image = useContext(MarkdownImage)
+  const [state, setState] = useState<"opening" | "failed">()
+  if (file.imageAlt !== undefined) return image?.(file.target, file.imageAlt) ?? children
+  if (!open) return children
+  return <button type="button" className="dc-file-link" data-state={state} aria-busy={state === "opening"}
+    onClick={async event => {
+      const selection = event.currentTarget.ownerDocument.getSelection()
+      if (state === "opening" || (event.detail && selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(event.currentTarget))) return
+      setState("opening")
+      try {
+        await open({ ...file, id: file.target, title: event.currentTarget.textContent || file.target })
+        setState(undefined)
+      } catch { setState("failed") }
+    }}>{children}</button>
+}
+
 const MarkdownTable = memo(function MarkdownTable({
-  html, text, answer, streaming,
-}: Extract<MarkdownBlock, { type: "table" }> & BlockDisplay) {
+  html, text, answer, streaming, files,
+}: Extract<MarkdownBlock, { type: "table" }> & BlockDisplay & { files: MarkdownFile[] }) {
   const sanitized = DOMPurify.sanitize(html, {
     RETURN_DOM: true,
     ALLOWED_TAGS: [...inlineTags, "table", "thead", "tbody", "tr", "td", "th"],
-    ALLOWED_ATTR: ["href", "align", "class"],
-    ADD_URI_SAFE_ATTR: ["align"],
+    ALLOWED_ATTR: ["href", "align", "class", "data-file"],
+    ADD_URI_SAFE_ATTR: ["align", "data-file"],
     ALLOWED_URI_REGEXP: safeLink,
   })
   const body = sanitized instanceof Element ? sanitized : document.createElement("body")
+  const references = body.querySelectorAll("span[data-file]")
+  const interactive = references.length ? markdownChildren(body, files) : null
+  for (const span of references) span.removeAttribute("data-file")
   for (const span of body.querySelectorAll("span.dc-math-inline, span.dc-math-block")) {
     span.innerHTML = typesetChatMath(span)
   }
@@ -193,11 +218,8 @@ const MarkdownTable = memo(function MarkdownTable({
           html={table.replace("<table>", '<table border="1" style="border-collapse:collapse">')}
         />
       )}
-      <div
-        className="dc-table-scroll"
-        tabIndex={answer ? 0 : undefined}
-        dangerouslySetInnerHTML={{ __html: table }}
-      />
+      {interactive ? <div className="dc-table-scroll" tabIndex={answer ? 0 : undefined}>{interactive}</div>
+        : <div className="dc-table-scroll" tabIndex={answer ? 0 : undefined} dangerouslySetInnerHTML={{ __html: table }} />}
     </div>
   )
 })
@@ -241,23 +263,30 @@ const MarkdownCode = memo(function MarkdownCode({
   )
 })
 
-const Body = memo(function Body({ text, answer = false, streaming = false }: {
+const Body = memo(function Body({ text, source, answer = false, streaming = false }: {
   text: string
+  source?: string
   answer?: boolean
   streaming?: boolean
 }) {
-  const { html, blocks } = parseChatMarkdown(text)
+  const { html, blocks, files = noFiles } = parseChatMarkdown(text, source)
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: [...inlineTags, "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "hr"],
-    ALLOWED_ATTR: ["href", "start", "data-block", "class"],
-    ADD_URI_SAFE_ATTR: ["start", "data-block"],
+    ALLOWED_ATTR: ["href", "start", "data-block", "class", "data-file"],
+    ADD_URI_SAFE_ATTR: ["start", "data-block", "data-file"],
     ALLOWED_URI_REGEXP: safeLink,
   })
-  // 只还原净化过的标签和所需属性。按钮由 React 管理，流式追加时保留已完成块的状态。
+  return <div className="dc-markdown">{markdownChildren(fragment, files, blocks, answer, streaming)}</div>
+})
+export { Body as ChatMarkdownBody }
+
+// 正文和表格共用净化后的节点还原逻辑。交互只由 React 绑定，复制的 HTML 中不带操作。
+function markdownChildren(root: ParentNode, files: MarkdownFile[], blocks: MarkdownBlock[] = [], answer = false, streaming = false) {
   function children(parent: ParentNode, tail: boolean): ReactNode {
+    const tableStructure = parent instanceof Element && parent.matches("table,thead,tbody,tr")
     return Array.from(parent.childNodes, (node, key) => {
-      if (!(node instanceof Element)) return node.textContent
+      if (!(node instanceof Element)) return tableStructure ? null : node.textContent
       const pending = tail && node === parent.lastElementChild
       if (node.matches("span.dc-math-inline, span.dc-math-block")) {
         return <span key={key} className={node.className} dangerouslySetInnerHTML={{ __html: typesetChatMath(node) }} />
@@ -266,12 +295,20 @@ const Body = memo(function Body({ text, answer = false, streaming = false }: {
         const block = blocks[Number(node.getAttribute("data-block"))]
         if (!block) return null
         return block.type === "table"
-          ? <MarkdownTable key={key} {...block} answer={answer} streaming={pending} />
+          ? <MarkdownTable key={key} {...block} files={files} answer={answer} streaming={pending} />
           : <MarkdownCode key={key} {...block} answer={answer} streaming={pending} />
       }
       if (node.localName === "br" || node.localName === "hr") return createElement(node.localName, { key })
       const inner = children(node, pending)
-      if (node.localName === "a") return <a key={key} href={node.getAttribute("href") ?? undefined}>{inner}</a>
+      if (node.matches("span[data-file]")) {
+        const file = files[Number(node.getAttribute("data-file"))]
+        return file ? <FileLink key={key + ":" + file.target} file={file}>{inner}</FileLink> : inner
+      }
+      if (node.localName === "a") {
+        const href = node.getAttribute("href")
+        return href ? <a key={key} href={href}>{inner}</a> : inner
+      }
+      if (node.localName === "td" || node.localName === "th") return createElement(node.localName, { key, align: node.getAttribute("align") }, inner)
       if (node instanceof HTMLOListElement) {
         const end = node.start + node.childElementCount - 1
         const digits = Math.max(String(node.start).length, String(end).length)
@@ -281,9 +318,8 @@ const Body = memo(function Body({ text, answer = false, streaming = false }: {
       return createElement(node.localName, { key }, inner)
     })
   }
-  return <div className="dc-markdown">{children(fragment, streaming)}</div>
-})
-export { Body as ChatMarkdownBody }
+  return children(root, streaming)
+}
 
 function FooterAction({
   label,
@@ -892,7 +928,9 @@ export function ChatMessage({
       target.push(user ? (
         <UserBubble key={"text:" + userTextIndex++} text={part.text} />
       ) : (
-        <Body key={start} text={part.text} answer={!embedded} streaming={active && i === m.parts.length - 1} />
+        <MarkdownFileOpen.Provider key={start} value={fileActions?.open}>
+          <Body text={part.text} answer={!embedded} streaming={active && i === m.parts.length - 1} />
+        </MarkdownFileOpen.Provider>
       ))
       continue
     }

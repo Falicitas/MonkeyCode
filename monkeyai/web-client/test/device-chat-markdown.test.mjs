@@ -2,6 +2,41 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { chatPreviewText, parseChatMarkdown, writeMarkdownClipboard } from "../src/lib/device-chat-markdown.ts"
 
+test("正文、表格文件链接只留下索引，保留格式和行号，网页链接仍是原生链接", () => {
+  const { html, blocks, files } = parseChatMarkdown([
+    "[**查看截图**](./a%20b.png) [清单](/tmp/清单.md) [网页](https://ui.shadcn.com) [邮件](mailto:a@example.org)",
+    "| 文件 |\n| --- |\n| [源文件][src] |\n| [图](file:///tmp/%23.png) |",
+    "[src]: src/index.ts#L17",
+  ].join("\n\n"))
+  assert.deepEqual(files, [{ target: "./a b.png" }, { target: "/tmp/清单.md" }, { target: "src/index.ts", line: 17 }, { target: "file:///tmp/%23.png" }])
+  assert.match(html, /data-file="0"><strong>查看截图<\/strong>/)
+  assert.match(html, /href="https:\/\/ui.shadcn.com"/)
+  assert.match(html, /href="mailto:a@example.org"/)
+  assert.match(blocks[0].html, /data-file="2">源文件/)
+  assert.match(blocks[0].html, /data-file="3">图/)
+  assert.doesNotMatch(html + blocks[0].html, /a%20b|\/tmp|src\/index/)
+})
+
+test("服务地址、锚点和未知协议不进入设备文件通道，原始 HTML 不能伪造引用", () => {
+  const { html, files } = parseChatMarkdown([
+    "[a](localhost:5173) [b](127.0.0.1:5173/a) [c](http://localhost:5173/) [d](//host/path) [k](demo.localhost:5173)",
+    "[e](#section) [f](javascript:alert(1)) [g](data:text/html,abc) [h](%6aavascript%3Aalert) [i](a%00b) [j](bad%ZZ)",
+    '<span data-file="0">伪造</span>',
+  ].join("\n\n"))
+  assert.equal(files, undefined)
+  assert.equal((html.match(/<a /g) ?? []).length, 1)
+  assert.match(html, /href="http:\/\/localhost:5173\/"/)
+  assert.doesNotMatch(html, /<span data-file/)
+})
+
+test("仅文件预览解析文档相对图片，拒绝外部、越界和伪造协议的图片", () => {
+  const text = "![图](./images/a%20b.png) ![越界](../x.png) ![外部](https://example.org/x.png) ![地址](file:///tmp/a.jpg)"
+  assert.equal(parseChatMarkdown(text).files, undefined)
+  const { files, html } = parseChatMarkdown(text, "docs/test.md")
+  assert.deepEqual(files, [{ target: "docs/images/a b.png", imageAlt: "图" }])
+  assert.doesNotMatch(html, /src=|images\/|https:|file:/)
+})
+
 test("折叠回答使用可见文本，保留表格、公式和代码，不拼接图片或链接地址", () => {
   const source = ["## **本轮** [摘要][文档] ![附件](private)", "- 完成 $x^2$\n- 继续", "| 任务 | 状态 |\n|---|---|\n| 日报 | 已完成 |",
     "~~~txt\n原样正文\n~~~", "[文档]: https://ui.shadcn.com/docs/components"].join("\n\n")

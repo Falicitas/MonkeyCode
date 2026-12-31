@@ -1516,7 +1516,7 @@ export function DeviceConnectionPage({
       const navigation = ++fileNavigation.current
       const path = await resolveChatFile(channel, session, file)
       requireSource()
-      if (navigation === fileNavigation.current) showFiles({ path })
+      if (navigation === fileNavigation.current) showFiles({ path, line: file.line })
     },
     async download(file: ChatFile) {
       requireSource()

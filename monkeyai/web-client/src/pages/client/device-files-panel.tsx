@@ -9,6 +9,7 @@ import type { DeviceChannel } from "@/lib/device-connection"
 import { isRecord } from "@/lib/device-models"
 import { saveDeviceBlob, type FilePanelRequest } from "@/lib/device-chat-files"
 import { ChatFileCard, type ChatFileActions } from "./device-chat-files"
+import { DeviceFilePreview } from "./device-file-preview"
 
 type Entry = { path: string; name: string; kind: "file" | "directory" | "symlink" }
 type TreeProps = { channel: DeviceChannel; session: string; selected: string; select(path: string): void }
@@ -90,7 +91,7 @@ export function DeviceFilesPanel({ channel, session, open, download, onReturnToC
   const [revision, refresh] = useState(0)
   const [browse, setBrowse] = useState(true)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
+  const [failed, setFailed] = useState(false)
   const pane = useRef<HTMLElement>(null)
   const active = useRef(false)
   useEffect(() => {
@@ -100,20 +101,20 @@ export function DeviceFilesPanel({ channel, session, open, download, onReturnToC
   useEffect(() => {
     if (open) pane.current?.focus({ preventScroll: true })
   }, [open])
-  useEffect(() => { setBrowse(!target); setError("") }, [target])
+  useEffect(() => { setBrowse(!target); setFailed(false) }, [target])
   function select(path: string) {
     if (busy) return
     onTarget({ path })
   }
   async function save() {
     if (!selected || busy) return
-    setBusy(true); setError("")
+    setBusy(true); setFailed(false)
     try {
       const blob = await download(session, selected)
       if (!active.current) return
       saveDeviceBlob(blob, selected)
-    } catch (e) {
-      if (active.current) setError(e instanceof Error ? e.message : "下载失败，请重试。")
+    } catch {
+      if (active.current) setFailed(true)
     } finally { if (active.current) setBusy(false) }
   }
   return <aside className="df-panel" hidden={!open} aria-label="工作区文件" tabIndex={-1} ref={pane} onKeyDown={e => {
@@ -143,15 +144,15 @@ export function DeviceFilesPanel({ channel, session, open, download, onReturnToC
         <div className="df-scroll"><Entries key={JSON.stringify([query.trim(), revision])} directory="" query={query.trim()} selected={selected} select={select} channel={channel} session={session} /></div>
       </nav>}
       <section className="df-reader" aria-label="所选文件">
-        <div className="df-toolbar">
-          {!overview && <Button className="df-back" variant="ghost" size="icon-xs" title="返回文件目录" aria-label="返回文件目录" onClick={() => setBrowse(true)}><HugeiconsIcon icon={SidebarRight01Icon} size={16} /></Button>}
-          {overview ? <div className="dc-overview-heading"><h2>交付成果</h2><Button variant="ghost" size="sm" onClick={() => onTarget()}>工作区文件</Button></div> : <strong title={selected}>{selected.split("/").pop() || "文件"}</strong>}
-          {selected && <Button variant="ghost" size="icon-xs" className="ml-auto" title="下载到本地" aria-label="下载到本地" disabled={busy} onClick={() => void save()}><HugeiconsIcon icon={Download04Icon} size={15} /></Button>}
-        </div>
-        {overview ? <ul className="dc-result-grid" aria-label="交付成果">{overview.map(file => <li key={file.id}><ChatFileCard file={file} delivery actions={fileActions} /></li>)}</ul> : <div className="df-detail"><HugeiconsIcon icon={File01Icon} size={26} />
-          {selected ? <><strong>{selected.split("/").pop()}</strong><small>{selected}</small><p>{busy ? "正在下载…" : "可下载到本地查看"}</p></> : <p>从目录中选择文件</p>}
-          {error && <p className="text-destructive" role="alert">{error}</p>}
-        </div>}
+        {overview ? <>
+          <div className="df-toolbar"><div className="dc-overview-heading"><h2>交付成果</h2><Button variant="ghost" size="sm" onClick={() => onTarget()}>工作区文件</Button></div></div>
+          <ul className="dc-result-grid" aria-label="交付成果">{overview.map(file => <li key={file.id}><ChatFileCard file={file} delivery actions={fileActions} /></li>)}</ul>
+        </> : open && target && "path" in target && <DeviceFilePreview key={JSON.stringify([selected, target.line])}
+          channel={channel} session={session} path={selected} line={target.line} actions={fileActions}
+          back={<Button className="df-back" variant="ghost" size="icon-xs" aria-label="返回文件目录" onClick={() => setBrowse(true)}><HugeiconsIcon icon={SidebarRight01Icon} size={16} /></Button>}
+          save={<Button variant="ghost" size="icon-xs" className={failed ? "text-destructive" : undefined} aria-label={failed ? "重试下载" : "下载到本地"} loading={busy} onClick={() => void save()}>
+            {!busy && <HugeiconsIcon icon={Download04Icon} size={15} />}
+          </Button>} />}
       </section>
     </div>
   </aside>

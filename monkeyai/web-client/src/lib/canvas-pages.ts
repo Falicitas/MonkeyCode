@@ -76,13 +76,18 @@ export function pageFrame(page: CanvasPage, width: number, height: number, deck:
 const images: Record<string, string> = { png: "png", jpg: "jpeg", jpeg: "jpeg", gif: "gif", webp: "webp", svg: "svg+xml", avif: "avif", bmp: "bmp", ico: "x-icon" }
 // 文件授权仅供当前节点的作品目录，不能由页面指定工作区任意文件或其他页面。
 export function pageImage(page: CanvasPage, reference: string) {
-  if (!isCanvasPage(page) || !reference || reference.length > 2048) return
+  if (!isCanvasPage(page)) return
+  return documentImage(page.source, reference)
+}
+
+export function documentImage(source: string, reference: string) {
+  if (!reference || reference.length > 2048) return
   let path: string
   try { path = decodeURIComponent(reference.split(/[?#]/, 1)[0]) } catch { return }
   if (/[\\:%?#\p{Cc}]/u.test(path) || path.split("/").some(part => !part || part === "..")) return
   const ext = /\.([a-z]+)$/i.exec(path)?.[1].toLowerCase()
   if (!ext || !Object.hasOwn(images, ext)) return
-  const folder = page.source.slice(0, page.source.lastIndexOf("/") + 1)
+  const folder = source.slice(0, source.lastIndexOf("/") + 1)
   return { path: folder + path.split("/").filter(p => p !== ".").join("/"), mime: "image/" + images[ext] }
 }
 

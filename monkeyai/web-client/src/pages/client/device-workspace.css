@@ -313,9 +313,22 @@ html:has(.dw-shell), body:has(.dw-shell) {
 .df-note { padding: 8px; font-size: 12px; color: var(--muted-foreground); }
 .df-reader .df-toolbar { border-bottom: 1px solid var(--border); }
 .df-back { display: none; }
-.df-detail { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 0; padding: 16px; overflow: auto; color: var(--muted-foreground); text-align: center; font-size: 13px; overflow-wrap: anywhere; }
-.df-detail strong { color: var(--foreground); font-weight: var(--font-weight-medium); }
-.df-detail small { font-size: 12px; }
+.df-reader .df-modes { height: 26px; flex: none; padding: 2px; }
+.df-modes [role="tab"] { padding: 0 7px; font-size: 12px; }
+.df-document { display: block; width: 100%; height: 100%; border: 0; background: white; }
+.df-markdown { padding: 16px 20px 32px; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; }
+.df-image { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: size; overflow: auto; padding: 12px; }
+.df-image button { flex: none; max-width: 100%; margin: auto; }
+.df-image img { display: block; max-width: 100%; height: auto; }
+.df-image[data-fit="window"] img { max-height: 100cqh; object-fit: contain; }
+.df-image[data-fit="width"] :is(button, img) { width: 100%; }
+.df-source { display: flex; flex: 1; flex-direction: column; min-height: 0; height: 100%; }
+.df-source-bar { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 14px; color: var(--muted-foreground); font-size: 12px; white-space: nowrap; }
+.df-source-bar span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.df-source-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: flex-start; padding-block: 8px 24px; outline-offset: -2px; }
+.df-source-scroll pre { flex: none; margin: 0; padding-inline: 16px; font: var(--code-block-font); font-variant-ligatures: none; tab-size: 2; white-space: pre; }
+.df-source-scroll pre[aria-hidden] { position: sticky; left: 0; min-width: 46px; padding-inline: 12px; text-align: right; color: var(--muted-foreground); background: var(--background); user-select: none; }
+.df-source-scroll mark { background: var(--accent); color: inherit; outline: 1px solid var(--border); }
 @media (max-width: 1050px) {
   .dw-shell[data-files-open] > .dw-body { display: none; }
   .dw-shell[data-files-open] .df-chat-restore { display: inline-flex; }

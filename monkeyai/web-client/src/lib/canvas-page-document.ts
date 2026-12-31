@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify"
 import type { DeviceChannel } from "./device-connection"
-import { pageImage, pageSource, type CanvasPage } from "./canvas-pages.ts"
+import { documentImage, pageImage, pageSource, type CanvasPage } from "./canvas-pages.ts"
 
 // iframe 不授予脚本、同源、表单或弹窗权限；文件通道的地址与授权不进入作品文档。
 const policy = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'"
@@ -39,6 +39,15 @@ export function pageDocument(body: string, deck: boolean) {
 
 export async function loadPageDocument(channel: DeviceChannel, session: string, page: CanvasPage, deck: boolean, signal: AbortSignal) {
   const html = await pageSource(channel, session, page, signal)
+  return safeDocument(channel, session, html, deck, signal, ref => pageImage(page, ref))
+}
+
+export function fileDocument(channel: DeviceChannel, session: string, path: string, html: string, signal: AbortSignal) {
+  return safeDocument(channel, session, html, false, signal, ref => documentImage(path, ref))
+}
+
+async function safeDocument(channel: DeviceChannel, session: string, html: string, deck: boolean, signal: AbortSignal,
+  image: (ref: string) => ReturnType<typeof documentImage>) {
   // 先在无浏览上下文的 template 文档内解析，避免清理前触发图片、框架或预加载请求。
   const inert = document.createElement("template").content.ownerDocument.createElement("div")
   inert.innerHTML = html
@@ -52,7 +61,7 @@ export async function loadPageDocument(channel: DeviceChannel, session: string, 
   const images = new Map<string, string>()
   const assets = new Map<string, { path: string; mime: string }>()
   const collect = (ref: string) => {
-    const asset = pageImage(page, ref)
+    const asset = image(ref)
     if (asset) assets.set(asset.path, asset)
     return ""
   }
@@ -101,7 +110,7 @@ export async function loadPageDocument(channel: DeviceChannel, session: string, 
   let budget = maxTotal * 2
   hydrate(ref => {
     if (/^data:image\/(?:png|jpeg|gif|webp|avif|svg\+xml);base64,[a-z0-9+/=]+$/i.test(ref)) return ref
-    const asset = pageImage(page, ref)
+    const asset = image(ref)
     const value = asset && images.get(asset.path)
     if (!value) return ""
     budget -= value.length

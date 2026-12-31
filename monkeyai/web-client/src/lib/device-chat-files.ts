@@ -1,7 +1,7 @@
 import type { DeviceChannel } from "./device-connection"
 
-export type ChatFile = { id: string; title: string; target: string; fileRef?: unknown }
-export type FilePanelRequest = { path: string } | { files: ChatFile[] }
+export type ChatFile = { id: string; title: string; target: string; fileRef?: unknown; line?: number }
+export type FilePanelRequest = { path: string; line?: number } | { files: ChatFile[] }
 export function saveDeviceBlob(blob: Blob, path: string) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
