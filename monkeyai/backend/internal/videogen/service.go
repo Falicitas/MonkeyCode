@@ -37,7 +37,7 @@ type ModelReader interface {
 }
 
 type ProxyResolver interface {
-	VideoProxy(context.Context, string) (string, bool, error)
+	ProxyURL(context.Context, string) (string, error)
 }
 
 type Service struct {
@@ -570,13 +570,12 @@ func (s *Service) process(ctx context.Context, id, modelID, providerID, transact
 		return err
 	}
 	proxyURL := ""
-	restrictsEgress := false
 	if item.ProxyID != "" {
 		phase = "resolve_proxy"
 		if s.proxies == nil {
 			return errProxyUnavailable
 		}
-		proxyURL, restrictsEgress, err = s.proxies.VideoProxy(ctx, item.ProxyID)
+		proxyURL, err = s.proxies.ProxyURL(ctx, item.ProxyID)
 		if err != nil {
 			return err
 		}
@@ -600,7 +599,7 @@ func (s *Service) process(ctx context.Context, id, modelID, providerID, transact
 	_, err = sqlc.New(s.pool).VideoJobOutputDuration(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		phase = "save_output"
-		_, err := s.saveOutput(ctx, s.outputClient(target, result.URL, restrictsEgress), id, result.URL, result.DurationMs)
+		_, err := s.saveOutput(ctx, s.outputClient(target, result.URL), id, result.URL, result.DurationMs)
 		if err != nil {
 			return err
 		}

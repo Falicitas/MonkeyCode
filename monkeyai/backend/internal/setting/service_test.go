@@ -75,6 +75,19 @@ func TestAgentConfigRedactsSecrets(t *testing.T) {
 	}
 }
 
+func TestLegacyVideoProxySetting(t *testing.T) {
+	store := &memoryStore{records: map[string]Record{
+		"proxies": {Key: "proxies", Value: json.RawMessage(`{"proxies":[{"id":"old","name":"old","url":"http://proxy.example:8080","restricts_video_egress":false}]}`)},
+	}}
+	s := NewService(store)
+	if got, err := s.ProxyURL(t.Context(), "old"); err != nil || got != "http://proxy.example:8080" {
+		t.Fatalf("旧配置应继续使用原代理: %v", err)
+	}
+	if record, err := s.AdminGet(t.Context(), "proxies"); err != nil || strings.Contains(string(record.Value), "restricts_video_egress") {
+		t.Fatalf("不应向管理端返回旧开关: %v", err)
+	}
+}
+
 func TestProxySettingRedactsAndResolves(t *testing.T) {
 	store := &memoryStore{records: map[string]Record{}}
 	s := NewService(store)
@@ -90,9 +103,6 @@ func TestProxySettingRedactsAndResolves(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := config.Proxies[0].ID
-		if _, restricted, err := s.VideoProxy(t.Context(), id); err != nil || restricted {
-			t.Fatalf("旧代理配置不应委托目标 IP 检查：%v，%v", restricted, err)
-		}
 		got, err := s.ProxyURL(t.Context(), id)
 		if err != nil || got != strings.Replace(address, "://", "://user:secret@", 1) {
 			t.Fatalf("代理解析错误: %s %v", got, err)
@@ -107,8 +117,8 @@ func TestProxySettingRedactsAndResolves(t *testing.T) {
 		if got, err := s.ProxyURL(t.Context(), id); err != nil || !strings.Contains(got, "secret@") {
 			t.Fatalf("更新时丢失密码: %s %v", got, err)
 		}
-		if endpoint, restricted, err := s.VideoProxy(t.Context(), id); err != nil || !restricted || endpoint != got {
-			t.Fatal("未读回同一个代理的地址和出口确认状态", err)
+		if strings.Contains(string(store.records["proxies"].Value), "restricts_video_egress") {
+			t.Fatal("不应保存旧客户端提交的视频代理开关")
 		}
 	}
 	if _, err := s.Put(t.Context(), "proxies", json.RawMessage(`{"proxies":[{"name":"invalid","url":"http://localhost:8080/path"}]}`), 1, "admin"); err == nil {

@@ -37,11 +37,11 @@ func (s *Service) modelClient(target proxy.Target) *http.Client {
 	return s.clientFor(target.ProxyURL, netpolicy.Transport{Check: check})
 }
 
-func (s *Service) outputClient(target proxy.Target, output string, proxyDNS bool) *http.Client {
+func (s *Service) outputClient(target proxy.Target, output string) *http.Client {
 	if sameHTTPSOrigin(target.BaseURL, output) {
 		return s.modelClient(target)
 	}
-	return s.clientFor(target.ProxyURL, netpolicy.Transport{ProxyDNS: proxyDNS, Check: s.checkPublicIPs})
+	return s.clientFor(target.ProxyURL, netpolicy.Transport{ProxyDNS: target.ProxyURL != "", Check: s.checkPublicIPs})
 }
 
 func sameHTTPSOrigin(base, output string) bool {

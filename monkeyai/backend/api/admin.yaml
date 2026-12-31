@@ -11070,6 +11070,7 @@ components:
             $ref: "#/components/schemas/Model"
     SystemProxy:
       type: object
+      description: 跨源视频成品下载默认由系统代理解析域名。代理出口须对实际连接的 IPv4 和 IPv6 地址拦截内网及模型禁连网段。
       required: [name, url]
       properties:
         id: {type: string, format: uuid}
@@ -11077,10 +11078,6 @@ components:
         url: {type: string, pattern: "^(http|https|socks5)://"}
         username: {type: string}
         password: {type: string, writeOnly: true}
-        restricts_video_egress:
-          type: boolean
-          default: false
-          description: 仅当管理员确认代理最终出口会拦截内网和模型禁连网段时启用，视频成品下载才交给该代理解析域名。
     MCPNetworkValue:
       type: object
       required: [blocked_cidrs]

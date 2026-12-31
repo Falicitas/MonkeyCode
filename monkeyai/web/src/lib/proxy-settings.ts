@@ -6,7 +6,6 @@ export type SystemProxy = {
   url: string
   username?: string
   password?: string
-  restricts_video_egress?: boolean
 }
 
 type Setting = { value: { proxies: SystemProxy[] } }

@@ -3160,7 +3160,8 @@ export const zhTW = {
       },
       about: "關於",
       proxies: {
-        restrictsVideoEgress: "確認出口會封鎖內網及模型禁止連線的網段，允許影片下載使用代理 DNS",
+        videoProxyHint:
+          "跨來源影片下載由代理解析網域名稱。代理出口須封鎖內網和模型禁止連線的網段。",
         title: "系統代理",
         description: "設定模型與連接器可選用的出站代理。使用中的代理無法刪除。",
         name: "名稱",

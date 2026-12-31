@@ -12,12 +12,11 @@ import (
 )
 
 type outboundProxy struct {
-	ID                   string `json:"id"`
-	Name                 string `json:"name"`
-	URL                  string `json:"url"`
-	Username             string `json:"username"`
-	Password             string `json:"password"`
-	RestrictsVideoEgress bool   `json:"restricts_video_egress,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	Username string `json:"username"`
+	Password string `json:"password"`
 }
 
 func validateProxies(raw json.RawMessage) error {
@@ -53,24 +52,18 @@ func validateProxies(raw json.RawMessage) error {
 }
 
 func (s *Service) ProxyURL(ctx context.Context, id string) (string, error) {
-	address, _, err := s.VideoProxy(ctx, id)
-	return address, err
-}
-
-// 同一次读取返回地址及出口约束，避免在配置更新时把约束套在另一个地址上。
-func (s *Service) VideoProxy(ctx context.Context, id string) (string, bool, error) {
 	if id == "" {
-		return "", false, nil
+		return "", nil
 	}
 	raw, err := s.GetValue(ctx, "proxies")
 	if err != nil {
-		return "", false, fmt.Errorf("读取系统代理: %w", err)
+		return "", fmt.Errorf("读取系统代理: %w", err)
 	}
 	var config struct {
 		Proxies []outboundProxy `json:"proxies"`
 	}
 	if err := json.Unmarshal(raw, &config); err != nil {
-		return "", false, err
+		return "", err
 	}
 	for _, proxy := range config.Proxies {
 		if proxy.ID != id {
@@ -78,12 +71,12 @@ func (s *Service) VideoProxy(ctx context.Context, id string) (string, bool, erro
 		}
 		address, err := url.Parse(proxy.URL)
 		if err != nil {
-			return "", false, err
+			return "", err
 		}
 		if proxy.Username != "" {
 			address.User = url.UserPassword(proxy.Username, proxy.Password)
 		}
-		return address.String(), proxy.RestrictsVideoEgress, nil
+		return address.String(), nil
 	}
-	return "", false, errors.New("引用的系统代理不存在")
+	return "", errors.New("引用的系统代理不存在")
 }

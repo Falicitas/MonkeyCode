@@ -170,6 +170,7 @@ func (s *Service) Put(ctx context.Context, key string, value json.RawMessage, sc
 			if proxy == nil {
 				return Record{}, errors.New("代理配置无效")
 			}
+			delete(proxy, "restricts_video_egress")
 			if rawString(proxy["id"]) == "" {
 				encoded, encodeErr := json.Marshal(resource.ID())
 				if encodeErr != nil {
@@ -335,6 +336,7 @@ func redact(key string, value json.RawMessage, forAgent bool) (json.RawMessage, 
 		for _, entry := range anySlice(object["proxies"]) {
 			if proxy, ok := entry.(map[string]any); ok {
 				delete(proxy, "password")
+				delete(proxy, "restricts_video_egress")
 			}
 		}
 	}

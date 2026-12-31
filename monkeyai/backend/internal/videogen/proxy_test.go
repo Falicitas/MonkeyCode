@@ -94,17 +94,19 @@ func TestVideoProxyChecksDestination(t *testing.T) {
 func TestDownloadClientKeepsProxyModeScoped(t *testing.T) {
 	s := &Service{}
 	target := proxy.Target{BaseURL: "https://model.example", ProxyURL: "http://proxy.invalid:10080", OwnershipType: "system"}
-	for _, restricted := range []bool{false, true} {
-		client := s.outputClient(target, "https://cdn.example/output.mp4", restricted)
-		if downloadClient(client).Transport.(videoProxy).policy.ProxyDNS != restricted {
-			t.Fatalf("下载未遵守出口设置：%t", restricted)
-		}
+	direct := target
+	direct.ProxyURL = ""
+	if s.outputClient(direct, "https://cdn.example/output.mp4").Transport.(netpolicy.Transport).ProxyDNS {
+		t.Fatal("直连下载不应使用代理 DNS")
+	}
+	if s.modelClient(target).Transport.(videoProxy).policy.ProxyDNS {
+		t.Fatal("提交和轮询不应使用代理 DNS")
 	}
 	ip := []netip.Addr{netip.MustParseAddr("192.168.1.10")}
 	for _, owner := range []string{"user", ""} {
 		personal := target
 		personal.OwnershipType = owner
-		policy := s.outputClient(personal, "https://model.example/output.mp4", true).Transport.(videoProxy).policy
+		policy := s.outputClient(personal, "https://model.example/output.mp4").Transport.(videoProxy).policy
 		if err := policy.Check(t.Context(), ip); !errors.Is(err, errAddressBlocked) || policy.ProxyDNS {
 			t.Fatalf("归属 %q 的同源下载不得访问私网或使用代理 DNS: %v", owner, err)
 		}
@@ -118,14 +120,14 @@ func TestDownloadClientKeepsProxyModeScoped(t *testing.T) {
 		{"https://Model.EXAMPLE:444/output.mp4", false},
 		{"https://other.example/output.mp4", false},
 	} {
-		policy := s.outputClient(target, tc.output, true).Transport.(videoProxy).policy
+		policy := downloadClient(s.outputClient(target, tc.output)).Transport.(videoProxy).policy
 		err := policy.Check(t.Context(), ip)
 		if tc.same {
 			if err != nil || policy.ProxyDNS {
 				t.Fatalf("同源视频 %s 应连接已校验地址: %v", tc.output, err)
 			}
 		} else if !errors.Is(err, errAddressBlocked) || !policy.ProxyDNS {
-			t.Fatalf("跨源视频 %s 应限制私网并遵守代理 DNS 设置: %v", tc.output, err)
+			t.Fatalf("跨源视频 %s 应限制私网并默认使用代理 DNS: %v", tc.output, err)
 		}
 	}
 }

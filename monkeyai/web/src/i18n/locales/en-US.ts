@@ -3423,7 +3423,8 @@ export const enUS = {
       },
       about: "About",
       proxies: {
-        restrictsVideoEgress: "I confirm the egress blocks private and model-denied networks. Use proxy DNS for video downloads.",
+        videoProxyHint:
+          "The proxy resolves domains for cross-origin video downloads. Its egress must block private networks and networks denied for models.",
         title: "System proxies",
         description:
           "Configure outbound proxies for models and connectors. Proxies in use cannot be deleted.",
