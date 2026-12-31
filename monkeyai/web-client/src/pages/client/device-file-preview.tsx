@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Alert02Icon, Copy01Icon, File01Icon, HorizontalResizeIcon, Maximize01Icon, RefreshIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 import DOMPurify from "dompurify"
@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { fileDocument } from "@/lib/canvas-page-document"
 import { writeClipboard } from "@/lib/clipboard"
 import type { DeviceChannel } from "@/lib/device-connection"
-import { readFilePreview, type FilePreview } from "@/lib/device-file-preview"
+import { markdownImages, previewUrl, readFilePreview, type FilePreview } from "@/lib/device-file-preview"
 import type { ChatFileActions } from "./device-chat-files"
 import { ChatMarkdownBody, MarkdownFileOpen, MarkdownImage } from "./device-chat-message"
 
@@ -23,7 +23,7 @@ type Props = {
   save: ReactNode
 }
 
-function FileSource({ path, content, line }: { path: string; content: string; line?: number }) {
+function FileSource({ path, content, line, plain }: { path: string; content: string; line?: number; plain?: boolean }) {
   const selected = useRef<HTMLElement>(null)
   const [copy, setCopy] = useState<"done" | "failed">()
   useEffect(() => {
@@ -41,10 +41,10 @@ function FileSource({ path, content, line }: { path: string; content: string; li
       return { count, numbers, code: <pre>{lines.slice(0, line - 1).join("\n")}{line > 1 && "\n"}
         <mark ref={selected}>{lines[line - 1]}</mark>{line < count && "\n"}{lines.slice(line).join("\n")}</pre> }
     }
-    const html = text.length <= 64 * 1024 && hljs.getLanguage(language)
+    const html = !plain && text.length <= 64 * 1024 && hljs.getLanguage(language)
       ? DOMPurify.sanitize(hljs.highlight(text, { language }).value, { ALLOWED_TAGS: ["span"], ALLOWED_ATTR: ["class"] }) : ""
     return { count, numbers, code: html ? <pre dangerouslySetInnerHTML={{ __html: html }} /> : <pre>{text}</pre> }
-  }, [content, language, line])
+  }, [content, language, line, plain])
   useEffect(() => {
     const mark = selected.current
     const scroller = mark?.closest(".df-source-scroll")
@@ -98,52 +98,63 @@ function useFilePreview(channel: DeviceChannel, session: string, path: string, r
     if (!path || !channel.download) return
     const controller = new AbortController()
     const { signal } = controller
-    let url: string | undefined
     void readFilePreview(channel.download, session, path, signal).then(async data => {
-      if (signal.aborted) return
-      if ("blob" in data) {
-        // SVG 不发放同源 blob 文档地址；只允许在图片上下文中显示。
-        if (data.blob.type === "image/svg+xml") {
-          const svg = await data.blob.text()
-          if (!signal.aborted) setLoaded({ channel, path, data, url: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg) })
-          return
-        }
-        url = URL.createObjectURL(data.blob)
-      }
-      setLoaded({ channel, path, data, url })
+      const url = "blob" in data ? await previewUrl(data.blob, signal) : undefined
+      if (!signal.aborted) setLoaded({ channel, path, data, url })
     }).catch(() => { if (!signal.aborted) failed() })
-    return () => {
-      controller.abort()
-      if (url) URL.revokeObjectURL(url)
-    }
+    return () => controller.abort()
   }, [channel, session, path, revision])
   const current = loaded?.channel === channel && loaded.path === path ? loaded : undefined
   return { data: current?.data, url: current?.url, failed }
 }
 
-function DocumentImage({ channel, session, path, alt }: Pick<Props, "channel" | "session" | "path"> & { alt: string }) {
+function DocumentImage({ read, path, alt }: { read: ReturnType<typeof markdownImages>; path: string; alt: string }) {
   const element = useRef<HTMLSpanElement>(null)
-  const [visible, setVisible] = useState(false)
-  const { url } = useFilePreview(channel, session, visible ? path : "")
+  const [url, setUrl] = useState<string>()
   useEffect(() => {
+    let active = true
     const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return
-      setVisible(true)
+      if (!active || !entry.isIntersecting) return
       observer.disconnect()
+      void read(path).then(value => { if (active) setUrl(value) })
     })
     if (element.current) observer.observe(element.current)
-    return () => observer.disconnect()
-  }, [])
+    return () => { active = false; observer.disconnect() }
+  }, [read, path])
   return <span ref={element} className="inline-block max-w-full">{url ? <img alt={alt} src={url} /> : alt}</span>
+}
+
+// 下载完成后，解析、公式和代码块仍可能在 React 渲染期间抛错。仅降级当前这次读取。
+class MarkdownBoundary extends Component<{ children: ReactNode; onFailure(): void }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch() { this.props.onFailure() }
+  render() { return this.state.failed ? null : this.props.children }
+}
+
+function MarkdownImages({ channel, session, children }: Pick<Props, "channel" | "session"> & { children: ReactNode }) {
+  const [read, setRead] = useState<ReturnType<typeof markdownImages>>()
+  useEffect(() => {
+    if (!channel.download) return
+    const controller = new AbortController()
+    const load = markdownImages(channel.download, session, controller.signal)
+    setRead(() => load)
+    return () => controller.abort()
+  }, [channel, session])
+  return <MarkdownImage.Provider value={read && ((path, alt) => <DocumentImage read={read} path={path} alt={alt} />)}>
+    {children}
+  </MarkdownImage.Provider>
 }
 
 export function DeviceFilePreview({ channel, session, path, line, actions, back, save }: Props) {
   const [revision, refresh] = useState(0)
   const [widthFit, setWidthFit] = useState(false)
   const [mode, setMode] = useState(line ? "content" : "preview")
+  const [brokenMarkdown, setBrokenMarkdown] = useState<FilePreview>()
   const { data, url, failed } = useFilePreview(channel, session, path, revision)
   const name = path.split("/").at(-1)!
-  const modes = data?.kind === "markdown" || data?.kind === "html"
+  const plain = data?.kind === "markdown" && data === brokenMarkdown
+  const modes = !plain && (data?.kind === "markdown" || data?.kind === "html")
   return <Tabs value={mode} onValueChange={value => setMode(String(value))} className="min-h-0 flex-1 flex-col gap-0">
     <div className="df-toolbar" aria-busy={!data}>
       {back}<strong title={path} className="flex-1">{name}</strong>
@@ -166,15 +177,17 @@ export function DeviceFilePreview({ channel, session, path, line, actions, back,
               const relative = !/^(?:[\\/]|~[\\/]|file:|[a-z]:[\\/])/i.test(file.target)
               return actions.open(relative ? { ...file, target: path.slice(0, path.lastIndexOf("/") + 1) + file.target } : file)
             })}>
-              <MarkdownImage.Provider value={(src, alt) => <DocumentImage channel={channel} session={session} path={src} alt={alt} />}>
-                <ChatMarkdownBody text={data.content} source={path} />
-              </MarkdownImage.Provider>
+              <MarkdownBoundary onFailure={() => setBrokenMarkdown(data)}>
+                <MarkdownImages channel={channel} session={session}>
+                  <ChatMarkdownBody text={data.content} source={path} />
+                </MarkdownImages>
+              </MarkdownBoundary>
             </MarkdownFileOpen.Provider>
           </div>}
       </TabsContent>
       <TabsContent value="content" className="min-h-0"><FileSource path={path} content={data.content} line={line} /></TabsContent>
     </>}
-    {data?.kind === "text" && <FileSource path={path} content={data.content} line={line} />}
+    {(plain || data?.kind === "text") && <FileSource path={path} content={data.content} line={line} plain={plain} />}
     {data?.kind === "unavailable" && <HugeiconsIcon className="m-auto text-muted-foreground" icon={File01Icon} size={28} aria-hidden="true" />}
     {data?.kind === "image" && url && <ImageFile url={url} name={name} widthFit={widthFit} onError={failed} />}
     {data?.kind === "video" && <video controls playsInline src={url} className="min-h-0 flex-1 object-contain" onError={failed} />}
