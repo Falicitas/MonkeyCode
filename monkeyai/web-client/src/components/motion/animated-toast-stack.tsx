@@ -7,7 +7,6 @@ import {
   Check,
   Info,
   LoaderCircle,
-  X,
   type LucideIcon,
 } from "lucide-react"
 import {
@@ -26,7 +25,7 @@ import {
   type ReactNode,
 } from "react"
 import { createPortal } from "react-dom"
-import { useTranslation } from "react-i18next"
+import { ToastCard, ToastControls, ToastMessage } from "@/components/ui/toast-card"
 import { EASE_OUT } from "@/lib/ease"
 import { cn } from "@/lib/utils"
 
@@ -116,11 +115,11 @@ const STATUS_ICON: Record<ToastStatus, LucideIcon> = {
 }
 
 const STATUS_CLASS: Record<ToastStatus, string> = {
-  neutral: "text-muted-foreground bg-primary/[0.05]",
-  info: "text-primary bg-primary/10",
-  loading: "text-primary bg-primary/10",
-  success: "text-emerald-600 bg-emerald-500/10 dark:text-emerald-400",
-  error: "text-destructive bg-destructive/10",
+  neutral: "text-muted-foreground",
+  info: "text-primary",
+  loading: "text-primary",
+  success: "text-emerald-500",
+  error: "text-destructive",
 }
 
 const POSITION_CLASS: Record<ToastPosition, string> = {
@@ -292,7 +291,7 @@ export function AnimatedToastStack({
       aria-live="polite"
       aria-atomic="false"
       className={cn(
-        "pointer-events-none flex w-[calc(100vw-2rem)] max-w-sm gap-2",
+        "pointer-events-none flex w-[calc(100vw-24px)] max-w-[22rem] gap-2",
         isBottom ? "flex-col-reverse" : "flex-col",
         resolvedPlacement === "fixed" && "fixed z-[90]",
         resolvedPlacement === "absolute" && "absolute z-20",
@@ -344,14 +343,13 @@ const ToastItem = memo(function ToastItem({
   renderToast?: (toast: AnimatedToast) => ReactNode
 }) {
   const reduce = useReducedMotion() || toast.reduceMotion
-  const { t } = useTranslation()
   const status = toast.status ?? "neutral"
   const Icon = STATUS_ICON[status]
   const iconNode = icons?.[status] ?? toast.icon ?? (
-    <Icon className="h-3.5 w-3.5" />
+    <Icon size={17} aria-hidden="true" />
   )
   const canDismiss = toast.dismissible !== false && Boolean(onDismiss)
-  const hasDetails = Boolean(toast.description || toast.action)
+  const { action } = toast
 
   return (
     <motion.li
@@ -393,26 +391,15 @@ const ToastItem = memo(function ToastItem({
       )}
       style={{ zIndex: 20 - index }}
     >
-      <div
-        className={cn(
-          "relative overflow-hidden rounded-2xl border border-border bg-card/95 p-3 shadow-2xl backdrop-blur-xl",
-          classNames?.surface
-        )}
-      >
+      <ToastCard className={cn("relative", classNames?.surface)}>
         {renderToast ? (
           renderToast(toast)
         ) : (
-          <div
-            className={cn(
-              "flex gap-3",
-              hasDetails ? "items-start" : "items-center"
-            )}
-          >
+          <>
             <motion.span
               layout={!toast.reduceMotion}
               className={cn(
-                "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full",
-                hasDetails && "mt-0.5",
+                "inline-flex shrink-0",
                 STATUS_CLASS[status],
                 classNames?.iconWrap
               )}
@@ -468,57 +455,24 @@ const ToastItem = memo(function ToastItem({
                   }
                   transition={CONTENT_TRANSITION}
                 >
-                  <p
-                    className={cn(
-                      "break-words text-sm leading-5 font-medium text-foreground",
-                      classNames?.title
-                    )}
-                  >
-                    {toast.title}
-                  </p>
-                  {toast.description ? (
-                    <p
-                      className={cn(
-                        "mt-0.5 break-words text-xs leading-4 text-muted-foreground",
-                        classNames?.description
-                      )}
-                    >
-                      {toast.description}
-                    </p>
-                  ) : null}
+                  <ToastMessage
+                    title={toast.title}
+                    description={toast.description}
+                    titleClassName={classNames?.title}
+                    descriptionClassName={classNames?.description}
+                  />
                 </motion.div>
               </AnimatePresence>
-
-              {toast.action ? (
-                <button
-                  type="button"
-                  onClick={() => toast.action?.onClick(toast)}
-                  className={cn(
-                    "mt-2 inline-flex min-h-7 max-w-full items-center whitespace-normal break-words rounded-full bg-primary/[0.06] px-3 py-1 text-start text-xs font-medium text-foreground transition-colors hover:bg-primary/[0.1]",
-                    classNames?.action
-                  )}
-                >
-                  {toast.action.label}
-                </button>
-              ) : null}
             </div>
-
-            {canDismiss ? (
-              <button
-                type="button"
-                onClick={() => onDismiss?.(toast.id)}
-                aria-label={t("common.close")}
-                className={cn(
-                  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-primary/[0.06] hover:text-foreground",
-                  classNames?.close
-                )}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
-          </div>
+            <ToastControls
+              action={action && { label: action.label, onClick: () => action.onClick(toast) }}
+              onDismiss={canDismiss ? () => onDismiss?.(toast.id) : undefined}
+              actionClassName={classNames?.action}
+              closeClassName={classNames?.close}
+            />
+          </>
         )}
-      </div>
+      </ToastCard>
     </motion.li>
   )
 })

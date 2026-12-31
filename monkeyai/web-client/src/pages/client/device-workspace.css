@@ -635,34 +635,9 @@ html:has(.dw-shell), body:has(.dw-shell) {
   left: 50%;
   transform: translateX(-50%);
   width: min(22rem, calc(100% - 24px));
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--popover);
-  color: var(--popover-foreground);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 14%);
-  font-size: 12px;
-  line-height: 18px;
 }
 .dw-chat-header + .dw-connection-tip {
   top: 56px;
-}
-.dw-connection-tip strong {
-  display: block;
-  font-size: 14px;
-  font-weight: 600;
-}
-.dw-connection-tip p {
-  color: var(--muted-foreground);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dw-connection-tip button {
-  flex: none;
 }
 .dw-home {
   min-height: 0;

@@ -28,6 +28,7 @@ import { sameKnowledge, sameKnowledgeIds, selectKnowledge, type KnowledgeEdit, t
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Folder01Icon, SidebarLeftIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
+import { ToastCard, ToastControls, ToastMessage } from "@/components/ui/toast-card"
 import { CircleCheck, CircleAlert, KeyRound, LoaderCircle, PanelsTopLeft } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -1952,23 +1953,28 @@ export function DeviceConnectionPage({
             </header>
           )}
           {!scheduleAccess && (connectionIssue || unacknowledged || (attempt > 0 && status.phase === "connecting")) && (
-            <div className="dw-connection-tip">
-              <TipIcon size={17} aria-hidden="true" className={restored ? "text-emerald-500" : "text-amber-500"} />
+            <ToastCard className="dw-connection-tip">
+              <TipIcon size={17} aria-hidden="true" className={restored ? "shrink-0 text-emerald-500" : "shrink-0 text-amber-500"} />
               <div role="status" aria-atomic="true" className="min-w-0 flex-1">
-                <strong>{restored ? "设备已重新连接" : authorizing ? "正在打开授权…" : requiresGrant ? (readOnly ? "会话只读" : "需要设备授权")
-                  : status.phase === "connecting" ? "正在重新连接…" : status.detail === "与设备的连接已断开。" ? "设备已断连" : "无法连接设备"}</strong>
-                <p title={status.detail}>{status.phase === "failed" && !requiresGrant && status.detail !== "与设备的连接已断开。" ? status.detail : name}</p>
+                <ToastMessage
+                  title={restored ? "设备已重新连接" : authorizing ? "正在打开授权…" : requiresGrant ? (readOnly ? "会话只读" : "需要设备授权")
+                    : status.phase === "connecting" ? "正在重新连接…" : status.detail === "与设备的连接已断开。" ? "设备已断连" : "无法连接设备"}
+                  description={status.phase === "failed" && !requiresGrant && status.detail !== "与设备的连接已断开。" ? status.detail : name}
+                  descriptionTitle={status.detail}
+                />
               </div>
               {restored ? (
-                <Button size="sm" variant="ghost" onClick={() => setUnacknowledged(false)}>知道了</Button>
+                <ToastControls onDismiss={() => setUnacknowledged(false)} />
               ) : requiresGrant ? (
-                <Button size="sm" variant="ghost" disabled={authorizing || sending} onClick={() => { setUnacknowledged(false); void authorize() }}>
-                  {readOnly ? "授权发送" : "重新授权"}
-                </Button>
+                <ToastControls action={{
+                  label: readOnly ? "授权发送" : "重新授权",
+                  disabled: authorizing || sending,
+                  onClick: () => { setUnacknowledged(false); void authorize() },
+                }} />
               ) : status.phase === "failed" && validMachineId(machine) && (
-                <Button size="sm" variant="ghost" onClick={reconnect}>重新连接</Button>
+                <ToastControls action={{ label: "重新连接", onClick: reconnect }} />
               )}
-            </div>
+            </ToastCard>
           )}
           {(schedulesOpen || chatDetail) && (
             <DeviceSchedulesPage key={chatDetail ? "receipt:" + chatDetail.id : "schedules"}
