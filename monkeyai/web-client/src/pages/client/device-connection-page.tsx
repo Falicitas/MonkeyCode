@@ -18,7 +18,7 @@ import { designId } from "@/lib/device-experts"
 import { requireDesign, supportsCategory } from "@/lib/device-design"
 import { deferredInput } from "@/lib/device-steer"
 import { changeGoal, goalCommand, goalInputIssue, type GoalAction, type GoalReceipt } from "@/lib/device-goal"
-import { QueueRecovery, useRecoveryScope } from "./queue-recovery"
+import { useQueueRecovery, useRecoveryScope } from "./queue-recovery"
 import { bindComposerSkill, leadingCommand } from "@/lib/device-skills"
 import { connectorClient } from "@/lib/workspace-connectors"
 import type { ConnectorChange } from "@/lib/device-connectors"
@@ -409,6 +409,11 @@ export function DeviceConnectionPage({
   }>()
   const [goalBusy, setGoalBusy] = useState(false)
   const sending = !!submission || goalBusy || !!replies.sending
+  useQueueRecovery({
+    drafts, replies, user, machine, channel,
+    changed: () => redraw(n => n + 1),
+    submitting: submission?.phase !== "compacting" ? submission?.session : undefined,
+  })
   const localAction = submission?.key === key ? submission : undefined
   const lock = useRef(false)
   const menuRequest = useRef<DeviceChannel | null>(null)
@@ -1788,7 +1793,6 @@ export function DeviceConnectionPage({
       onResumeConnector={resumeConnector}
       onConnector={(connector,requiredTool,current) => changeOption({connector,requiredTool,current},true)}
       onClearConnectors={()=>{if(!session&&!lock.current&&!configRequest.current){update({connectorChoices:undefined});setNotice("")}}}
-      onClearRules={() => { if (!session && !lock.current) { update({ ruleChoices: undefined }); setNotice("") } }}
       knowledge={{ user, choices: knowledgeIds, onChange: changeKnowledge, sendIssue: holdPrompt ? knowledgeIssue : "" }}
       onSkillChoice={(id, enabled) => update({ skillChoices: { ...drafts.read(key).skillChoices, [id]: enabled } })}
       onAuthorizeSkills={() => void authorize()}
@@ -1966,16 +1970,6 @@ export function DeviceConnectionPage({
               )}
             </div>
           )}
-          <QueueRecovery
-            drafts={drafts}
-            replies={replies}
-            user={user}
-            machine={machine}
-            channel={channel}
-            open={(id, run) => select(id, "", run)}
-            changed={() => redraw((n) => n + 1)}
-            submitting={submission?.phase !== "compacting" ? submission?.session : undefined}
-          />
           {(schedulesOpen || chatDetail) && (
             <DeviceSchedulesPage key={chatDetail ? "receipt:" + chatDetail.id : "schedules"}
               access={scheduleAccess ?? (chatDetail && status.phase === "failed" && validMachineId(machine) ?

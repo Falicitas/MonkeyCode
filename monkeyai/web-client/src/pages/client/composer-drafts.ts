@@ -137,6 +137,33 @@ function metadata(value: unknown): DraftFile[] | undefined {
   )
 }
 
+const clearedReceipt = {
+  pending: undefined,
+  pendingSkill: undefined,
+  pendingOperation: undefined,
+  pendingServer: undefined,
+  pendingCreatorTimeZone: undefined,
+  invalidRecovery: undefined,
+  quickSession: undefined,
+  pendingScheduleRun: undefined,
+  uploads: undefined,
+  receiptState: undefined,
+  pendingQuotes: undefined,
+  pendingFiles: undefined,
+}
+
+function draftOccupied(draft: Draft) {
+  return !!(draft.text || draft.files?.length || draft.quotes?.length || draft.goalArmed)
+}
+
+// 失败消息在新草稿腾空后才进入恢复列表；快捷追问只能从原入口手动回填。
+export function receiptAction({ entry, quick }: { entry: Draft; quick: boolean }) {
+  if (!entry.pendingOperation || entry.receiptState === "completed") return
+  if (entry.receiptState === "failed" || (!quick && entry.receiptState === "not_found"))
+    return !quick && !draftOccupied(entry) ? "restore" : undefined
+  return "check"
+}
+
 export function composerDrafts() {
   const memory = new Map<string, Draft>()
   function read(key: string): Draft {
@@ -203,6 +230,8 @@ export function composerDrafts() {
           pendingQuotes: validQuotes(value.pendingQuotes, session)
             ? value.pendingQuotes
             : undefined,
+          // 旧版会保留已确认的消息；快捷追问的 completed 可能只是建好了会话。
+          ...(kind === "session" && value.receiptState === "completed" && clearedReceipt),
         }
       }
     } catch {
@@ -317,7 +346,7 @@ export function composerDrafts() {
       const d = read(key)
       if (!operation || d.pendingOperation !== operation || typeof d.pending !== "string" ||
           (d.receiptState !== "failed" && d.receiptState !== "not_found")) return "checkReplyFailed"
-      if (d.text || d.files?.length || d.quotes?.length || d.goalArmed) return "draftOccupied"
+      if (draftOccupied(d)) return "draftOccupied"
       const [, , kind, session] = JSON.parse(key.slice("monkeyai.web.draft:".length))
       if (kind !== "session" || (d.pendingServer !== undefined && d.pendingServer !== server)) return "checkReplyFailed"
       const retry = d.receiptState === "not_found" && d.pendingScheduleRun
@@ -371,21 +400,7 @@ export function composerDrafts() {
       )
     },
     settle(key: string, accepted: boolean) {
-      if (accepted)
-        update(key, {
-          pending: undefined,
-          pendingSkill: undefined,
-          pendingOperation: undefined,
-          pendingServer: undefined,
-          pendingCreatorTimeZone: undefined,
-          invalidRecovery: undefined,
-          quickSession: undefined,
-          pendingScheduleRun: undefined,
-          uploads: undefined,
-          receiptState: undefined,
-          pendingQuotes: undefined,
-          pendingFiles: undefined,
-        })
+      if (accepted) update(key, clearedReceipt)
       else update(key, { receiptState: "outcome_unknown" })
     },
   }

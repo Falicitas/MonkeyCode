@@ -186,7 +186,8 @@ export function ComposerConnectors({
   function authIssue(c: Connection) {
     if (!c.authIssue) return ""
     if (c.personal && c.choices.length) return pickCredential
-    return text(c.mode ? "translation:resources.authorizationEmpty" : "connectorPicker.refresh")
+    if (!c.mode) return text(plan ? "connectorPicker.refresh" : "connectorPicker.failed")
+    return text("translation:resources.authorizationEmpty")
   }
   function checkFeedback(c: Connection) {
     if (edits?.conflicts.has(c.key)) return <small>{text("connectorPicker.conflict")}</small>
@@ -560,11 +561,11 @@ export function ComposerConnectors({
           <DropdownMenuItem closeOnClick={false} disabled={!!hint || pending} data-pending={pending}
             onClick={onClear} aria-label={text("connectorPicker.defaultAll")}>{text("rulePicker.reset")}</DropdownMenuItem>
         )}
-        {view && (
+        {view && (plan || view.error) && (
           <DropdownMenuItem
             closeOnClick={false}
-            className="dc-refresh"
-            aria-label={text("connectorPicker.refresh")}
+            className={plan ? "dc-refresh" : undefined}
+            aria-label={plan ? text("connectorPicker.refresh") : undefined}
             disabled={pending}
             data-pending={pending}
             aria-busy={view.loading && !view.writing}
@@ -574,7 +575,7 @@ export function ComposerConnectors({
               void library?.refreshConnectors(session).catch(() => {})
             }}
           >
-            <HugeiconsIcon icon={RefreshIcon} size={15} />
+            {plan && <HugeiconsIcon icon={RefreshIcon} size={15} />}
             {view.error || unconfirmed ? text("retry") : text("connectorPicker.refresh")}
           </DropdownMenuItem>
         )}

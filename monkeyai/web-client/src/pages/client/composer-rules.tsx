@@ -23,7 +23,6 @@ export function ComposerRules({
   onRefresh,
   onAuthorize,
   onChange,
-  onClear,
   plan,
 }: {
   view?: View
@@ -35,7 +34,6 @@ export function ComposerRules({
   onRefresh: () => void
   onAuthorize: () => void
   onChange: (id: string, enabled: boolean) => void
-  onClear?: () => void
   plan?: { inheritExpert: boolean; actions: ReturnType<typeof scheduleRuleActions>; apply: (resources: string) => void }
 }) {
   const { t, i18n } = useTranslation("schedule")
@@ -174,15 +172,10 @@ export function ComposerRules({
             className="cursor-pointer whitespace-normal" onClick={() => apply(actions.reset)}>
             {t(plan?.inheritExpert ? "rulePicker.inherit" : "rulePicker.reset")}
           </DropdownMenuItem>}
-          {onClear && (
-            <DropdownMenuItem disabled={!!hint || pending} data-pending={pending} closeOnClick={false} onClick={onClear} aria-label="清除草稿规则选择">
-              恢复默认
-            </DropdownMenuItem>
-          )}
-          {view && !view.error && (
+          {plan && view && !view.error && (
             <DropdownMenuItem
               className="dc-refresh"
-              aria-label={plan ? t("rulePicker.refresh") : "刷新规则"}
+              aria-label={t("rulePicker.refresh")}
               closeOnClick={false}
               disabled={pending}
               data-pending={pending}

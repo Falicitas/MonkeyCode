@@ -150,6 +150,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+pre.dc-task-output { font: var(--code-block-font); font-variant-ligatures: none; tab-size: 2; }
 @media (prefers-reduced-motion: reduce) {
   .dc-plan-chevron {
     transition: none;

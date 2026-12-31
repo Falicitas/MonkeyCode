@@ -145,7 +145,8 @@ export function ComposerActionsMenu({
         {(!planEditor || pickFiles || onMention) && <DropdownMenuSeparator />}
         <DropdownMenuSub open={rules} onOpenChange={v => toggle("rules",v)}>
           <DropdownMenuSubTrigger ref={ruleTrigger} label={ruleLabel} aria-label={ruleCount ? (planEditor ? t("schedule:rulePicker.selected", { count: ruleCount }) : "规则，已选 " + ruleCount + " 条") : ruleLabel} disabled={!rulePanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (rulePanel) setPanel("rules") }}>
-            <HugeiconsIcon icon={Shield01Icon} size={16} /><span>{ruleLabel}</span>{!!ruleCount && <small className="ms-auto text-muted-foreground">{ruleCount}</small>}
+            <HugeiconsIcon icon={Shield01Icon} size={16} /><span className="min-w-0 flex-1 truncate">{ruleLabel}</span>
+            {!!ruleCount && <bdi dir="ltr" aria-hidden="true" className="shrink-0 text-xs tabular-nums text-muted-foreground">{ruleCount}</bdi>}
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent aria-label={ruleLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu dc-rule-menu">
             {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); ruleTrigger.current?.focus() }}>{planEditor ? t("schedule:connectorPicker.backToActions") : "返回更多操作"}</DropdownMenuItem>}
@@ -162,8 +163,9 @@ export function ComposerActionsMenu({
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub open={skills} onOpenChange={v => toggle("skills",v)}>
-        <DropdownMenuSubTrigger ref={trigger} label={skillLabel} aria-label={planEditor && skillCount ? t("schedule:skillPicker.selected", { count: skillCount }) : skillLabel} disabled={!skillPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (skillPanel) setPanel("skills") }}>
-          <HugeiconsIcon icon={BookOpen01Icon} size={16} /><span>{skillLabel}</span>{!!skillCount && <small className="ms-auto text-muted-foreground" aria-label={planEditor ? undefined : "已选 " + skillCount + " 个技能"}>{skillCount}</small>}
+        <DropdownMenuSubTrigger ref={trigger} label={skillLabel} aria-label={skillCount ? (planEditor ? t("schedule:skillPicker.selected", { count: skillCount }) : "技能，已选 " + skillCount + " 个") : skillLabel} disabled={!skillPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (skillPanel) setPanel("skills") }}>
+          <HugeiconsIcon icon={BookOpen01Icon} size={16} /><span className="min-w-0 flex-1 truncate">{skillLabel}</span>
+          {!!skillCount && <bdi dir="ltr" aria-hidden="true" className="shrink-0 text-xs tabular-nums text-muted-foreground">{skillCount}</bdi>}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent aria-label={skillLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu rounded-2xl">
           {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); trigger.current?.focus() }}>{planEditor ? t("schedule:connectorPicker.backToActions") : "返回更多操作"}</DropdownMenuItem>}
@@ -173,7 +175,8 @@ export function ComposerActionsMenu({
           open={panel === "knowledge"} onOpenChange={v => toggle("knowledge", v)} />
         <DropdownMenuSub open={panel === "connectors"} onOpenChange={v => toggle("connectors",v)}>
           <DropdownMenuSubTrigger ref={connectorTrigger} label={connectorLabel} aria-label={connectorCount ? t("schedule:connectorPicker.selected", { count: connectorCount }) : connectorLabel} disabled={!connectorPanel} openOnHover delay={140} closeDelay={120} onClick={() => { if (connectorPanel) setPanel("connectors") }}>
-            <HugeiconsIcon icon={McpServerIcon} size={16} /><span>{connectorLabel}</span>{!!connectorCount && <small className="ms-auto text-muted-foreground">{connectorCount}</small>}
+            <HugeiconsIcon icon={McpServerIcon} size={16} /><span className="min-w-0 flex-1 truncate">{connectorLabel}</span>
+            {!!connectorCount && <bdi dir="ltr" aria-hidden="true" className="shrink-0 text-xs tabular-nums text-muted-foreground">{connectorCount}</bdi>}
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent aria-label={connectorLabel} side={compact ? "top" : "right"} align="start" alignOffset={-6} sideOffset={6} className="dc-menu dc-expert-menu dc-connector-menu">
             {compact && <DropdownMenuItem closeOnClick={false} onClick={() => { setPanel(undefined); connectorTrigger.current?.focus() }}>{t("schedule:connectorPicker.backToActions")}</DropdownMenuItem>}

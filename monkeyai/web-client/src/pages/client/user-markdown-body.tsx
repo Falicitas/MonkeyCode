@@ -28,7 +28,7 @@ export const UserMarkdownBody = memo(function UserMarkdownBody({
         <pre
           key={i}
           data-language={block.language}
-          className="bg-current/10 my-1 max-w-full overflow-x-auto whitespace-pre rounded-lg px-2.5 py-1.5 text-[.85em] leading-normal"
+          className="code-grid bg-current/10 my-1 max-w-full overflow-x-auto whitespace-pre rounded-lg px-2.5 py-1.5"
         >
           <code>{block.text}</code>
         </pre>

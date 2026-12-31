@@ -10,12 +10,19 @@ export function followChatBottom(el: ScrollArea, wasAtBottom: boolean) {
 
 export function chatBottomAnchor() {
   let pinnedTop: number | undefined = 0
+  let openingMeasured = false
   function jump(el: ScrollArea) {
     followChatBottom(el, true)
     pinnedTop = el.scrollTop
   }
   return {
     get pinned() { return pinnedTop !== undefined },
+    // 每次打开只判断一次，补完仍不满一屏也不继续追读。
+    takeOpeningPrefill(el: ScrollArea) {
+      if (openingMeasured || !el.clientHeight) return false
+      openingMeasured = true
+      return pinnedTop !== undefined && el.scrollHeight <= el.clientHeight + 1
+    },
     release() { pinnedTop = undefined },
     jump,
     // 只有用户点“回到最新”才平滑滚动。途中仍能上翻，真正到达底部后再恢复跟随。

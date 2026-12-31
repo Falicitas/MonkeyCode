@@ -42,13 +42,20 @@ export function ComposerSkillPicker({ embedded = false, updating = false, id, ke
   const [search, setSearch] = useState("")
   const [error, setError] = useState("")
   const [preparing, setPreparing] = useState("")
+  const [draftWrites, setDraftWrites] = useState<ReadonlySet<string>>(() => new Set())
+  const writes = session ? library?.pendingSkills(session) : draftWrites
   const [index, setIndex] = useState(0)
   const [limit, setLimit] = useState(30)
   const list = useRef<HTMLDivElement>(null)
   const initiallyEnabled = useRef(new Map<string, boolean>())
   const attempt = useRef(0)
   const locked = useRef(false)
-  useEffect(() => () => { attempt.current++; locked.current = false }, [channel, session])
+  useEffect(() => {
+    setPreparing("")
+    setDraftWrites(old => old.size ? new Set() : old)
+    setError("")
+    return () => { attempt.current++; locked.current = false }
+  }, [channel, session])
   const selected = (s: ComposerSkill) => !session && !s.fixed ? (choices?.[s.id] ?? s.enabled) : s.enabled
   const needle = (manage ? search.trim() : query).toLowerCase()
   const filtered = useMemo(() => {
@@ -66,7 +73,12 @@ export function ComposerSkillPicker({ embedded = false, updating = false, id, ke
   const active = Math.min(index, Math.max(0, filtered.length - 1))
   const activeId = filtered.length ? id + "-" + active : undefined
   const feedback = error || (readError && (labels?.loadFailed ?? readError)) || (manage ? catalog?.state?.error : "")
-  const pending = updating || loading || !!preparing
+  // 会话摘要可能先于写入回执到达。补读时可以排队，但只能在资源库核对最新版后写入。
+  const canQueue = manage && !labels && !readError && !!catalog && (session
+    ? !!catalog.state && !catalog.state.review && !catalog.state.error && library?.checkingSkillSelection(session)
+    : draftWrites.size > 0)
+  const pending = updating || !!preparing || (loading && !canQueue)
+  const busy = pending || loading || !!writes?.size
   useEffect(() => { setIndex(0); setLimit(30); list.current?.scrollTo(0, 0) }, [needle])
   useEffect(() => { onActive?.(activeId); return () => onActive?.(undefined) }, [activeId, onActive])
   useEffect(() => {
@@ -95,10 +107,14 @@ export function ComposerSkillPicker({ embedded = false, updating = false, id, ke
     }
   }
   async function toggle(skill?: ComposerSkill) {
-    if (locked.current || pending || readOnlyHint || !library || !catalog || skill?.fixed || (session && !catalog.state)) return
-    locked.current = true
-    const generation = ++attempt.current
-    setPreparing(skill?.id ?? "confirm"); setError("")
+    if (locked.current || pending || readOnlyHint || !library || !catalog || skill?.fixed || (session && !catalog.state) ||
+        (skill ? writes?.has(skill.id) : writes?.size)) return
+    // 确认旧会话和定时任务编辑仍独占操作；聊天勾选只占用对应行。
+    const exclusive = !skill || !!labels
+    const generation = attempt.current
+    if (exclusive) { locked.current = true; setPreparing(skill?.id ?? "confirm") }
+    else if (!session) setDraftWrites(old => new Set(old).add(skill.id))
+    setError("")
     try {
       if (!session && skill) await library.changeDraft(skill, !selected(skill), onChoice)
       else await library.change(session, skill ? { id: skill.id, enabled: !selected(skill) } : "confirm")
@@ -106,7 +122,10 @@ export function ComposerSkillPicker({ embedded = false, updating = false, id, ke
       if (generation === attempt.current) setError(labels?.failed ?? ((reason instanceof Error ? reason.message : "未确认技能选择。") + " 请核对当前状态。"))
       else if (!session && skill?.prepareId) onPrefetchFailure?.(skill)
     } finally {
-      if (generation === attempt.current) { locked.current = false; setPreparing("") }
+      if (generation === attempt.current) {
+        if (exclusive) { locked.current = false; setPreparing("") }
+        else if (!session) setDraftWrites(old => { const next = new Set(old); next.delete(skill.id); return next })
+      }
     }
   }
   useImperativeHandle(keys, () => ({ handle(key) {
@@ -131,17 +150,17 @@ export function ComposerSkillPicker({ embedded = false, updating = false, id, ke
     {!embedded && <div className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground">
       <span className="flex min-w-0 flex-1 items-center gap-1.5">{manage && <BookOpen size={13} aria-hidden="true" />}{manage ? labels?.title ?? target + "的技能" : commands}</span>
       {!labels && !manage && activeId && <span className="hidden whitespace-nowrap sm:inline">{filtered[active] === goal ? t("pickHint") : "↑↓ 选择 · Enter 插入"}</span>}
-      {channel.skillConfig && <Button type="button" variant="ghost" size="icon-xs" className="dc-refresh" aria-label={labels?.refresh ?? "刷新设备技能"} aria-busy={loading} disabled={pending}
+      {channel.skillConfig && <Button type="button" variant="ghost" size="icon-xs" className="dc-refresh" aria-label={labels?.refresh ?? "刷新设备技能"} aria-busy={loading} disabled={busy}
         onMouseDown={e => e.preventDefault()} onClick={() => { setError(""); library?.refresh(session) }}><RefreshCw size={12} /></Button>}
       <Button type="button" variant="ghost" size="icon-xs" aria-label={labels ? t("schedule:close") : "收起技能列表"} disabled={manage && !!preparing} onMouseDown={e => e.preventDefault()} onClick={onDismiss}><X size={12} /></Button>
     </div>}
     {!channel.skillConfig && <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5">
       <Button type="button" size="xs" variant="outline" onClick={onAuthorize}>授权使用技能</Button></div>}
     {(channel.skillConfig || filtered.length > 0) && <>
-      {manage && catalog?.state?.review && <Button type="button" size="xs" disabled={pending || !!readOnlyHint} onClick={() => void toggle()}>确认已选技能</Button>}
+      {manage && catalog?.state?.review && <Button type="button" size="xs" disabled={busy || !!readOnlyHint} onClick={() => void toggle()}>确认已选技能</Button>}
       {feedback && <div role="alert" className="flex items-center gap-2 px-2 py-1 text-xs text-destructive">
         <span className="min-w-0 flex-1">{feedback}</span>
-        {embedded && <Button type="button" size="xs" variant="ghost" disabled={loading || !!preparing}
+        {embedded && <Button type="button" size="xs" variant="ghost" disabled={busy}
           onClick={() => { setError(""); library?.refresh(session) }}>{labels ? t("schedule:refresh") : "重试"}</Button>}
       </div>}
       {manage && <Input autoFocus={!embedded} type="search" className={embedded ? "dc-expert-search" : "my-1"}
@@ -170,7 +189,7 @@ export function ComposerSkillPicker({ embedded = false, updating = false, id, ke
           )}
         </div>
       )}
-      <div ref={list} id={id} role={manage ? "group" : "listbox"} aria-label={manage ? labels?.title ?? target + "技能选择" : commands} aria-description={readOnlyHint} aria-busy={pending} className={embedded ? "dc-expert-list" : "min-h-0 overflow-y-auto overscroll-contain"}
+      <div ref={list} id={id} role={manage ? "group" : "listbox"} aria-label={manage ? labels?.title ?? target + "技能选择" : commands} aria-description={readOnlyHint} aria-busy={busy} className={embedded ? "dc-expert-list" : "min-h-0 overflow-y-auto overscroll-contain"}
         onScroll={e => { const el = e.currentTarget; if (el.scrollHeight - el.scrollTop - el.clientHeight <= 48 && limit < filtered.length) setLimit(Math.min(filtered.length, limit + 30)) }}>
         {embedded && !catalog && cached?.skillRows?.length ? (
           <ComposerResourcePreview rows={cached.skillRows} enabled={cached.skills} query={needle} loading={loading} />
@@ -182,10 +201,12 @@ export function ComposerSkillPicker({ embedded = false, updating = false, id, ke
           {manage && initiallyEnabled.current.get(s.id) && i === 0 && <p className="px-2 py-1 text-xs text-muted-foreground">{labels?.chosen ?? "已选技能"}</p>}
           {manage && i > 0 && !initiallyEnabled.current.get(s.id) && initiallyEnabled.current.get(filtered[i - 1].id) && <p className="dc-expert-label">{labels?.more ?? "添加其他技能"}</p>}
           {(() => {
-            const disabled = !!preparing || !!(labels && pending) || (manage && (!!readOnlyHint || s.fixed || !!catalog?.state?.review))
+            const saving = manage && !!writes?.has(s.id)
+            const disabled = manage ? pending || saving || !!readOnlyHint || s.fixed || !!catalog?.state?.review
+              : !!preparing || !!(labels && pending)
             const contents = <>
           {manage && <span aria-hidden="true" className="relative grid size-6 shrink-0 place-items-center rounded bg-muted text-xs">{Array.from(s.title)[0]}
-            {preparing === s.id && <span className="dc-item-progress"><Spinner small /></span>}
+            {(saving || preparing === s.id) && <span className="dc-item-progress"><Spinner small /></span>}
           </span>}
           <span className="min-w-0 flex-1"><span className="flex min-w-0 items-baseline gap-1.5 font-medium">
             <span className="truncate">{!s.command || (manage && s.title !== s.command) ? s.title : "/" + s.command}</span>
@@ -197,16 +218,16 @@ export function ComposerSkillPicker({ embedded = false, updating = false, id, ke
           {manage && (s.issue || !s.invokable) && <small className={labels ? "max-w-[42%] text-muted-foreground" : "shrink-0 text-muted-foreground"}>{s.issue || labels?.automatic || "仅按需使用"}</small>}
           {manage && !embedded && selected(s) && <Check size={14} aria-hidden="true" />}
             </>
-            return embedded ? <DropdownMenuCheckboxItem className="cursor-pointer items-start rounded-[5px] py-2 pe-[30px]" label={s.title} checked={selected(s)} disabled={disabled || pending} data-pending={pending && !s.fixed && !catalog?.state?.review} closeOnClick={false} aria-busy={preparing === s.id} aria-label={s.title} aria-description={s.description} onCheckedChange={() => void toggle(s)}>{contents}</DropdownMenuCheckboxItem>
-              : <button type="button" id={id + "-" + i} role={manage ? "checkbox" : "option"} aria-selected={manage ? undefined : i === active} aria-checked={manage ? selected(s) : undefined} tabIndex={manage ? 0 : -1} disabled={disabled} aria-busy={preparing === s.id || undefined} title={s.description} onMouseMove={() => { if (!manage && !locked.current) setIndex(i) }} onMouseDown={e => { if (!manage) e.preventDefault() }} onClick={() => manage ? void toggle(s) : void choose(s)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted aria-selected:bg-muted">{contents}</button>
+            return embedded ? <DropdownMenuCheckboxItem className="cursor-pointer items-start rounded-[5px] py-2 pe-[30px]" label={s.title} checked={selected(s)} disabled={disabled} data-pending={(saving || pending) && !s.fixed && !catalog?.state?.review} closeOnClick={false} aria-busy={saving || preparing === s.id} aria-label={s.title} aria-description={s.description} onCheckedChange={() => void toggle(s)}>{contents}</DropdownMenuCheckboxItem>
+              : <button type="button" id={id + "-" + i} role={manage ? "checkbox" : "option"} aria-selected={manage ? undefined : i === active} aria-checked={manage ? selected(s) : undefined} tabIndex={manage ? 0 : -1} disabled={disabled} aria-busy={saving || preparing === s.id || undefined} title={s.description} onMouseMove={() => { if (!manage && !locked.current) setIndex(i) }} onMouseDown={e => { if (!manage) e.preventDefault() }} onClick={() => manage ? void toggle(s) : void choose(s)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted aria-selected:bg-muted">{contents}</button>
           })()}</Fragment>)}
       </div>
       {embedded ? <div className="dc-expert-footer flex flex-col gap-1.5">
         {onUseCommand && <DropdownMenuItem disabled={!!preparing || actionsDisabled} data-pending={updating || !!preparing} onClick={onUseCommand}>{labels?.use ?? "使用技能…"} <span className="ms-auto text-xs text-muted-foreground">/</span></DropdownMenuItem>}
         <div className="flex items-center gap-1">
           <DropdownMenuItem className="flex-1" disabled={!!preparing || actionsDisabled} data-pending={updating || !!preparing} onClick={onManage}>{labels?.manage ?? "管理技能"}</DropdownMenuItem>
-          <DropdownMenuItem className="dc-refresh" closeOnClick={false} aria-label={labels?.refresh ?? "刷新技能"} aria-busy={loading && !preparing}
-            disabled={pending} data-pending={pending} onClick={() => { setError(""); library?.refresh(session) }}><RefreshCw size={15} /></DropdownMenuItem>
+          {labels && <DropdownMenuItem className="dc-refresh" closeOnClick={false} aria-label={labels.refresh} aria-busy={loading && !preparing}
+            disabled={busy} data-pending={busy} onClick={() => { setError(""); library?.refresh(session) }}><RefreshCw size={15} /></DropdownMenuItem>}
         </div>
       </div> : manage && <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t px-2 pt-1 text-xs text-muted-foreground">
         <Button type="button" size="xs" variant="ghost" disabled={!!preparing || actionsDisabled} onClick={onUseCommand}>{labels?.use ?? "使用技能…"} <kbd>/</kbd></Button>

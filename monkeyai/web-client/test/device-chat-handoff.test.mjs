@@ -352,6 +352,28 @@ test("首屏按两帧内的高度变化校准后才显示，快速切走取消�
   assert.equal(frames.size, 0)
 })
 
+test("短首屏只在仍贴底且不足一屏时允许一次补页", () => {
+  const el = { scrollHeight: 400, clientHeight: 400, scrollTop: 0 }
+  const bottom = chatBottomAnchor()
+  assert.equal(bottom.takeOpeningPrefill(el), true)
+  assert.equal(bottom.takeOpeningPrefill(el), false, "补页后仍然不足一屏也不能追读")
+  el.scrollHeight += 600
+  bottom.follow(el)
+  assert.equal(el.scrollTop, 600, "补页后仍保持最新消息可见")
+
+  const full = chatBottomAnchor()
+  assert.equal(full.takeOpeningPrefill(el), false)
+  el.scrollHeight = 401
+  el.scrollTop = 1
+  assert.equal(full.takeOpeningPrefill(el), false, "不是首屏时不因内容收起而补页")
+  const next = chatBottomAnchor()
+  assert.equal(next.takeOpeningPrefill({ scrollHeight: 0, clientHeight: 0, scrollTop: 0 }), false)
+  assert.equal(next.takeOpeningPrefill(el), true, "新会话独立判断，容许 1px 误差")
+  const released = chatBottomAnchor()
+  released.release()
+  assert.equal(released.takeOpeningPrefill(el), false)
+})
+
 test("已显示缓存后，审批摘要换成权限正文、按钮换行，旧 scroll 不打断贴底", () => {
   const el = { scrollHeight: 1240, clientHeight: 540, scrollTop: 0 }
   const bottom = chatBottomAnchor()

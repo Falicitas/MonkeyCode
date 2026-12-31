@@ -122,7 +122,7 @@ export default function CanvasTextEditor({ original, current, disabled, onSave, 
       </header>
       {editor && !source && <FormatBar editor={editor} disabled={saving} />}
       {source ? <Textarea autoFocus aria-label="白板源码" value={draft.content} disabled={saving}
-        className="min-h-0 flex-1 resize-none rounded-none p-5 font-mono"
+        className="min-h-0 flex-1 resize-none rounded-none p-5 code-grid"
         onChange={event => setDraft({ ...draft, content: event.target.value })} />
         : <EditorContent editor={editor} className="dc-whiteboard min-h-0 flex-1 overflow-y-auto overscroll-contain" />}
       {(failed || conflict) && <div className="flex items-center gap-2 px-4 py-2 text-sm" role="alert">
