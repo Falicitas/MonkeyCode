@@ -95,6 +95,21 @@ func (c *Coordinator) Apply(ctx context.Context, spec Spec) (State, error) {
 			if spec.DesiredState != DesiredDeleted {
 				return state, ErrDeleted
 			}
+			if state.ProviderRef != "" || !sameSpec(state.Spec, spec) {
+				return state, ErrGenerationConflict
+			}
+			if state.Spec.Generation < spec.Generation {
+				// 删除重试只能推进相同墓碑的代次，不能再创建或删除一次实例。
+				if d, ok := c.driver.(interface {
+					AdvanceDeletion(context.Context, Spec) error
+				}); ok {
+					if err := d.AdvanceDeletion(ctx, spec); err != nil {
+						return state, err
+					}
+				}
+				state.Spec = spec
+				return state, c.store.Save(spec.EnvironmentID, state)
+			}
 			return state, nil
 		}
 		if state.Spec.Generation == spec.Generation {

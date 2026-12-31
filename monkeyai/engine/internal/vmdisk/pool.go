@@ -171,6 +171,20 @@ func (p *Pool) Commit(ctx context.Context, id string) error {
 	return p.save(all)
 }
 
+func (p *Pool) Reserved(ctx context.Context, id string) (bool, error) {
+	unlock, err := p.lock(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	all, err := p.load()
+	if err != nil {
+		return false, err
+	}
+	_, ok := all[id]
+	return ok, nil
+}
+
 // Release 只在调用方确认文件和句柄已清理后使用。停止或删除但保留数据不能释放。
 func (p *Pool) Release(ctx context.Context, id string, removed func(context.Context) (bool, error)) error {
 	return p.release(ctx, id, removed, false)

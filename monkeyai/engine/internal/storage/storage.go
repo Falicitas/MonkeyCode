@@ -21,6 +21,7 @@ type Record struct {
 	Volume         lifecycle.Volume `json:"volume"`
 	Project        uint32           `json:"project,omitempty"`
 	Ready          bool             `json:"ready"`
+	Collecting     bool             `json:"collecting,omitempty"`
 }
 
 type Manager struct{ root string }
@@ -36,13 +37,17 @@ func PrivateDir(path string) error {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return err
 	}
+	return checkPrivateDir(path)
+}
+
+func checkPrivateDir(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil || resolved != path {
 		return errors.New("管理目录不能包含符号链接")
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
 	}
 	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return errors.New("管理目录必须为 0700")
@@ -61,6 +66,14 @@ func (m *Manager) Ensure(ctx context.Context, s lifecycle.Spec) ([]Mount, error)
 		return nil, err
 	}
 	defer unlock()
+	records, err := m.loadRecords()
+	if err != nil {
+		return nil, err
+	}
+	return m.ensure(s, records)
+}
+
+func (m *Manager) loadRecords() (map[string]Record, error) {
 	registry := filepath.Join(m.root, "volumes.json")
 	records := map[string]Record{}
 	if info, err := os.Lstat(registry); err == nil {
@@ -91,9 +104,30 @@ func (m *Manager) Ensure(ctx context.Context, s lifecycle.Spec) ([]Mount, error)
 			return nil, errors.New("卷映射不一致")
 		}
 	}
+	return records, nil
+}
+
+func (m *Manager) saveRecords(records map[string]Record) error {
+	b, err := json.Marshal(records)
+	if err != nil {
+		return err
+	}
+	if len(b) > 16<<20 {
+		return errors.New("卷登记表超过安全读取上限，拒绝写入")
+	}
+	return control.Write(filepath.Join(m.root, "volumes.json"), b, 0600)
+}
+
+func (m *Manager) ensure(s lifecycle.Spec, records map[string]Record) ([]Mount, error) {
+	if _, err := os.Lstat(collectionMarker(m.root, s.EnvironmentID)); !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("持久卷正在回收或无法核实回收标记")
+	}
 	// 先核对所有绑定，避免部分修改后才发现其他卷属于别的环境。
 	for _, v := range s.Volumes {
 		if r, ok := records[v.ID]; ok {
+			if r.Collecting {
+				return nil, errors.New("持久卷正在回收，拒绝复用")
+			}
 			if r.Environment != s.EnvironmentID || r.Volume.Purpose != v.Purpose || r.SandboxRoot != s.SandboxRoot {
 				return nil, errors.New("卷已被其他环境绑定或用途不同")
 			}
@@ -102,20 +136,13 @@ func (m *Manager) Ensure(ctx context.Context, s lifecycle.Spec) ([]Mount, error)
 			}
 		}
 	}
-	save := func() error {
-		b, err := json.Marshal(records)
-		if err != nil {
-			return err
-		}
-		return control.Write(registry, b, 0600)
-	}
 	mounts := make([]Mount, 0, 3)
 	for _, v := range s.Volumes {
 		r, ok := records[v.ID]
 		if !ok {
 			r = Record{Environment: s.EnvironmentID, Volume: v, SandboxRoot: s.SandboxRoot}
 			records[v.ID] = r
-			if err := save(); err != nil {
+			if err := m.saveRecords(records); err != nil {
 				return nil, err
 			}
 		}
@@ -156,7 +183,7 @@ func (m *Manager) Ensure(ctx context.Context, s lifecycle.Spec) ([]Mount, error)
 		r.Volume = v
 		r.Ready = true
 		records[v.ID] = r
-		if err := save(); err != nil {
+		if err := m.saveRecords(records); err != nil {
 			return nil, err
 		}
 		if r.ManagedRuntime {

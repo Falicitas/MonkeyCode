@@ -10,6 +10,51 @@ import (
 	"time"
 )
 
+const confirmedDeletions = `-- name: ConfirmedDeletions :many
+SELECT id, instance_id, generation, deleted_at
+FROM environments
+WHERE host_id = $1 AND id = ANY($2::uuid[])
+  AND desired = 'deleted' AND phase = 'deleted' AND observed_generation = generation
+  AND deleted_at IS NOT NULL AND archived_at IS NULL
+`
+
+type ConfirmedDeletionsParams struct {
+	HostID string
+	Ids    []string
+}
+
+type ConfirmedDeletionsRow struct {
+	ID         string
+	InstanceID string
+	Generation int64
+	DeletedAt  *time.Time
+}
+
+func (q *Queries) ConfirmedDeletions(ctx context.Context, arg ConfirmedDeletionsParams) ([]ConfirmedDeletionsRow, error) {
+	rows, err := q.db.Query(ctx, confirmedDeletions, arg.HostID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ConfirmedDeletionsRow{}
+	for rows.Next() {
+		var i ConfirmedDeletionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.InstanceID,
+			&i.Generation,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countHosts = `-- name: CountHosts :one
 SELECT count(*) FROM hosts WHERE deleted_at IS NULL AND status <> 'pending'
 `

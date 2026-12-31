@@ -31,27 +31,30 @@ type execution interface {
 	UpdateRuntime(context.Context, lifecycle.Spec) error
 	Usage(context.Context, lifecycle.Spec, string) (*lifecycle.Usage, error)
 	Cache(context.Context, bool) (cache.Report, error)
+	Collect(context.Context, lifecycle.Spec, bool) (storage.Collection, error)
+}
+
+func loadConfig() (control.Config, error) {
+	var cfg control.Config
+	raw, err := os.ReadFile(control.ConfigPath)
+	if err != nil {
+		return cfg, err
+	}
+	if json.Unmarshal(raw, &cfg) != nil || cfg.HostID == "" || cfg.Architecture != runtime.GOARCH {
+		return cfg, errors.New("宿主安装配置无效")
+	}
+	return cfg, cfg.ValidateDriver()
 }
 
 func open(name string) (execution, error) {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 		return nil, errors.New("环境操作需要 Linux root")
 	}
-	raw, err := os.ReadFile(control.ConfigPath)
+	cfg, err := loadConfig()
 	if err != nil {
 		return nil, err
 	}
-	var cfg control.Config
-	if json.Unmarshal(raw, &cfg) != nil || cfg.HostID == "" || cfg.Architecture != runtime.GOARCH {
-		return nil, errors.New("宿主安装配置无效")
-	}
-	if err := cfg.ValidateDriver(); err != nil {
-		return nil, err
-	}
-	if _, err := os.Lstat(control.KeyPath); err != nil {
-		return nil, err
-	}
-	key, err := control.Key(control.KeyPath)
+	key, err := control.LoadKey(control.KeyPath)
 	if err != nil {
 		return nil, err
 	}

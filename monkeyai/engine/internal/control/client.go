@@ -200,14 +200,28 @@ func (c *Client) Heartbeat(ctx context.Context, id string, report any) error {
 	c.Upgrade = out.Upgrade
 	return nil
 }
-func Key(path string) (ed25519.PrivateKey, error) {
+func LoadKey(path string) (ed25519.PrivateKey, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != ed25519.SeedSize {
+		return nil, errors.New("宿主私钥文件损坏或权限无效")
+	}
 	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) != ed25519.SeedSize {
+		return nil, errors.New("宿主私钥文件长度无效")
+	}
+	return ed25519.NewKeyFromSeed(raw), nil
+}
+
+func Key(path string) (ed25519.PrivateKey, error) {
+	existing, err := LoadKey(path)
 	if err == nil {
-		info, e := os.Lstat(path)
-		if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || len(raw) != ed25519.SeedSize {
-			return nil, errors.New("宿主私钥文件损坏或权限无效")
-		}
-		return ed25519.NewKeyFromSeed(raw), nil
+		return existing, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -288,4 +302,16 @@ func (c *Client) Exchange(ctx context.Context, id string, payload any, out any) 
 	}
 	message := []byte("monkeyai-engine/exchange/v2\n" + c.Server + "\n" + id + "\n" + at.UTC().Format(time.RFC3339Nano) + "\n" + Digest(raw))
 	return c.post(ctx, "exchange", map[string]any{"host_id": id, "at": at, "payload": json.RawMessage(raw), "signature": ed25519.Sign(c.Key, message)}, out)
+}
+
+type Deletion struct {
+	HostID        string    `json:"host_id"`
+	EnvironmentID string    `json:"environment_id"`
+	InstanceID    string    `json:"instance_id"`
+	Generation    int64     `json:"generation"`
+	ConfirmedAt   time.Time `json:"confirmed_at"`
+}
+
+func (d Deletion) Matches(environment, instance string, generation int64) bool {
+	return d.HostID != "" && d.EnvironmentID == environment && d.InstanceID == instance && d.Generation == generation && !d.ConfirmedAt.IsZero()
 }

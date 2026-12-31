@@ -160,6 +160,27 @@ func (m *Manager) Load(id string) (Disk, error) {
 	return d, err
 }
 
+// UsageDir 只读取原子发布的磁盘登记，不创建目录、不申请或释放运行中虚拟机的租约。
+func UsageDir(root, id, instance string, size int64) (string, error) {
+	m := Manager{root: root}
+	for _, dir := range []string{filepath.Join(root, "records"), filepath.Join(root, "disks")} {
+		if resolved, err := filepath.EvalSymlinks(dir); err != nil || resolved != dir {
+			return "", errors.New("无法安全核对虚拟磁盘目录")
+		}
+	}
+	d, err := m.owned(id, instance)
+	if err != nil {
+		return "", err
+	}
+	if d.Spec.DiskBytes != size || (d.State != "ready" && d.State != "retained") {
+		return "", errors.New("虚拟磁盘规格不符或尚未就绪")
+	}
+	if err := m.verify(d); err != nil {
+		return "", err
+	}
+	return m.location(id), nil
+}
+
 // Acquire 在启动 VMM 前持久化占用。Runner 重启不会清除占用。
 func (m *Manager) Acquire(id, instance string) (Disk, error) {
 	unlock, err := m.lock(id)

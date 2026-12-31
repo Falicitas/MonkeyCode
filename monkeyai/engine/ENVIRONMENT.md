@@ -50,7 +50,38 @@ systemd-cgls --unit monkeyai-vm.slice
 
 每环境使用跨进程文件锁。`serve` 每 3 秒通过签名 exchange 同步目标，先写本地日志，再异步执行；每宿主同时只执行一个环境任务。更高代次目标会取消正在执行的旧任务，等待返回后再清理。结果先落盘，再上报，收到后台确认后才标记已确认；断网或重启可重传。运行中实例每 30 秒检查，退出或检查失败报告 failed，不自动重新执行镜像。失败后通过新的停止／删除目标清理，再显式启动。独立 CLI 与守护进程共用环境锁，避免并发修改。
 
-无法确定归属、状态损坏、实例仍运行、挂载回收失败、cgroup 仍含进程时，保留失败状态以便重试，不报告回收成功。实例回收不删除持久目录，不执行全局 prune。持久数据 purge 与保留期限属于后续运维功能；镜像缓存 GC 已接入。
+无法确定归属、状态损坏、实例仍运行、挂载回收失败、cgroup 仍含进程时，保留失败状态以便重试，不报告回收成功。实例回收不删除持久目录，不执行全局 prune。
+
+### 回收已删除环境的数据
+
+在原 Linux 宿主上运行。`environment gc` 默认只预跑，只有显式添加 `--apply` 才永久清理。普通删除、停止和 `cache gc` 均不会自动清除持久数据。
+
+~~~bash
+engine=/opt/monkeyai-engine/current/bin/monkeyai-engine
+sudo "$engine" environment gc                         # 预跑，默认保留 7 天
+sudo "$engine" environment gc --older-than 48h --json # 脚本读取预跑报告
+sudo "$engine" environment gc --status stopped --order size:desc --limit 10
+sudo "$engine" environment gc --order confirmed_at:asc --no-size --limit 20
+sudo "$engine" environment gc --order reclaimable:desc --limit 10 --workers 2
+# 核对预跑结果、完成备份后，使用真实 ID 替换示例值
+sudo "$engine" environment gc --id env-a --id env-b --apply
+# 只跳过指定环境的保留期，先预跑再执行
+sudo "$engine" environment gc --id env-c --force
+sudo "$engine" environment gc --id env-c --force --apply
+~~~
+
+- `environment gc --apply` 不指定 ID 时，一次遍历本机全部环境，逐个回收符合条件的数据后退出，不启动定时任务。预跑和执行独立计算截止时间。`--older-than` 接受正整数天（一天 24 小时）或正时长如 `48h`。默认预跑，不再接受 `--dry-run` 或 `--yes`；JSON 保留 `dry_run` 标识。
+- 要限定范围，重复传入 `--id <环境ID>`，重复 ID 只处理一次。执行时指定的 ID 无效、不存在或尚未删除，整批拒绝执行。`--force` 必须指定 ID，不能与 `--older-than` 同用，只跳过保留期，不跳过删除确认、归属或占用检查。
+- 默认表格分别列出环境状态（`phase`）、回收结果（`status`）和原因。预跑只读统计所选范围内所有环境的持久数据占用（`disk_usage_bytes`），包括运行中、已停止和未确认删除的环境。gVisor 统计三个持久卷，不含容器可写层；Firecracker 统计环境磁盘目录，不含共享模板。运行时文件可能变化，统计值为扫描时的近似值。
+- `--status` 按本地环境状态筛选，`--offset` 从 0 开始，两者仅供预跑使用。`--limit N` 必须为正数，不传则不限。先排待回收项，再排其他项；各组默认按确认时间从早到晚，可用 `--order 字段[:asc|desc]` 修改组内顺序。字段与 `list` 相同，另有 `size`（占用）和 `reclaimable`（预计可回收）。缺失值排在组末，同值按 ID 升序。JSON 的 `total` 是分页前匹配数，合计只算当前页，预计可回收量只汇总 `planned` 项。
+- 带限额执行时先预检再选择，跳过项不消耗可回收名额。选定后逐个持环境锁重新核对，不使用预跑缓存作为删除凭据；执行失败不从页外递补。两次命令间状态和时间可能变化，要固定范围请用 `--id`。即使只处理一页，也会核对本机全部状态以保护还在使用的卷。
+- `--no-size` 跳过目录遍历，不与大小排序同用。默认按页统计，`--workers` 控制只读扫描并发（默认 2，范围 1–8）。按大小排序需要先统计全部匹配项，`--apply` 也只有显式按大小排序时才扫描候选数据；实际删除始终串行且不返回估算字段。归属、挂载或目录无法核实时，占用显示“—”并说明原因，不计入合计。加 `--json` 可查看字节数。
+- 按文件系统已分配的块统计，不按虚拟磁盘标称容量计算；不跟随符号链接，同一环境内的硬链接只统计一次，环境外仍有链接的文件只计入占用。快照、写时复制和打开的文件可能使实际释放量与估算不同。
+- `gc` 预跑和执行都不访问 Server。守护进程通过正常的 `POST /api/host/v1/exchange` 获取后台实际采纳的删除确认。`acknowledged` 只表示收到报告；`confirmed_deletions` 按环境 ID 返回当前宿主、实例、代次和后台已落库的删除时间。Engine 核对后将确认与对应命令一起原子落盘，以该时间计算保留期。执行前持环境锁重读本地状态、规格、回执与确认，并重新检查占用。
+- 已明确确认的环境可离线回收。只有旧回执、旧时间戳或文件时间的环境仍能盘点，但在补齐确认前跳过回收，`--force` 也不例外。新版后台通过 `exchange` 响应声明支持后，守护进程每轮最多附带 16 个待补齐的历史 ID（`deletion_checks`），不重放旧删除操作。只替换 CLI 不会触发补齐。
+- 磁盘统计失败独立记录在 `usage_error`，不改变 `planned` 等回收状态；未知字节数不计入汇总。看到 `planned` 即使没有估算值也表示执行时会尝试回收。归属、挂载、运行状态或删除确认检查失败仍会阻止回收。
+- gVisor 核对三个卷的登记、Docker 引用（包括停止的容器）和宿主挂载（包括卷或子目录作为外部绑定源）。预跑复用只读快照。执行时在卷锁内写入独立事务标记并重命名，锁外复查引用并递归删除，最后才解除登记。若中断，排除占用后对原 ID 重试，不要手工移动 `.gc-` 目录或删除 `.pending` 标记。Firecracker 已销毁磁盘但未释放逻辑容量时，预跑显示仅释放容量、预计物理回收 0 B；执行可重试。两者都保留环境删除记录，不清理镜像缓存或未登记目录。
+- JSON 报告的 `environments[].status` 为 `planned`（预览可清理）、`collected`（已清理）、`skipped`（跳过）或 `failed`（失败）。单项失败不回滚已完成的清理，命令返回非零；核对 `reason` 后可重试。
 
 ## 存储与资源
 

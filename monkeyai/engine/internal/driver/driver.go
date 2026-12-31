@@ -32,6 +32,7 @@ const sandboxTasks = 512
 
 type Volumes interface {
 	Ensure(context.Context, lifecycle.Spec) ([]storage.Mount, error)
+	Collect(context.Context, lifecycle.Spec, bool, func([]string) error) ([]string, error)
 }
 type Driver struct {
 	runtimeLogs    bool

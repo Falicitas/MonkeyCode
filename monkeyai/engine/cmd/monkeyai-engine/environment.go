@@ -17,12 +17,35 @@ func environment(ctx context.Context, args []string, out, stderr io.Writer) int 
 		return diagnostics(ctx, args, out, stderr)
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "用法：environment list [--json] | snapshot | status --id ID | history --id ID [--follow] | logs --id ID [-n 行数] | inspect --id ID | apply --file <规格.json> | retained | destroy-disks")
+		fmt.Fprintln(stderr, "用法：environment list [--all] [查询参数] [--json] | snapshot | status --id ID | history --id ID [--follow] | logs --id ID [-n 行数] | inspect --id ID | apply --file <规格.json> | retained | destroy-disks | gc [--id ID]... [--older-than 7d | --force] [查询参数] [--no-size] [--workers N] [--apply] [--json]")
+		fmt.Fprintln(stderr, "查询参数：--status 状态、--order 字段[:asc|desc]、--limit 数量、--offset 偏移；执行回收不接受状态和偏移。")
 		return 2
 	}
 	f := flag.NewFlagSet("environment "+args[0], flag.ContinueOnError)
 	f.SetOutput(stderr)
 	switch args[0] {
+	case "gc":
+		asJSON := f.Bool("json", false, "以 JSON 输出报告，磁盘占用单位为字节")
+		opts, err := gcOptions(f, args[1:])
+		if err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		report, err := host.GC(ctx, opts)
+		if report.Environments != nil {
+			if e := writeGCReport(out, report, *asJSON); e != nil {
+				fmt.Fprintln(stderr, e)
+				return 1
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
 	case "snapshot":
 		if f.Parse(args[1:]) != nil || f.NArg() != 0 {
 			return 2

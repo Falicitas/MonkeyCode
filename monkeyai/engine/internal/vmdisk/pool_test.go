@@ -85,6 +85,29 @@ func TestPoolReservesLogicalAndPhysicalSeparately(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestReservedAfterInterruptedRelease(t *testing.T) {
+	p := testPool(t)
+	ctx := t.Context()
+	if err := p.Reserve(ctx, "env", 500, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Commit(ctx, "env"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Release(ctx, "env", func(context.Context) (bool, error) { return false, errors.New("中断") }); err == nil {
+		t.Fatal("释放应失败")
+	}
+	if ok, err := p.Reserved(ctx, "env"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := p.Release(ctx, "env", func(context.Context) (bool, error) { return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := p.Reserved(ctx, "env"); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+}
+
 func TestPoolRestartAndReplay(t *testing.T) {
 	p := testPool(t)
 	ctx := context.Background()

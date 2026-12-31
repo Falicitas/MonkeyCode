@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/envquery"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/standalone"
 	"os"
@@ -246,6 +247,24 @@ func TestDiagnosticsShowsQueuedEnvironmentBeforeStateExists(t *testing.T) {
 	}
 	rows, err = Query(t.Context(), socket, "missing")
 	if err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	for _, id := range []string{"queued-b", "queued-a", "queued-c"} {
+		s.EnvironmentID = id
+		w.mu.Lock()
+		err = w.saveLocked(entry{Target: s})
+		w.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := envquery.Options{Status: "queued", Order: "id:desc", Limit: 1, Offset: 1}
+	rows, err = QueryPage(t.Context(), socket, "", q)
+	if err != nil || len(rows) != 1 || rows[0].EnvironmentID != "queued-b" || rows[0].Driver != s.Driver {
+		t.Fatal(rows, err)
+	}
+	q.Status = "stopped"
+	if rows, err = QueryPage(t.Context(), socket, "", q); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
 	if _, err = os.Stat(filepath.Join(root, "environments")); !errors.Is(err, os.ErrNotExist) {

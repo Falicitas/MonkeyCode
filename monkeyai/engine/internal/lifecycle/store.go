@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -135,29 +136,14 @@ func (s FileStore) Save(id string, state State) error {
 // Images 保护尚未完成清理的环境镜像，包括正在准备和启动失败的实例。
 func (s FileStore) Images() (map[string]bool, error) {
 	out := map[string]bool{}
-	entries, err := os.ReadDir(s.Root)
-	if errors.Is(err, os.ErrNotExist) {
-		return out, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	resolved, err := filepath.EvalSymlinks(s.Root)
-	if err != nil || resolved != s.Root || len(entries) > 10000 {
-		return nil, errors.New("环境状态目录不可安全核对")
-	}
-	for _, entry := range entries {
-		if filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		id := entry.Name()[:len(entry.Name())-5]
-		state, err := s.Load(id)
-		if err != nil {
-			return nil, err
-		}
+	err := s.Walk(context.Background(), func(state State) error {
 		if state.Phase != PhaseDeleted && (state.Phase != PhaseStopped || state.ProviderRef != "") {
 			out[state.Spec.Image] = true
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

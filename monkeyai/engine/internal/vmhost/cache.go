@@ -60,9 +60,6 @@ func diskTemplateReferences(root string) (map[string]bool, error) {
 		return nil, err
 	}
 	physical := map[string]bool{}
-	if len(entries) > 10000 {
-		return nil, errors.New("磁盘登记数量超出可安全核对上限")
-	}
 	for _, entry := range entries {
 		if filepath.Ext(entry.Name()) != ".json" {
 			return nil, errors.New("磁盘登记包含未知条目")
@@ -83,8 +80,11 @@ func diskTemplateReferences(root string) (map[string]bool, error) {
 		if json.Unmarshal(raw, &disk) != nil || !templateKey.MatchString(disk.Spec.TemplateID) || entry.Name() != storage.Key(disk.Spec.EnvironmentID)+".json" || disk.Spec.InstanceID == "" {
 			return nil, errors.New("磁盘模板引用损坏，拒绝回收")
 		}
-		physical[storage.Key(disk.Spec.EnvironmentID)] = disk.State != "destroyed"
 		if disk.State != "destroyed" {
+			physical[storage.Key(disk.Spec.EnvironmentID)] = true
+			if len(physical) > 10000 {
+				return nil, errors.New("未销毁磁盘登记数量超出可安全核对上限")
+			}
 			pinned[disk.Spec.TemplateID] = true
 		}
 	}

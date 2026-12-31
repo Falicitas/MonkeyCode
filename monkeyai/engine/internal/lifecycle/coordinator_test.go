@@ -115,6 +115,17 @@ func TestCoordinatorLifecycleIsIdempotent(t *testing.T) {
 	if err != nil || state.Phase != PhaseDeleted {
 		t.Fatalf("删除失败: %#v %v", state, err)
 	}
+	before := len(driver.log)
+	deleted.Generation++
+	state, err = c.Apply(t.Context(), deleted)
+	if err != nil || state.Phase != PhaseDeleted || state.Spec.Generation != deleted.Generation || len(driver.log) != before {
+		t.Fatal("重试应只推进墓碑代次", state, err)
+	}
+	deleted.Generation++
+	deleted.InstanceID = "another"
+	if _, err := c.Apply(t.Context(), deleted); !errors.Is(err, ErrGenerationConflict) {
+		t.Fatal("删除重试绕过实例校验", err)
+	}
 }
 
 func TestCoordinatorRejectsStaleGeneration(t *testing.T) {

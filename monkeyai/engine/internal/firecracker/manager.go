@@ -325,7 +325,11 @@ func (m *Manager) Retain(ctx context.Context, id string, generation int64) (Stat
 	if generation < s.Generation {
 		return s, errors.New("删除代次已过期")
 	}
-	if s.Phase == "retained" {
+	if s.Phase == "retained" || s.Phase == "destroyed" {
+		if s.Generation < generation {
+			s.Generation = generation
+			return s, m.save(s)
+		}
 		return s, nil
 	}
 	if s.Phase != "stopped" || s.Lease != "" {

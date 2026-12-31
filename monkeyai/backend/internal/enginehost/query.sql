@@ -45,6 +45,13 @@ RETURNING id;
 -- name: HostKey :one
 SELECT public_key FROM hosts WHERE id=$1 AND status='active' AND deleted_at IS NULL;
 
+-- name: ConfirmedDeletions :many
+SELECT id, instance_id, generation, deleted_at
+FROM environments
+WHERE host_id = sqlc.arg(host_id) AND id = ANY(sqlc.arg(ids)::uuid[])
+  AND desired = 'deleted' AND phase = 'deleted' AND observed_generation = generation
+  AND deleted_at IS NOT NULL AND archived_at IS NULL;
+
 -- name: RecordHeartbeat :execrows
 UPDATE hosts SET last_seen_at=sqlc.arg(at)::timestamptz,report=sqlc.arg(report),
 name=COALESCE(NULLIF(name,''),sqlc.arg(candidate)::text),

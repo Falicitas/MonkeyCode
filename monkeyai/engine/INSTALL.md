@@ -73,6 +73,8 @@ engine 检查数据目录路径和权限，卷目录使用工作负载 UID/GID 1
 
 如果旧版已生成带 project ID 的卷映射，新版不会清除配额或修改已有数据，启动会提示先迁移到普通目录；该迁移需要单独安排。仅安装接入、尚未创建卷的宿主不受影响。
 
+已删除环境的数据不会自动过期。运行 `sudo /opt/monkeyai-engine/current/bin/monkeyai-engine environment gc` 预跑，查看状态和磁盘占用；仅加 `--apply` 才实际清理。详见[回收已删除环境的数据](ENVIRONMENT.md#回收已删除环境的数据)。
+
 ## 宿主环境调度与排障
 
 每台宿主默认同时执行 10 个环境操作和 2 个周期巡检，两类任务各用自己的名额。在 `/etc/monkeyai-engine/config.json` 中可分别设置顶层整数 `operation_workers` 和 `inspection_workers`，例如配置片段 `{"operation_workers": 16, "inspection_workers": 3}`。每项取值 1～64，省略或填 0 使用该项默认值。修改后在没有进行中操作时重启 `monkeyai-engine` 生效；服务日志会输出实际值。
@@ -88,6 +90,8 @@ engine 检查数据目录路径和权限，卷目录使用工作负载 UID/GID 1
 ~~~bash
 engine=/opt/monkeyai-engine/current/bin/monkeyai-engine
 sudo "$engine" environment list
+sudo "$engine" environment list --all
+sudo "$engine" environment list --status stopped --order stopped_at:asc --limit 20 --offset 20
 sudo "$engine" environment list --json
 sudo "$engine" environment status --id "$id"
 sudo "$engine" environment history --id "$id" --follow
@@ -95,6 +99,14 @@ sudo journalctl -u monkeyai-engine.service --since '-10 min'
 ~~~
 
 列表和状态通过仅本机可访问的 Unix socket 读取当前调度，不获取环境操作锁。尚未创建容器的已接单环境也会出现。调度状态分别是 queued（排队）、applying（执行变更）、inspecting（巡检）、idle（无任务）。目标代次是当前期望值，active_generation 是实际在执行的代次；local_phase 是已写入宿主检查点的阶段，不等于后台已确认结果。核对真实容器可继续使用 environment inspect --id。
+
+`list` 表格默认按 ID 升序显示前 50 条。`--all` 取消表格分页，不能与分页参数同用；`--json` 保持数组格式，默认返回全部。`--status` 过滤上报状态（未产出结果时按 `queued` 查询），先过滤再排序，最后按 `--offset` 跳过记录并取 `--limit` 条。`--order 字段[:asc|desc]` 支持 `id`、`driver`、`status` 和下列时间字段，方向默认升序。相同值按 ID 升序，缺失值始终排在最后。
+
+新版 CLI 连接旧守护进程时在本地筛选分页，用同一环境、代次及目标的命令记录补齐驱动；执行结果和确认状态也一致时才读取相应的时间。`list` 和 `gc` 的表格省略本页全部缺失的列，部分行缺失时用“—”占位。脚本应使用 `--json`，不要依赖表格列序号。
+
+`list` 和 `gc` 共享 Engine 本地记录的时间。表格使用宿主本地时间，JSON 使用 UTC。`created_at` 是 Engine 首次接到第一代运行目标的时间，不是后台建单时间；`last_started_at`（排序名 `started_at`）、`stopped_at`、`deleted_at` 分别是最近观测到启动、停止和删除完成的时间。`list` 原有 JSON 字段 `started_at` 仍是当前调度任务的开始时间。`updated_at` 记录目标状态或执行状态变化，心跳和同状态巡检不刷新。`acknowledged` 是上报回执，不代表后台已采纳删除；`confirmed_at` 只展示通过 `exchange` 同步并持久化的删除确认时间。历史缺失值显示“—”，JSON 省略。GC 只校验本地记录，不使用命令文件时间推断删除确认。
+
+已收到删除回执的环境仍保存磁盘记录，用于诊断、回收和防止旧命令重放；内存仅保留摘要，不参与常规调度，也不占活动记录的 10000 条上限。同一实例、同一规格的高代次删除重试可推进墓碑，不会重启环境。启动时仍需逐条核实磁盘记录。新旧版本可以继续同步普通命令；补齐历史删除确认需要后台和 Engine 守护进程都升级。确认落盘后，GC 不再依赖后台在线。参数及保护条件见 [环境管理说明](ENVIRONMENT.md)。
 
 history 按环境 ID 从本机 systemd journal 读取接单、执行/巡检、生命周期阶段、失败、结果和后台确认，省略 --follow 可查询已有记录。只包含升级后本宿主实际记录且未被 journal 清理的事件，不能追溯未下发给宿主的请求。宿主级故障（如心跳或命令同步失败）请看整个服务日志。CLI 不自行签发运行目标或覆盖控制面代次。
 

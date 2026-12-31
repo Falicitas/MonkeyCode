@@ -130,6 +130,9 @@ func testSignedRequests(t *testing.T, secure bool) {
 }
 func TestIdentityIsPersistentAndPrivate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "identity.key")
+	if _, err := LoadKey(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("只读核对时不应创建身份", err)
+	}
 	first, err := Key(path)
 	if err != nil {
 		t.Fatal(err)

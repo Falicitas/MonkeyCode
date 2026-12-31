@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/control"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/dockerapi"
 	network "github.com/chaitin/MonkeyCode/monkeyai/engine/internal/dockernet"
+	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/envquery"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/lifecycle"
 	"github.com/chaitin/MonkeyCode/monkeyai/engine/internal/standalone"
 )
@@ -51,25 +53,30 @@ type Observation struct {
 	Reason         string                `json:"reason"`
 }
 type entry struct {
-	Target       lifecycle.Spec `json:"target"`
-	Result       *Observation   `json:"result,omitempty"`
-	Acknowledged bool           `json:"acknowledged"`
+	envquery.Times
+	PreviousPhase string            `json:"previous_phase,omitempty"`
+	Target        lifecycle.Spec    `json:"target"`
+	Result        *Observation      `json:"result,omitempty"`
+	Acknowledged  bool              `json:"acknowledged"`
+	Deletion      *control.Deletion `json:"deletion_confirmation,omitempty"`
 }
 type exchange struct {
-	Protocol int                  `json:"protocol"`
-	Cursor   string               `json:"cursor"`
-	Results  []Observation        `json:"results"`
-	Runtime  []standalone.Request `json:"runtime,omitempty"`
+	DeletionChecks []string             `json:"deletion_checks,omitempty"`
+	Protocol       int                  `json:"protocol"`
+	Cursor         string               `json:"cursor"`
+	Results        []Observation        `json:"results"`
+	Runtime        []standalone.Request `json:"runtime,omitempty"`
 }
 type commands struct {
-	ProtectionProtocol    int                `json:"protection_protocol"`
-	RuntimeUpdateProtocol int                `json:"runtime_update_protocol"`
-	UsageProtocol         int                `json:"usage_protocol"`
-	Protocol              int                `json:"protocol"`
-	Cursor                string             `json:"cursor"`
-	Targets               []json.RawMessage  `json:"targets"`
-	Acknowledged          []Observation      `json:"acknowledged"`
-	Runtime               []standalone.Reply `json:"runtime,omitempty"`
+	ConfirmedDeletions    map[string]control.Deletion `json:"confirmed_deletions"`
+	ProtectionProtocol    int                         `json:"protection_protocol"`
+	RuntimeUpdateProtocol int                         `json:"runtime_update_protocol"`
+	UsageProtocol         int                         `json:"usage_protocol"`
+	Protocol              int                         `json:"protocol"`
+	Cursor                string                      `json:"cursor"`
+	Targets               []json.RawMessage           `json:"targets"`
+	Acknowledged          []Observation               `json:"acknowledged"`
+	Runtime               []standalone.Reply          `json:"runtime,omitempty"`
 }
 
 const (
@@ -93,6 +100,11 @@ type Worker struct {
 	executor                      Executor
 	mu                            sync.Mutex
 	entries                       map[string]entry
+	history                       map[string]tombstone
+	backfill                      []string
+	deletionSync                  bool
+	scheduled                     []string
+	listed                        []string
 	writing                       map[string]chan struct{}
 	persist                       func(entry) error
 	checked                       map[string]time.Time
@@ -125,14 +137,12 @@ func New(root string, executor Executor) (*Worker, error) {
 	}
 	w := &Worker{operations: operationSlots, inspections: inspectionSlots, root: root, executor: executor, entries: map[string]entry{}, checked: map[string]time.Time{}, active: make(map[string]job)}
 	w.writing = make(map[string]chan struct{})
+	w.history = make(map[string]tombstone)
 	w.wake = make(chan struct{}, 1)
 	w.persist = w.writeEntry
 	files, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
-	}
-	if len(files) > 10000 {
-		return nil, errors.New("本地环境记录超过限制")
 	}
 	for _, file := range files {
 		if filepath.Ext(file.Name()) != ".json" {
@@ -143,7 +153,10 @@ func New(root string, executor Executor) (*Worker, error) {
 		if err != nil {
 			return nil, err
 		}
-		w.entries[e.Target.EnvironmentID] = e
+		w.publish(e)
+		if len(w.entries) > 10000 {
+			return nil, errors.New("未完成删除确认的本地环境记录超过限制")
+		}
 	}
 	return w, nil
 }
@@ -166,6 +179,7 @@ func readEntry(path string) (entry, error) {
 	if e.Result != nil && !validResult(e) || e.Acknowledged && e.Result == nil {
 		return e, errors.New("本地结果与目标不一致")
 	}
+	e.ConfirmedAt = nil
 	return e, nil
 }
 
@@ -181,6 +195,25 @@ func LastObservation(root string, s lifecycle.Spec) (*Observation, error) {
 		return nil, nil
 	}
 	return e.Result, nil
+}
+
+// Timeline 返回本地时间和删除报告的收件回执，回执本身不能授权 GC。
+func Timeline(root string, s lifecycle.Spec, hostID string) (envquery.Times, bool, error) {
+	if !lifecycle.ValidEnvironmentID(s.EnvironmentID) {
+		return envquery.Times{}, false, errors.New("环境 ID 无效")
+	}
+	e, err := readEntry(filepath.Join(root, s.EnvironmentID+".json"))
+	if err != nil {
+		return envquery.Times{}, false, err
+	}
+	if !reflect.DeepEqual(e.Target, s) {
+		return envquery.Times{}, false, errors.New("命令与本地环境规格不一致")
+	}
+	times := e.timeline()
+	if e.Deletion == nil || e.Deletion.HostID != hostID {
+		times.ConfirmedAt = nil
+	}
+	return times, e.retired(), nil
 }
 
 func validResult(e entry) bool {
@@ -211,19 +244,30 @@ func (w *Worker) writeEntry(e entry) error {
 	if err != nil {
 		return err
 	}
+	if len(raw) > 64<<10 {
+		return errors.New("命令记录超过大小限制")
+	}
 	return control.Write(filepath.Join(w.root, e.Target.EnvironmentID+".json"), raw, 0600)
 }
 
 // 调用方持有 mu 并已确认该环境没有写入。读者只能看到上一次成功落盘的版本。
 func (w *Worker) saveLocked(e entry) error {
 	id := e.Target.EnvironmentID
+	previous := w.entries[id]
+	if past, ok := w.history[id]; ok {
+		previous.Times = past.summary.Times
+		previous.ConfirmedAt = nil
+		previous.PreviousPhase = "deleted"
+		previous.Target.DesiredState = lifecycle.DesiredDeleted
+	}
+	e.recordTimes(previous, time.Now().UTC())
 	done := make(chan struct{})
 	w.writing[id] = done
 	w.mu.Unlock()
 	err := w.persist(e)
 	w.mu.Lock()
 	if err == nil {
-		w.entries[id] = e
+		w.publish(e)
 	}
 	delete(w.writing, id)
 	close(done)
@@ -293,12 +337,27 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 		pending = w.approvals[0]
 		in.Runtime = []standalone.Request{pending.request}
 	}
+	// 旧后台严格解码请求。收到支持声明后才附带历史 ID，交换失败后重新协商。
+	if w.deletionSync && len(w.backfill) > 0 {
+		in.DeletionChecks = slices.Clone(w.backfill[:min(len(w.backfill), 16)])
+		w.deletionSync = false
+	}
 	w.mu.Unlock()
+	// 优先发送本轮上报和授权，不让历史补齐挤占它们的请求空间。
+	if len(in.DeletionChecks) > 0 {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		if len(raw) > 32<<10 {
+			in.DeletionChecks = nil
+		}
+	}
 	var out commands
 	if err := client.Exchange(ctx, cfg.HostID, in, &out); err != nil {
 		return err
 	}
-	if out.Protocol != 1 || len(out.Targets) > 16 || len(out.Acknowledged) > 16 || len(out.Runtime) > len(in.Runtime) {
+	if out.Protocol != 1 || len(out.Targets) > 16 || len(out.Acknowledged) > 16 || len(out.Runtime) > len(in.Runtime) || len(out.ConfirmedDeletions) > len(in.Results)+len(in.DeletionChecks) {
 		return errors.New("后台命令协议无效")
 	}
 	targets := make([]lifecycle.Spec, 0, len(out.Targets))
@@ -348,7 +407,10 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 		}
 		if sameObservation(w.wireObservation(result), ack) {
 			if !e.Acknowledged {
-				slog.Info("后台确认环境结果", "environment_id", ack.EnvironmentID, "generation", ack.Generation, "phase", ack.Phase)
+				if proof := out.ConfirmedDeletions[ack.EnvironmentID]; ack.Phase == "deleted" && proof.HostID == cfg.HostID && proof.Matches(ack.EnvironmentID, ack.InstanceID, ack.Generation) {
+					e.Deletion = &proof
+				}
+				slog.Info("后台收到环境结果", "environment_id", ack.EnvironmentID, "generation", ack.Generation, "phase", ack.Phase)
 			}
 			e.Acknowledged = true
 			if err := w.saveLocked(e); err != nil {
@@ -358,6 +420,28 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 	}
 	advance := true
 	for i, s := range targets {
+		if past, ok := w.history[s.EnvironmentID]; ok {
+			if err := past.replay(&s, out.Targets[i]); err != nil {
+				if !errors.Is(err, lifecycle.ErrDeleted) {
+					return err
+				}
+				slog.Warn("拒绝已确认删除环境的新目标", "environment_id", s.EnvironmentID, "generation", s.Generation)
+				continue
+			}
+			if s.Generation > past.summary.Generation {
+				if w.writing[s.EnvironmentID] != nil {
+					advance = false
+					continue
+				}
+				if len(w.entries) >= 10000 {
+					return errors.New("未完成删除确认的本地环境记录超过限制")
+				}
+				if err := w.saveLocked(entry{Target: s}); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		old, ok := w.entries[s.EnvironmentID]
 		if ok && old.Target.Generation > s.Generation {
 			continue
@@ -379,7 +463,7 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 			continue
 		}
 		if !ok && len(w.entries) >= 10000 {
-			return errors.New("本地环境记录超过限制")
+			return errors.New("未完成删除确认的本地环境记录超过限制")
 		}
 		if err := w.saveLocked(entry{Target: s}); err != nil {
 			return err
@@ -396,6 +480,10 @@ func (w *Worker) Tick(ctx context.Context, client *control.Client, cfg control.C
 	w.usage = out.UsageProtocol == 1
 	w.runtimeUpdates = out.RuntimeUpdateProtocol >= 1 && out.RuntimeUpdateProtocol <= 2
 	w.protection = out.ProtectionProtocol == 1
+	w.deletionSync = out.ConfirmedDeletions != nil
+	if w.deletionSync && len(in.DeletionChecks) > 0 {
+		w.backfillLocked(ctx, cfg.HostID, in.DeletionChecks, out.ConfirmedDeletions)
+	}
 	w.start(ctx)
 	return nil
 }
@@ -426,11 +514,15 @@ func resolveSandboxRoot(s *lifecycle.Spec, raw json.RawMessage, previous lifecyc
 }
 
 func (w *Worker) ids() []string {
+	if len(w.scheduled) == len(w.entries) {
+		return w.scheduled
+	}
 	ids := make([]string, 0, len(w.entries))
 	for id := range w.entries {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	w.scheduled = ids
 	return ids
 }
 func (w *Worker) SetConcurrency(operations, inspections int) error {

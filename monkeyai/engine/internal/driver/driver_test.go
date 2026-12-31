@@ -28,6 +28,9 @@ func sample() lifecycle.Spec {
 type volumes []storage.Mount
 
 func (v volumes) Ensure(context.Context, lifecycle.Spec) ([]storage.Mount, error) { return v, nil }
+func (v volumes) Collect(context.Context, lifecycle.Spec, bool, func([]string) error) ([]string, error) {
+	panic("生命周期操作不能回收持久卷")
+}
 func mounts() volumes {
 	return volumes{{Source: "/data/project", Target: "/workspace"}, {Source: "/data/home", Target: "/home/monkey"}, {Source: "/data/runtime", Target: "/var/lib/monkeyai"}}
 }
